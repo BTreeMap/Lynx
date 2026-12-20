@@ -54,8 +54,8 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Clicks: counted in core's slot, handed to click actor every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Never dropped: displaced link hands over before slot reused. Actor queue full = merge into shared `DashMap`, never block.
 - Analytics event built on core from borrowed request headers; GeoIP lookup at flush, not per request.
 - Request with body, unknown method, oversized or malformed head: refuse, close when framing unsure. Never guess where next request starts.
-- No change makes any path slower. Show it by construction (new path does subset of old work: same or fewer system calls, database round trips, allocations, locks, shared writes) or by interleaved measurement. Commit body says which. Crate feature that changes runtime internals (tokio `parking_lot`, allocator) counts as used: keep it unless measurement says drop.
-- Performance claim needs evidence: bench case plus interleaved same-machine runs of server CPU per redirect, analytics on and off, dated file in `docs/benchmarks/`. Method in `docs/MEASURING.md`.
+- No change makes any path slower. Show it by construction (new path does subset of old work: same or fewer system calls, database round trips, allocations, locks, shared writes) or by measurement in ABBA order (`docs/MEASURING.md`). Commit body says which. Crate feature that changes runtime internals (tokio `parking_lot`, allocator) counts as used: keep it unless measurement says drop.
+- Performance claim needs evidence: bench case plus ABBA same-machine runs of server CPU per redirect, analytics on and off, dated file in `docs/benchmarks/`. Method in `docs/MEASURING.md`.
 
 ## 4. Both databases behave the same
 
