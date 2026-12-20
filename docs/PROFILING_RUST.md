@@ -82,7 +82,7 @@ concurrency, sampling frequency, and available CI commit/runner metadata. Use
 `PERF_FLAMEGRAPH_SCENARIOS=redirect-cached` for focused repeated measurements.
 
 Because servers and load generators deliberately share one process, graphs
-contain both Lynx hot-path and harness client frames. Search for Lynx handler,
+contain both Lynx hot-path and harness client frames. Search for `lynx::redirect`,
 storage, cache, SQLx, and Tokio frames when investigating server behavior.
 
 ## Interpreting Flamegraphs
@@ -93,12 +93,12 @@ Open an SVG in a browser to zoom and search. Prioritize:
 2. Allocator frames, which may reveal avoidable allocation or copying.
 3. Scheduler and synchronization frames, which may reveal contention.
 4. SQLx and PostgreSQL frames in database-backed paths.
-5. Moka and response-construction frames in the cached redirect path.
+5. `lynx::redirect` frames on the `redirect-N` threads in the cached redirect path.
 
 Expected high-level paths include:
 
 ```text
-tokio runtime → axum redirect handler → moka cache → response
+redirect-N thread → lynx::redirect::server → hot table → write
 tokio runtime → axum API handler → sqlx → PostgreSQL → serialization
 ```
 
@@ -108,23 +108,15 @@ network or database waits.
 
 ## Local Microbenchmarks
 
-When PostgreSQL is unavailable locally, Divan benchmarks isolate synchronous
-redirect value-level costs without pretending to reproduce production request
-throughput:
+Divan cases time the user-space steps of a cached redirect:
 
 ```bash
-cargo bench --profile profiling --bench redirect_hot_path
+cargo bench --bench redirect_hot_path
 ```
-The case definitions and dated observed-result snapshots are tracked in
-[docs/benchmarks/](benchmarks/README.md). Add a snapshot whenever a local
-microbenchmark is used to justify a hot-path change; do not rely on ephemeral
-terminal output.
 
-The suite compares destination-header parsing and cloning, short-code copying,
-lookup timing metadata, and lean versus timing-header response construction.
-Fixtures are initialized outside measured operations. These results are
-directional evidence only: SQLite and Divan do not replace the PostgreSQL CI
-profile or its external throughput and latency benchmarks.
+The cases, the rules for using them as evidence and dated results are in
+[docs/benchmarks/](benchmarks/README.md). The measurement method for the whole
+server is in [REDIRECT_HOT_PATH.md](REDIRECT_HOT_PATH.md).
 
 ## Continuous Profiling
 
