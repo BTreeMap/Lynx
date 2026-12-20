@@ -1,106 +1,135 @@
 # AGENTS.md
 
-Lynx is a high-performance URL shortener: a Rust/Axum backend with a React
-(Vite + TypeScript) frontend embedded into the binary via `rust-embed`. It runs
-a dual-server setup (API on 8080, redirects on 3000) over SQLite **or**
-PostgreSQL.
+Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedded via `rust-embed`, SQLite or PostgreSQL. Two HTTP servers in one process: management (API + dashboard, default 8080, authenticated) and redirect (default 3000, public).
 
-This file is the always-on operating manual for coding agents. It is
-intentionally short; load the linked domain docs just-in-time for deeper work.
+## Docs
 
-## Tooling & Commands
+- README: users and operators, humanized prose, no implementation detail. This file: what next code change needs, caveman. `docs/`: redirect performance model, benchmark and profiling method. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
+- Docs and comments state current truth only. No history: no "was", "previously", "no longer", no decision dates, no story of how code got here. Git keeps history. Exception: dated snapshots in `docs/benchmarks/` are evidence, append-only.
+- Line stays only while next change needs it. Settled or stale = delete. Change = edit line in place, never append correction.
+- README must name every route and every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
 
-- Backend: `cargo` (stable, with `rustfmt` + `clippy`). Frontend: `npm`
-  (Node 24). Docker is needed for PostgreSQL and E2E tests.
-- Build frontend before backend — `build.rs` embeds `frontend/dist/`.
-- Agent skills live in the `.github/skills` git submodule. Clone with
-  `git clone --recurse-submodules`, or run
-  `git submodule update --init --recursive` on an existing checkout.
+## Principles
+
+Ranked; earlier wins on conflict. Every rule below serves one.
+
+1. Stored links never break.
+2. Management port trusts only verified identity.
+3. Redirect path does no avoidable work.
+4. Both databases behave the same.
+5. Least code, least runtime.
+6. Dashboard state lives in types.
+
+## 1. Stored links never break
+
+- Live deployments exist. Any schema or stored-format change keeps existing rows valid and readable.
+- `urls` rows never deleted. Trigger `prevent_urls_delete` (SQLite) / `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` (PostgreSQL) refuses DELETE and TRUNCATE. Keep them. Retire link = `is_active` false; redirect answers 410.
+- No migration files. Each backend's `init()` (`src/storage/sqlite.rs`, `src/storage/postgres.rs`) creates schema at every boot: must stay idempotent (`IF NOT EXISTS`, guarded `ALTER`). New column = default or backfill. Never drop or rename column holding data without copying it first.
+- Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`; SQLite adds FTS5 tables `urls_fts_code`, `urls_fts_url` kept in step by triggers. `init()` = authoritative column list.
+- Destination change (`update_url`, `restore_url`) writes old destination to `url_history` first. History only grows.
+- Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` chars. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect route `/{*code}` takes it raw.
+- Random code: length 3 up; `build.rs` precomputes table (`required_successes.in`) deciding when collisions mean move to next length.
+- Clicks buffered in memory, flushed every `CACHE_FLUSH_INTERVAL_SECS`; analytics every `ANALYTICS_FLUSH_INTERVAL_SECS`. SIGTERM/SIGINT flushes both before exit (`run_server`). Keep shutdown exact: external harness asserts click totals survive restart.
+
+## 2. Management port trusts only verified identity
+
+- `AuthService::authenticate` → `AuthClaims`. `oauth`: Bearer JWT, checked against JWKS, issuer, audience. `cloudflare`: `Cf-Access-Jwt-Assertion`, checked against team certs, audience. `none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`.
+- `AUTH_MODE=none` for tests and trials only. Never weaken a check to make a test pass.
+- Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
+- Admin = claim (`is_admin`, `roles`, `role`) or row in `admin_users` (`is_user_admin`). Deactivate, reactivate: admin. Update, history, restore: owner or admin (`authorize_url_mutation`). List, search: own links unless admin.
+- User id = `sub` claim. `/user/info` upserts `users`.
+- Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `CURSOR_HMAC_SECRET`. Client never builds one.
+- Never log `DATABASE_URL`, tokens, secrets.
+- sqlx takes static SQL only. Dynamic SQL needs `AssertSqlSafe`: allowed only when every interpolated piece comes from code (enum match, constant, integer), never from request.
+
+## 3. Redirect path does no avoidable work
+
+- Cached hit: no database call, no task spawn, no await on channel capacity, no destination parse. Model in `docs/REDIRECT_HOT_PATH.md`; change path = update that file.
+- Handler chosen at startup (`redirect/routes.rs`): four variants by analytics on/off, timing headers on/off. Lean variant takes no extractor it does not use.
+- Read cache (`storage/cached.rs`): Moka, no TTL, capacity `CACHE_MAX_ENTRIES`. Every write that changes link (deactivate, reactivate, update, restore) invalidates its code; bulk change invalidates all. New mutation without invalidation = stale redirects forever.
+- Cache is per process. Second process on same database serves stale links. CLI commands are separate processes: same limit.
+- Click and analytics events: bounded `try_send` to actor; full queue falls to shared `DashMap`, never drops, never blocks. GeoIP lookup at flush, not per request.
+- No `Arc<Mutex<T>>` on request path.
+- Performance claim needs evidence: `benches/redirect_hot_path.rs` (Divan) for mechanism, PostgreSQL CI benchmark for keeping it. Rules in `docs/benchmarks/README.md`.
+
+## 4. Both databases behave the same
+
+- All persistence through `Storage` trait (`storage/trait_def.rs`). No pool or query in handlers.
+- Schema or query change lands in `sqlite.rs` and `postgres.rs` together. Mind dialect: `?` vs `$1`, `AUTOINCREMENT` vs `BIGSERIAL`, FTS5 vs `pg_trgm` (optional; `LIKE` works without).
+- Integration tests run on both (`DATABASE_BACKEND`). Change touching storage: run both before commit.
+- CI database image: `postgres:18-alpine3.23`.
+
+## 5. Least code, least runtime
+
+- First check problem exists, then simplest design. Prefer deleting to adding. One implementation per concern. Abstraction only for second real use.
+- Invalid states unrepresentable; push invariants into types. Errors via `Result`, `?`, `thiserror`; `anyhow` at boundaries. Never swallow.
+- Comments rare: only what code cannot say. No doc comments restating names.
+- New code in small single-purpose files. `storage/sqlite.rs`, `storage/postgres.rs`, `storage/cached.rs`, `analytics/aggregator.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
+- No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<dyn Storage>`) fine.
+- Dependencies latest stable, no unused crate or feature. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
+- Config = env vars only (`config/mod.rs`; `ENABLE_TIMING_HEADERS` read in `main.rs`). New var: README table, same commit.
+
+## 6. Dashboard state lives in types
+
+- Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`, `components/urls/linkCollection.ts`, `urlActions.ts`, `destinationEditor.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of derivable state.
+- Exclusive states = `readonly` discriminated union, matched exhaustively, closed with `assertNever`. No bag of booleans.
+- Reads via `useRemoteQuery` → `RemoteData<T>`; aborts on key change. No hand-rolled loading flags.
+- HTTP only through `apiClient` (`src/api.ts`): base URL, bearer token, code encoding, typing. Never `fetch`/`axios` in components. Wire types in `src/types.ts`. Token only via `auth/tokenStore.ts`.
+- Parse untrusted input once at boundary (`parseServerConfig`, `decodeShortCodeFromApi`).
+- Tests: `x.test.ts` beside `x.ts`, node environment, pure modules only. New union variant, refused transition, parser rejection each get a case.
+- Platform APIs must be Baseline widely available. Never patch built-in prototypes.
+- Tailwind v4, CSS-first, tokens in `src/index.css`. Use semantic tokens (`bg-surface`, `text-fg`, `border-border`), not raw palette; light and dark both must work (`.dark` on `<html>`). Compose `components/ui/` primitives; merge classes with `cn()`.
+- Charts: Recharts, analytics route lazy-loaded, colors as `var(--chart-N)`.
+- Icon geometry in `components/layout/Logo.tsx` and `public/favicon.svg`; rasters from `python3 scripts/render-icons.py public` (needs Pillow, run by hand). Keep all four icon links in `index.html`; `tests/publicAssets.test.ts` checks.
+- Standalone dev: `npm run dev` (port 5173), `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env`.
+
+## Commands
 
 ```bash
-# Frontend (matches CI — every workflow runs this same command)
-cd frontend && npm ci && npm run verify
-
-# Backend quality gate (matches CI)
+cd frontend && npm ci && npm run verify          # build, lint, test
 cargo fmt --all -- --check
 cargo clippy --all-features -- -D warnings -A clippy::too_many_arguments
-cargo test
-DATABASE_BACKEND=sqlite cargo test --tests
+DATABASE_BACKEND=sqlite cargo test
+DATABASE_BACKEND=postgres DATABASE_URL=postgresql://lynx:lynx_password@localhost:5432/lynx cargo test --tests
+bash scripts/check-docs-drift.sh
 ```
 
-Full test/E2E/PostgreSQL commands → [docs/agents/testing.md](docs/agents/testing.md).
+`build.rs` runs `npm install` and `npm run build` when npm is on PATH, then `rust-embed` embeds `frontend/dist`. No npm = build uses whatever `frontend/dist` holds. Toolchain: Rust stable (image pins 1.100.1), Node 26.
 
-## Boundaries & Constraints
+Black-box suite against running server (ignored by default):
 
-- **Never delete URL records.** The `urls` table is delete-protected by design;
-  deactivate instead. Keep the `prevent_urls_delete` trigger intact.
-- **Never break the database to refactor code.** You may rewrite/rename/delete
-  Rust interfaces freely, but every schema-affecting change MUST ship a correct,
-  idempotent, data-preserving migration applied to **both** SQLite and Postgres.
-  → [docs/agents/database.md](docs/agents/database.md).
-- **Never edit CI workflows** under `.github/workflows/` unless explicitly asked.
-- **Never use `AUTH_MODE=none` outside tests**, and never print `DATABASE_URL`
-  or other secrets to logs/CI.
-- **Frontend: don't call `fetch`/`axios` directly.** Use the shared `apiClient`
-  from `frontend/src/api.ts`. → [docs/agents/frontend.md](docs/agents/frontend.md).
-- **Reach for the right backend abstraction**, not escape hatches: persistence
-  goes through the `Storage` trait (`src/storage/`); don't open ad-hoc DB
-  connections in handlers.
+```bash
+LYNX_E2E_CONTAINER=lynx LYNX_E2E_CONCURRENCY=100 \
+  cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
+```
 
-## Definition of Done
+GeoIP tests download MaxMind files, skip when download fails. Done = commands above pass, storage change checked on both databases, test added for changed behavior. CI gate: `pr-quality-gate.yml`, on pull requests to `main` or by manual dispatch.
 
-Work is complete only when the quality-gate commands above pass, schema changes
-are validated on both backends, and tests are added/updated for changed
-behavior. The **PR Quality Gate** workflow must be green before review.
+## Layout
 
-## Agent Operating Contract
-
-Every session follows the standards in
-[docs/agents/engineering-standards.md](docs/agents/engineering-standards.md).
-Key always-on rules:
-
-- **Operate autonomously.** Make the most reasonable assumption on ambiguity,
-  document it, and proceed; only pause for destructive/irreversible actions.
-  Announce explicit completion — do not stop silently.
-- **Make invalid states unrepresentable**; push invariants into the type system.
-- **Refactor ruthlessly** (no internal backward-compat duty) and prune dead
-  code — except the database, where data integrity is non-negotiable.
-- **Keep files ≤ ~500 lines**; split into cohesive submodules as they grow.
-- **Handle errors idiomatically** (`Result`/`Option`, `?`, `thiserror`,
-  `anyhow`); never swallow them.
-- **Avoid reflexive `.clone()`/`Rc`/`Arc`/`Box<dyn _>`** to appease the borrow
-  checker — redesign data flow instead. Justified shared ownership (e.g.
-  `Arc<Pool>`) and the deliberate `Storage` trait object remain fine.
-
-## Agent Skills
-
-Reusable, project-agnostic agent skills are vendored as a **git submodule** at
-[.github/skills](.github/skills), tracking
-[BTreeMap/SKILLs](https://github.com/BTreeMap/SKILLs). Each skill is a
-self-contained `SKILL.md` (e.g.
-[.github/skills/git-commits/SKILL.md](.github/skills/git-commits/SKILL.md)) —
-load it on demand when its description matches the task. Hand-authored commit
-messages MUST follow the
-[git-commits](.github/skills/git-commits/SKILL.md) skill.
-
-- **Don't edit skills in place.** The submodule is read-only here; skills are
-  managed centrally upstream. Propose changes in `BTreeMap/SKILLs`, then bump
-  the pointer below.
-- **Sync skills** by advancing the submodule and committing the new pointer:
-  ```bash
-  git submodule update --remote .github/skills
-  git commit -m "chore(skills): bump skills submodule"
-  ```
-- **Fresh checkouts** must init submodules (`git clone --recurse-submodules` or
-  `git submodule update --init --recursive`); CI checkouts already pass
-  `submodules: recursive`.
-
-## Domain Documentation (load on demand)
-
-| When working on… | Read |
+| Path | Concern |
 |---|---|
-| Persistence, models, schema, migrations | [docs/agents/database.md](docs/agents/database.md) |
-| Tests, CI gate, E2E, drift checks | [docs/agents/testing.md](docs/agents/testing.md) |
-| React/TypeScript frontend | [docs/agents/frontend.md](docs/agents/frontend.md) |
-| Full engineering standards & output contract | [docs/agents/engineering-standards.md](docs/agents/engineering-standards.md) |
-| Reusable agent skills (commit style, authoring) | [.github/skills/README.md](.github/skills/README.md) |
+| `src/main.rs` | CLI (`admin`, `user`, `patch`, `analytics`), server startup, shutdown |
+| `src/config/` | Every setting, from env |
+| `src/auth/` | Token validation: OIDC, Cloudflare Access, none |
+| `src/api/` | Management routes, handlers, analytics API, embedded dashboard |
+| `src/redirect/` | Redirect routes and handlers |
+| `src/storage/` | `Storage` trait, SQLite, PostgreSQL, cache and click actor |
+| `src/analytics/` | Client IP extraction, GeoIP, aggregator |
+| `src/cursor.rs` | Signed pagination cursors |
+| `build.rs` | Code-length table, frontend build |
+| `frontend/src/` | Dashboard |
+| `tests/` | Integration tests; `external/` black-box, benchmark; `performance_harness` flamegraphs |
+| `benches/` | Divan microbenchmarks |
+| `.github/skills/` | Submodule of [BTreeMap/SKILLs](https://github.com/BTreeMap/SKILLs); read-only here, `sync-skills.yml` bumps it |
+
+## Commits
+
+Conventional Commits. Imperative, capitalized subject, 70 characters max. Body wrapped at 72, says why. See `.github/skills/git-commit/SKILL.md`. Small commits, each one builds. End every commit with:
+
+```text
+Co-authored-by: Joe Fang <25814618+MinecraftFuns@users.noreply.github.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
+```
+
+No tool, session or tracking links in commit messages.
