@@ -42,7 +42,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run clippy
-        run: cargo clippy --all-features -- -D warnings -A clippy::too_many_arguments
+        run: cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments
 
       - name: Run unit tests
         run: cargo test

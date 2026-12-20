@@ -304,7 +304,6 @@ jobs:
       - name: Capture representative flamegraphs
         run: >-
           cargo test --profile profiling --locked
-          --features profiling
           --test performance_harness
           representative_hot_path_flamegraphs
           -- --ignored --nocapture

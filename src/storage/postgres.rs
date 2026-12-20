@@ -1286,10 +1286,7 @@ impl Storage for PostgresStorage {
         original_url: &str,
         created_by: Option<&str>,
     ) -> StorageResult<Arc<ShortenedUrl>> {
-        let created_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| StorageError::Other(e.into()))?
-            .as_secs() as i64;
+        let created_at = crate::clock::unix_now();
 
         let result = sqlx::query(
             r#"
@@ -1380,10 +1377,7 @@ impl Storage for PostgresStorage {
         new_url: &str,
         updated_by: Option<&str>,
     ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
-        let changed_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| StorageError::Other(e.into()))?
-            .as_secs() as i64;
+        let changed_at = crate::clock::unix_now();
 
         let mut tx = self.pool.begin().await.map_err(|e| anyhow!(e))?;
 
@@ -1456,10 +1450,7 @@ impl Storage for PostgresStorage {
         history_id: i64,
         restored_by: Option<&str>,
     ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
-        let changed_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| StorageError::Other(e.into()))?
-            .as_secs() as i64;
+        let changed_at = crate::clock::unix_now();
 
         let mut tx = self.pool.begin().await.map_err(|e| anyhow!(e))?;
 
@@ -1657,9 +1648,7 @@ impl Storage for PostgresStorage {
         email: Option<&str>,
         auth_method: &str,
     ) -> Result<()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs() as i64;
+        let now = crate::clock::unix_now();
 
         sqlx::query(
             r#"
@@ -1697,9 +1686,7 @@ impl Storage for PostgresStorage {
     }
 
     async fn promote_to_admin(&self, user_id: &str, auth_method: &str) -> Result<()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs() as i64;
+        let now = crate::clock::unix_now();
 
         sqlx::query(
             r#"
@@ -1879,10 +1866,7 @@ impl Storage for PostgresStorage {
             return Ok(());
         }
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| anyhow!(e))?
-            .as_secs() as i64;
+        let now = crate::clock::unix_now();
 
         let mut short_codes = Vec::with_capacity(records.len());
         let mut time_buckets = Vec::with_capacity(records.len());
@@ -2079,7 +2063,7 @@ impl Storage for PostgresStorage {
     ) -> Result<(i64, i64)> {
         // Compute cutoff_time and round to the start of an hour
         // This ensures time_bucket is always a valid hourly boundary
-        let raw_cutoff_time = chrono::Utc::now().timestamp() - (retention_days * 86400);
+        let raw_cutoff_time = crate::clock::unix_now() - (retention_days * 86400);
         let cutoff_time = (raw_cutoff_time / 3600) * 3600;
 
         // Count old entries before pruning
@@ -2141,7 +2125,7 @@ impl Storage for PostgresStorage {
             .collect();
         let group_by_clause = group_by_expressions.join(", ");
 
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::clock::unix_now();
         let mut tx = self.pool.begin().await?;
 
         // Create aggregated entries with time_bucket set to cutoff_time

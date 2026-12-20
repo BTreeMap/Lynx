@@ -1,6 +1,7 @@
 pub mod analytics;
 pub mod api;
 pub mod auth;
+pub mod clock;
 pub mod config;
 pub mod cursor;
 pub mod models;

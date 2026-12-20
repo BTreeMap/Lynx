@@ -145,7 +145,7 @@ async fn test_storage_integration() {
         let geo = geoip.lookup(ip);
         let rec = lynx::analytics::AnalyticsRecord {
             short_code: "test123".to_string(),
-            timestamp: chrono::Utc::now().timestamp(),
+            timestamp: lynx::clock::unix_now(),
             geo_location: geo,
             client_ip: Some(ip),
         };
@@ -244,7 +244,7 @@ async fn test_auto_flush() {
         let geo = geoip.lookup(ip);
         let rec = lynx::analytics::AnalyticsRecord {
             short_code: format!("auto{}", i % 3),
-            timestamp: chrono::Utc::now().timestamp(),
+            timestamp: lynx::clock::unix_now(),
             geo_location: geo,
             client_ip: Some(ip),
         };
@@ -314,7 +314,7 @@ async fn test_aggregation_dimensions() {
         for _ in 0..*count {
             let rec = lynx::analytics::AnalyticsRecord {
                 short_code: "multi".to_string(),
-                timestamp: chrono::Utc::now().timestamp(),
+                timestamp: lynx::clock::unix_now(),
                 geo_location: geo.clone(),
                 client_ip: Some(ip),
             };
