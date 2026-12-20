@@ -1426,10 +1426,7 @@ impl Storage for SqliteStorage {
         original_url: &str,
         created_by: Option<&str>,
     ) -> StorageResult<Arc<ShortenedUrl>> {
-        let created_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| StorageError::Other(e.into()))?
-            .as_secs() as i64;
+        let created_at = crate::clock::unix_now();
 
         let result = sqlx::query(
             r#"
@@ -1520,10 +1517,7 @@ impl Storage for SqliteStorage {
         new_url: &str,
         updated_by: Option<&str>,
     ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
-        let changed_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| StorageError::Other(e.into()))?
-            .as_secs() as i64;
+        let changed_at = crate::clock::unix_now();
 
         let mut tx = self.pool.begin().await.map_err(|e| anyhow!(e))?;
 
@@ -1597,10 +1591,7 @@ impl Storage for SqliteStorage {
         history_id: i64,
         restored_by: Option<&str>,
     ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
-        let changed_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| StorageError::Other(e.into()))?
-            .as_secs() as i64;
+        let changed_at = crate::clock::unix_now();
 
         let mut tx = self.pool.begin().await.map_err(|e| anyhow!(e))?;
 
@@ -1797,9 +1788,7 @@ impl Storage for SqliteStorage {
         email: Option<&str>,
         auth_method: &str,
     ) -> Result<()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs() as i64;
+        let now = crate::clock::unix_now();
 
         sqlx::query(
             r#"
@@ -1837,9 +1826,7 @@ impl Storage for SqliteStorage {
     }
 
     async fn promote_to_admin(&self, user_id: &str, auth_method: &str) -> Result<()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs() as i64;
+        let now = crate::clock::unix_now();
 
         sqlx::query(
             r#"
@@ -2019,10 +2006,7 @@ impl Storage for SqliteStorage {
             return Ok(());
         }
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| anyhow!(e))?
-            .as_secs() as i64;
+        let now = crate::clock::unix_now();
 
         let mut transaction = self.pool.begin().await?;
         for record in records {
@@ -2196,7 +2180,7 @@ impl Storage for SqliteStorage {
     ) -> Result<(i64, i64)> {
         // Compute cutoff_time and round to the start of an hour
         // This ensures time_bucket is always a valid hourly boundary
-        let raw_cutoff_time = chrono::Utc::now().timestamp() - (retention_days * 86400);
+        let raw_cutoff_time = crate::clock::unix_now() - (retention_days * 86400);
         let cutoff_time = (raw_cutoff_time / 3600) * 3600;
 
         // Count old entries before pruning
@@ -2257,7 +2241,7 @@ impl Storage for SqliteStorage {
             .collect();
         let group_by_clause = group_by_expressions.join(", ");
 
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::clock::unix_now();
         let mut tx = self.pool.begin().await?;
 
         // Create aggregated entries with time_bucket set to cutoff_time
@@ -3573,8 +3557,8 @@ mod tests {
             .unwrap();
 
         // Create analytics data older than 30 days
-        let old_time = chrono::Utc::now().timestamp() - (40 * 86400); // 40 days ago
-        let recent_time = chrono::Utc::now().timestamp() - (10 * 86400); // 10 days ago
+        let old_time = crate::clock::unix_now() - (40 * 86400); // 40 days ago
+        let recent_time = crate::clock::unix_now() - (10 * 86400); // 10 days ago
 
         let records = vec![
             // Old records (will be pruned)
@@ -3640,7 +3624,7 @@ mod tests {
             .unwrap();
 
         // Create analytics data with different hours
-        let old_time = chrono::Utc::now().timestamp() - (40 * 86400); // 40 days ago
+        let old_time = crate::clock::unix_now() - (40 * 86400); // 40 days ago
 
         let records = vec![
             rollup(
@@ -3692,7 +3676,7 @@ mod tests {
         assert_eq!(analytics[0].visit_count, 10); // 5 + 3 + 2
 
         // The time_bucket should be at the cutoff_time (rounded to hour start)
-        let raw_cutoff = chrono::Utc::now().timestamp() - (30 * 86400);
+        let raw_cutoff = crate::clock::unix_now() - (30 * 86400);
         let expected_cutoff = (raw_cutoff / 3600) * 3600;
         assert_eq!(analytics[0].time_bucket, expected_cutoff);
     }

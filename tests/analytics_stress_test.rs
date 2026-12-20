@@ -221,7 +221,7 @@ async fn test_prune_preserves_data_consistency() {
         .unwrap();
 
     // Insert old data with various dimensions
-    let old_time = chrono::Utc::now().timestamp() - (60 * 86400); // 60 days ago
+    let old_time = lynx::clock::unix_now() - (60 * 86400); // 60 days ago
     let mut records = vec![];
 
     // Create 100 entries with different dimensions

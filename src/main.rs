@@ -334,11 +334,9 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                     "{:<40} {:<15} {:<40} Created At",
                     "User ID", "Auth Method", "Email"
                 );
-                println!("{}", "-".repeat(120));
+                println!("{}", "-".repeat(127));
                 for (user_id, auth_method, email, created_at) in users {
-                    let datetime = chrono::DateTime::from_timestamp(created_at, 0)
-                        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
-                        .unwrap_or_else(|| created_at.to_string());
+                    let datetime = format_time(created_at);
                     println!(
                         "{:<40} {:<15} {:<40} {}",
                         user_id, auth_method, email, datetime
@@ -398,7 +396,7 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                     "{:<15} {:<60} {:<10} {:<10} Created At",
                     "Short Code", "Original URL", "Clicks", "Active"
                 );
-                println!("{}", "-".repeat(120));
+                println!("{}", "-".repeat(128));
                 for link in links {
                     let url_display = if link.original_url.len() > 57 {
                         format!("{}...", &link.original_url[..57])
@@ -406,9 +404,7 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                         link.original_url.clone()
                     };
                     let active_str = if link.is_active { "✓" } else { "✗" };
-                    let datetime = chrono::DateTime::from_timestamp(link.created_at, 0)
-                        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
-                        .unwrap_or_else(|| link.created_at.to_string());
+                    let datetime = format_time(link.created_at);
                     println!(
                         "{:<15} {:<60} {:<10} {:<10} {}",
                         link.short_code, url_display, link.clicks, active_str, datetime
@@ -798,4 +794,16 @@ async fn run_server() -> Result<()> {
 
     result?;
     Ok(())
+}
+
+/// A stored Unix time as an HTTP date, or the raw number if it is out of range.
+fn format_time(seconds: i64) -> String {
+    // httpdate covers 1970 through 9999.
+    if (0..253_402_300_800).contains(&seconds) {
+        httpdate::fmt_http_date(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds as u64),
+        )
+    } else {
+        seconds.to_string()
+    }
 }

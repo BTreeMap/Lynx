@@ -75,7 +75,6 @@ mime_guess = "2"
 
 # CLI
 clap = { version = "4", features = ["derive"] }
-chrono = "0.4"
 
 # Analytics - GeoIP
 maxminddb = { version = "0.34", features = ["mmap"] }
