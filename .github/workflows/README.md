@@ -88,7 +88,7 @@ docker pull ghcr.io/btreemap/lynx:v1.0.0
 
 The image is built from `scratch` and holds three things:
 
-- `/opt/lynx`, a statically linked binary (musl libc, mimalloc as allocator)
+- `/lynx`, a statically linked binary (musl libc, mimalloc as allocator)
 - the CA roots, for calls to the sign-in provider
 - `/home/lynx`, an empty data directory owned by uid 1000, which the process runs as
 

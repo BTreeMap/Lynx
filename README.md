@@ -118,10 +118,10 @@ Admins see every link and are the only ones who can deactivate or reactivate one
 A person is an admin if their token says so (`"is_admin": true`, or `admin` in a `roles` or `role` claim) or if you promote them:
 
 ```bash
-docker exec lynx /opt/lynx user list                       # ids of everyone who has signed in
-docker exec lynx /opt/lynx admin promote <user-id> oauth   # or: cloudflare
-docker exec lynx /opt/lynx admin demote <user-id> oauth
-docker exec lynx /opt/lynx admin list
+docker exec lynx /lynx user list                       # ids of everyone who has signed in
+docker exec lynx /lynx admin promote <user-id> oauth   # or: cloudflare
+docker exec lynx /lynx admin demote <user-id> oauth
+docker exec lynx /lynx admin list
 ```
 
 Four more commands help with housekeeping:

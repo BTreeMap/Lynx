@@ -22,8 +22,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
     target="$(uname -m)-unknown-linux-musl" \
     && cargo build --release --locked --target "$target" --bin lynx \
-    && mkdir -p /rootfs/opt /rootfs/etc/ssl/certs /data \
-    && cp "target/$target/release/lynx" /rootfs/opt/lynx \
+    && mkdir -p /rootfs/etc/ssl/certs /data \
+    && cp "target/$target/release/lynx" /rootfs/lynx \
     && cp /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/
 
 FROM scratch
@@ -40,4 +40,4 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     REDIRECT_PORT=3000 \
     AUTH_MODE=none
 EXPOSE 8080 3000
-ENTRYPOINT ["/opt/lynx"]
+ENTRYPOINT ["/lynx"]

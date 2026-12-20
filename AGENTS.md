@@ -66,7 +66,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Comments rare: only what code cannot say. No doc comments restating names.
 - New code in small single-purpose files. `storage/sqlite.rs`, `storage/postgres.rs`, `storage/cached.rs`, `analytics/aggregator.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
 - No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<dyn Storage>`) fine.
-- Image = `scratch` plus static musl `/opt/lynx` plus CA bundle plus empty `/home/lynx` (uid 1000). No shell, no loader, no shared library. New runtime file only if binary cannot run without it. Keep `/opt/lynx`, uid 1000, `/home/lynx/lynx.db`: deployed volumes and `docker exec` depend on them. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
+- Image = `scratch` plus static musl `/lynx` plus CA bundle plus empty `/home/lynx` (uid 1000). No shell, no loader, no shared library. New runtime file only if binary cannot run without it. Keep uid 1000 and `/home/lynx/lynx.db`: deployed SQLite volumes depend on them. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
 - musl builds use mimalloc (`main.rs`, `cfg(target_env = "musl")`): musl malloc holds one global lock. Other targets keep system allocator.
 - Dependencies latest stable, no unused crate or feature. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
 - Config = env vars only (`config/mod.rs`; `ENABLE_TIMING_HEADERS` read in `main.rs`). New var: README table, same commit.
