@@ -128,16 +128,6 @@ pub trait Storage: Send + Sync {
     /// Get the history of destinations for a short code, ordered by changed_at DESC
     async fn get_url_history(&self, short_code: &str) -> Result<Vec<UrlHistoryEntry>>;
 
-    /// Restore a URL to a historical destination.
-    /// Records the current destination in the history table within a single
-    /// transaction. Returns the updated URL, or `None` if the code does not exist.
-    async fn restore_url(
-        &self,
-        short_code: &str,
-        history_id: i64,
-        restored_by: Option<&str>,
-    ) -> StorageResult<Option<Arc<ShortenedUrl>>>;
-
     /// Increment click count by the provided amount
     async fn increment_clicks(&self, short_code: &str, amount: u64) -> Result<()>;
 

@@ -430,44 +430,6 @@ pub async fn get_url_history(
     }
 }
 
-/// Restore a shortened URL to a previous destination (owner or admin).
-/// The current destination is recorded in the URL's history.
-pub async fn restore_url(
-    State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
-    Path((encoded_code, history_id)): Path<(String, i64)>,
-) -> Result<Json<ShortenedUrlResponse>, ApiError> {
-    let code = decode_code_path_param(&encoded_code)?;
-
-    authorize_url_mutation(state.storage.as_ref(), &claims, &code).await?;
-
-    // History keeps every destination ever stored, including ones the
-    // redirect server cannot send.
-    let history = state
-        .storage
-        .get_url_history(&code)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to read history: {}", e)))?;
-    if let Some(entry) = history.iter().find(|entry| entry.id == history_id) {
-        require_servable(&entry.historic_url)?;
-    }
-
-    let restored_by = claims.as_ref().and_then(|c| c.user_id());
-
-    match state
-        .storage
-        .restore_url(&code, history_id, restored_by.as_deref())
-        .await
-    {
-        Ok(Some(url)) => Ok(Json(ShortenedUrlResponse::with_base(
-            url,
-            Some(state.config.redirect_base_url.as_str()),
-        ))),
-        Ok(None) => Err(ApiError::NotFound("URL not found".to_string())),
-        Err(e) => Err(ApiError::NotFound(format!("Failed to restore URL: {}", e))),
-    }
-}
-
 /// List all shortened URLs
 pub async fn list_urls(
     State(state): State<Arc<AppState>>,

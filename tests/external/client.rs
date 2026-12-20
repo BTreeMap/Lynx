@@ -273,24 +273,6 @@ impl ExternalService {
         decode_expected(response, StatusCode::OK, "GET /api/urls/{code}/history").await
     }
 
-    pub async fn restore(&self, code: &str, history_id: i64) -> Result<UrlRecord> {
-        let response = self
-            .client
-            .post(self.api_code_action_url(
-                "api/urls",
-                code,
-                &format!("history/{history_id}/restore"),
-            )?)
-            .send()
-            .await?;
-        decode_expected(
-            response,
-            StatusCode::OK,
-            "POST /api/urls/{code}/history/{id}/restore",
-        )
-        .await
-    }
-
     pub async fn redirect(&self, code: &str) -> Result<RedirectResponse> {
         let response = self.client.get(self.redirect_url(code)?).send().await?;
         let status = response.status();

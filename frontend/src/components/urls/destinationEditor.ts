@@ -5,15 +5,10 @@ import type { ShortenedUrl, UrlHistoryEntry } from '../../types';
 import { extractErrorMessage } from '../../utils/errorHandling';
 
 /**
- * Changing where a link points — by typing a new destination, or by restoring a
- * previous one.
- *
- * Both are the same operation on the same field, differing only in where the new value
- * comes from, and both were previously spelled out twice over six `useState` cells
- * (`isEditOpen`, `editValue`, `isSaving`, `editError`, `restoreTarget`, `isRestoring`,
- * `restoreError`). Those admit combinations the UI cannot mean — both dialogs open,
- * saving with the dialog shut, a restore error attached to no entry — and each dialog
- * had to re-derive its own copy of "am I busy".
+ * Changing where a link points, by typing a new destination or by restoring a previous
+ * one. Both send the same update and differ only in where the new value comes from, so
+ * one machine covers both dialogs: they cannot both be open, and neither can save while
+ * shut.
  */
 
 /** Whether a submission is in flight, and the failure left by the last one. */
@@ -98,6 +93,22 @@ export const editorError = (state: EditorState): string | null =>
 
 export const editorBusy = isSubmitting;
 
+/** What the open dialog would save; `null` when it is closed or the draft is blank. */
+export const destinationToSave = (state: EditorState): string | null => {
+    switch (state.tag) {
+        case 'closed':
+            return null;
+        case 'editing': {
+            const draft = state.draft.trim();
+            return draft.length === 0 ? null : draft;
+        }
+        case 'restoring':
+            return state.entry.historic_url;
+        default:
+            return assertNever(state);
+    }
+};
+
 /* ---------------------------------------------------------------------------
    The effect boundary
 --------------------------------------------------------------------------- */
@@ -147,33 +158,22 @@ export const useDestinationEditor = (
             return;
         }
 
-        // The two variants differ only here: what to send, and what to say when it fails.
-        const attempt: { run: () => Promise<ShortenedUrl>; failure: string } | null =
-            state.tag === 'editing'
-                ? state.draft.trim().length === 0
-                    ? null
-                    : {
-                          run: () => apiClient.updateUrl(code, state.draft.trim()),
-                          failure: 'Failed to update destination',
-                      }
-                : {
-                      run: () => apiClient.restoreUrl(code, state.entry.id),
-                      failure: 'Failed to restore destination',
-                  };
-
-        if (attempt === null) {
+        const destination = destinationToSave(state);
+        if (destination === null) {
             dispatch({ type: 'failed', message: EMPTY_DESTINATION });
             return;
         }
+        const failure =
+            state.tag === 'editing' ? 'Failed to update destination' : 'Failed to restore destination';
 
         dispatch({ type: 'submitted' });
-        void attempt.run().then(
+        void apiClient.updateUrl(code, destination).then(
             (updated) => {
                 dispatch({ type: 'succeeded' });
                 onUpdated(updated);
             },
             (error: unknown) => {
-                dispatch({ type: 'failed', message: extractErrorMessage(error, attempt.failure) });
+                dispatch({ type: 'failed', message: extractErrorMessage(error, failure) });
             },
         );
     }, [code, state, onUpdated]);

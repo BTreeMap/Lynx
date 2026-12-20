@@ -147,14 +147,6 @@ export const apiClient = {
         return data;
     },
 
-    async restoreUrl(code: string, historyId: number): Promise<ShortenedUrl> {
-        const { data } = await api.post<ShortenedUrl>(
-            `/urls/${encodeShortCodeForApi(code)}/history/${historyId}/restore`,
-            {},
-        );
-        return data;
-    },
-
     async listUrls({ limit = 50, cursor, signal }: ListOptions = {}): Promise<PaginatedUrlsResponse> {
         const { data } = await api.get<PaginatedUrlsResponse>('/urls', {
             params: { limit, cursor },

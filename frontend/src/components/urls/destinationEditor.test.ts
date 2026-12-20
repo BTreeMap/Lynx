@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { UrlHistoryEntry } from '../../types';
 import {
     CLOSED,
+    destinationToSave,
     editorBusy,
     editorError,
     editorReducer,
@@ -105,5 +106,25 @@ describe('settling', () => {
         expect(editorReducer(CLOSED, { type: 'succeeded' })).toBe(CLOSED);
         expect(editorReducer(CLOSED, { type: 'failed', message: 'late' })).toBe(CLOSED);
         expect(editorReducer(CLOSED, { type: 'draftChanged', draft: 'x' })).toBe(CLOSED);
+    });
+});
+
+describe('what a submission saves', () => {
+    it('saves the trimmed draft, and nothing for a blank one', () => {
+        const draft = (text: string) =>
+            editorReducer(opened(), { type: 'draftChanged', draft: text });
+        expect(destinationToSave(draft('  https://example.com/next  '))).toBe(
+            'https://example.com/next',
+        );
+        expect(destinationToSave(draft('   '))).toBeNull();
+    });
+
+    it('saves the history entry\'s destination when restoring', () => {
+        const restoring = editorReducer(CLOSED, { type: 'restoreOpened', entry: ENTRY });
+        expect(destinationToSave(restoring)).toBe('https://example.com/old');
+    });
+
+    it('saves nothing while closed', () => {
+        expect(destinationToSave(CLOSED)).toBeNull();
     });
 });

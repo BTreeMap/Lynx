@@ -498,23 +498,6 @@ impl Storage for CachedStorage {
         self.inner.get_url_history(short_code).await
     }
 
-    async fn restore_url(
-        &self,
-        short_code: &str,
-        history_id: i64,
-        restored_by: Option<&str>,
-    ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
-        let result = self
-            .inner
-            .restore_url(short_code, history_id, restored_by)
-            .await?;
-
-        // Invalidate cache so the restored destination is served immediately
-        self.invalidate_cache(short_code).await;
-
-        Ok(result)
-    }
-
     async fn increment_clicks(&self, short_code: &str, amount: u64) -> Result<()> {
         self.buffer_click_owned(short_code.to_owned(), amount)
             .map_err(anyhow::Error::from)

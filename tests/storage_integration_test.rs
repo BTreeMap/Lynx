@@ -871,7 +871,7 @@ async fn test_postgres_concurrent_init() {
 }
 
 #[tokio::test]
-async fn test_url_update_history_and_restore_sqlite() {
+async fn test_url_update_history_sqlite() {
     if !should_test_backend("sqlite") {
         return;
     }
@@ -917,41 +917,16 @@ async fn test_url_update_history_and_restore_sqlite() {
     assert_eq!(history[1].historic_url, "https://v1.example.com");
     assert!(history[0].changed_at >= history[1].changed_at);
 
-    // Restore to the original destination using the oldest history entry.
-    let original_entry_id = history[1].id;
-    let restored = storage
-        .restore_url("hist1", original_entry_id, Some("owner"))
-        .await
-        .unwrap()
-        .expect("restore should return the URL");
-    assert_eq!(restored.original_url, "https://v1.example.com");
-
-    // The active record now serves the restored destination.
-    let active = storage
-        .get_authoritative("hist1")
-        .await
-        .unwrap()
-        .expect("URL should exist");
-    assert_eq!(active.original_url, "https://v1.example.com");
-
-    // Restoring records the destination that was active at restore time (v3).
-    let history = storage.get_url_history("hist1").await.unwrap();
-    assert_eq!(history.len(), 3);
-    assert_eq!(history[0].historic_url, "https://v3.example.com");
-
     // Updating a non-existent code returns None.
     assert!(storage
         .update_url("missing", "https://nope.example.com", None)
         .await
         .unwrap()
         .is_none());
-
-    // Restoring with an unknown history id errors out.
-    assert!(storage.restore_url("hist1", 999_999, None).await.is_err());
 }
 
 #[tokio::test]
-async fn test_url_update_history_and_restore_postgres() {
+async fn test_url_update_history_postgres() {
     if !should_test_backend("postgres") {
         return;
     }
@@ -1003,18 +978,4 @@ async fn test_url_update_history_and_restore_postgres() {
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].historic_url, "https://v2.example.com");
     assert_eq!(history[1].historic_url, "https://v1.example.com");
-
-    let original_entry_id = history[1].id;
-    let restored = storage
-        .restore_url(&code, original_entry_id, Some("owner"))
-        .await
-        .unwrap()
-        .expect("restore should return the URL");
-    assert_eq!(restored.original_url, "https://v1.example.com");
-
-    let history = storage.get_url_history(&code).await.unwrap();
-    assert_eq!(history.len(), 3);
-    assert_eq!(history[0].historic_url, "https://v3.example.com");
-
-    assert!(storage.restore_url(&code, 999_999_999, None).await.is_err());
 }
