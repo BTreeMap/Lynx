@@ -1,62 +1,43 @@
-# syntax=docker/dockerfile:1.26
+# syntax=docker/dockerfile:1
 
-# Use the official Rust image as the builder stage
-FROM rust:1.97-slim AS builder
+FROM node:26-slim AS frontend
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run verify
 
-# Install build dependencies
-RUN apt-get update && apt-get install -y \
-    pkg-config \
-    libssl-dev \
+FROM rust:1.100.1-slim-trixie AS backend
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends musl-tools ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-
-# Set the working directory
-WORKDIR /usr/src/lynx
-
-# Copy the entire project
-COPY . .
-
-# Build the application. BuildKit persists only this trusted build cache between
-# CI runs; Cargo still validates every dependency and source input itself. Copy
-# the final binary outside the mount because mount contents never enter a layer.
+WORKDIR /app
+RUN rustup target add "$(uname -m)-unknown-linux-musl"
+COPY Cargo.toml Cargo.lock build.rs ./
+COPY src ./src
+COPY benches ./benches
+COPY --from=frontend /app/frontend/dist ./frontend/dist
+# The runtime image holds a static binary, the CA roots and an empty data directory.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/usr/src/lynx/target \
-    cargo build --release --locked && \
-    cp target/release/lynx /tmp/lynx
+    --mount=type=cache,target=/app/target \
+    target="$(uname -m)-unknown-linux-musl" \
+    && cargo build --release --locked --target "$target" --bin lynx \
+    && mkdir -p /rootfs/etc/ssl/certs /data \
+    && cp "target/$target/release/lynx" /rootfs/lynx \
+    && cp /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/
 
-# Use a minimal image for the final stage
-FROM debian:trixie-slim
-
-# Install runtime dependencies
-RUN apt-get update && apt-get install -y \
-    ca-certificates \
-    libssl3 \
-    && rm -rf /var/lib/apt/lists/*
-
-# Create a non-root user
-RUN groupadd --gid 1000 lynx && \
-    useradd --uid 1000 --gid 1000 --shell /bin/bash --create-home lynx
-
-# Environment variables (see .env.example for details)
-ENV DATABASE_BACKEND=sqlite \
+FROM scratch
+COPY --from=backend /rootfs /
+COPY --from=backend --chown=1000:1000 /data /home/lynx
+USER 1000:1000
+WORKDIR /home/lynx
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    DATABASE_BACKEND=sqlite \
     DATABASE_URL=sqlite:///home/lynx/lynx.db \
     API_HOST=0.0.0.0 \
     API_PORT=8080 \
     REDIRECT_HOST=0.0.0.0 \
     REDIRECT_PORT=3000 \
     AUTH_MODE=none
-
-# Copy the built binary from the builder stage
-COPY --from=builder /tmp/lynx /opt/lynx
-
-# Set the user
-USER lynx
-
-# Create working directory for database
-WORKDIR /home/lynx
-
-# Expose the API and redirect server ports
 EXPOSE 8080 3000
-
-# Set the entrypoint
-ENTRYPOINT ["/opt/lynx"]
+ENTRYPOINT ["/lynx"]

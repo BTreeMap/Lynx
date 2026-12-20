@@ -87,7 +87,7 @@ jobs:
       DATABASE_URL: postgresql://lynx:lynx_password@localhost:5432/lynx
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18-alpine3.23
         env:
           POSTGRES_USER: lynx
           POSTGRES_PASSWORD: lynx_password
@@ -133,9 +133,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-
-      - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
 
       - uses: docker/setup-buildx-action@v4
 
@@ -196,6 +193,8 @@ jobs:
       - name: Start Lynx container
         run: |
           docker run --detach --name lynx \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --volume lynx-data:/home/lynx \
             --publish 8080:8080 --publish 3000:3000 \
             --env DATABASE_BACKEND=sqlite --env DATABASE_URL \
             --env RUST_LOG=info \
@@ -231,7 +230,7 @@ jobs:
       DATABASE_URL: postgresql://lynx:lynx_password@localhost:5432/lynx
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18-alpine3.23
         env:
           POSTGRES_USER: lynx
           POSTGRES_PASSWORD: lynx_password
@@ -273,6 +272,7 @@ jobs:
       - name: Start Lynx container
         run: |
           docker run --detach --name lynx --network host \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
             --env DATABASE_BACKEND=postgres --env DATABASE_URL \
             --env RUST_LOG=info \
             --env AUTH_MODE=none \

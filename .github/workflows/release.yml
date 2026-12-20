@@ -168,25 +168,6 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
-        with:
-          save_cache: ${{ github.event_name == 'release' && github.event.action == 'published' }}
-
-      - name: Verify frontend build
-        run: |
-          if [ ! -d "frontend/dist" ]; then
-            echo "ERROR: frontend/dist directory not found!"
-            exit 1
-          fi
-          echo "Frontend dist contents:"
-          ls -la frontend/dist/
-          echo "Checking .dockerignore:"
-          cat .dockerignore
-          echo "Files in frontend directory:"
-          ls -la frontend/
-        shell: bash
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 

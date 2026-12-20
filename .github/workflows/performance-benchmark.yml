@@ -29,7 +29,7 @@ jobs:
       DATABASE_URL: postgresql://lynx:lynx_benchmark_pass@localhost:5432/lynx
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18-alpine3.23
         env:
           POSTGRES_USER: lynx
           POSTGRES_PASSWORD: lynx_benchmark_pass
@@ -134,7 +134,7 @@ jobs:
       DATABASE_URL: postgresql://lynx:lynx_benchmark_pass@localhost:5432/lynx
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18-alpine3.23
         env:
           POSTGRES_USER: lynx
           POSTGRES_PASSWORD: lynx_benchmark_pass
@@ -268,7 +268,7 @@ jobs:
       DATABASE_URL: postgresql://lynx:lynx_benchmark_pass@localhost:5432/lynx
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18-alpine3.23
         env:
           POSTGRES_USER: lynx
           POSTGRES_PASSWORD: lynx_benchmark_pass

@@ -86,16 +86,18 @@ docker pull ghcr.io/btreemap/lynx:v1.0.0
 
 ## Docker Image Details
 
-The Docker images are based on Debian slim and include:
-- Pre-built Lynx binary
-- Runtime dependencies (ca-certificates, libssl3)
-- Non-root user (`lynx`)
-- Default SQLite database configuration
-- Exposed ports: 8080 (API), 3000 (Redirect)
+The image is built from `scratch` and holds three things:
+
+- `/lynx`, a statically linked binary (musl libc)
+- the CA roots, for calls to the sign-in provider
+- `/home/lynx`, an empty data directory owned by uid 1000, which the process runs as
+
+It has no shell, package manager or shared library. The default database is
+SQLite in `/home/lynx`; ports 8080 (API) and 3000 (redirect) are exposed.
 
 ### Environment Variables
 
-The Docker images support the following environment variables (see `.env.example` for more):
+The Docker images support the following environment variables (the root `README.md` lists all of them):
 
 - `DATABASE_BACKEND` - Database type (`sqlite` or `postgres`)
 - `DATABASE_URL` - Database connection string
@@ -135,15 +137,15 @@ trusted `push` runs on the default branch, trusted downstream `workflow_run`
 runs whose head is that branch in this repository, and published releases can
 write caches. This prevents a PR from becoming a cache producer.
 
-Frontend jobs use the reusable `build-frontend` action, which installs, builds,
-lints, and tests the frontend in one step — every flow that needs
-`frontend/dist` therefore verifies it on the way to producing it, so no commit
-can be published, imaged, or benchmarked without having been checked. The
-action runs `npm run verify` (build → lint → test), the same command a
-developer runs locally.
+Jobs that compile Rust on the runner use the reusable `build-frontend` action,
+which installs, builds, lints, and tests the frontend in one step. The
+Dockerfile builds the frontend in its own stage with the same command,
+`npm run verify` (build → lint → test). Every flow that needs `frontend/dist`
+therefore verifies it on the way to producing it, so no commit can be
+published, imaged, or benchmarked without having been checked.
 
 It caches npm's global download store only. The key includes the lockfile hash,
-OS, architecture, and Node 24; `node_modules` and frontend build outputs are
+OS, architecture, and Node 26; `node_modules` and frontend build outputs are
 never cached. `npm ci` verifies lockfile integrity before using cached
 tarballs. The cache is saved directly after installation rather than after
 verification, since it holds resolved dependencies and a lint or test failure
@@ -154,7 +156,7 @@ published-release conditions as the Rust cache writers before saving a cache.
 Docker builds use separate BuildKit cache scopes per architecture. PR builds
 may restore the trusted amd64 scope but never export to it. Main-branch and
 published-release builds are the only Docker cache exporters. The Dockerfile
-uses locked Cargo builds and BuildKit cache mounts for Cargo registry, Git, and
+uses locked Cargo builds and BuildKit cache mounts for the Cargo registry and
 release target data.
 
 Every workflow begins with `permissions: {}`. Build/test jobs receive only

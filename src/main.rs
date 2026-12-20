@@ -7,6 +7,9 @@ use lynx::auth::AuthService;
 use lynx::config::{AuthMode, Config, DatabaseBackend};
 use lynx::storage::{CachedStorage, PostgresStorage, SqliteStorage, Storage};
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Parser)]
 #[command(name = "lynx")]
 #[command(about = "Lynx URL Shortener", long_about = None)]
@@ -130,8 +133,12 @@ enum AnalyticsCommands {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Initialize tracing
-    tracing_subscriber::fmt::init();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
 
     let cli = Cli::parse();
 
