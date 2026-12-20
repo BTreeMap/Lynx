@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use base64::prelude::*;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::sync::OnceLock;
@@ -76,16 +76,12 @@ pub fn verify_cursor(cursor: &str) -> Result<CursorData> {
 
     mac.update(payload.as_bytes());
 
-    let expected_signature = mac.finalize();
-    let expected_bytes = expected_signature.into_bytes();
-
     let provided_bytes = BASE64_URL_SAFE_NO_PAD
         .decode(signature_b64)
         .map_err(|_| anyhow!("Invalid cursor signature encoding"))?;
 
-    // Constant-time comparison
-    use subtle::ConstantTimeEq;
-    if expected_bytes.ct_eq(&provided_bytes[..]).into() {
+    // verify_slice compares in constant time
+    if mac.verify_slice(&provided_bytes).is_ok() {
         // Decode payload
         let json_bytes = BASE64_URL_SAFE_NO_PAD
             .decode(payload)

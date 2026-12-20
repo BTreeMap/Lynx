@@ -2149,33 +2149,41 @@ impl Storage for SqliteStorage {
         };
 
         let results = if let (Some(start), Some(end)) = (start_time, end_time) {
-            sqlx::query_as::<_, crate::analytics::AnalyticsAggregate>(&query_str)
-                .bind(short_code)
-                .bind(start)
-                .bind(end)
-                .bind(limit)
-                .fetch_all(self.pool.as_ref())
-                .await?
+            sqlx::query_as::<_, crate::analytics::AnalyticsAggregate>(sqlx::AssertSqlSafe(
+                query_str.as_str(),
+            ))
+            .bind(short_code)
+            .bind(start)
+            .bind(end)
+            .bind(limit)
+            .fetch_all(self.pool.as_ref())
+            .await?
         } else if let Some(start) = start_time {
-            sqlx::query_as::<_, crate::analytics::AnalyticsAggregate>(&query_str)
-                .bind(short_code)
-                .bind(start)
-                .bind(limit)
-                .fetch_all(self.pool.as_ref())
-                .await?
+            sqlx::query_as::<_, crate::analytics::AnalyticsAggregate>(sqlx::AssertSqlSafe(
+                query_str.as_str(),
+            ))
+            .bind(short_code)
+            .bind(start)
+            .bind(limit)
+            .fetch_all(self.pool.as_ref())
+            .await?
         } else if let Some(end) = end_time {
-            sqlx::query_as::<_, crate::analytics::AnalyticsAggregate>(&query_str)
-                .bind(short_code)
-                .bind(end)
-                .bind(limit)
-                .fetch_all(self.pool.as_ref())
-                .await?
+            sqlx::query_as::<_, crate::analytics::AnalyticsAggregate>(sqlx::AssertSqlSafe(
+                query_str.as_str(),
+            ))
+            .bind(short_code)
+            .bind(end)
+            .bind(limit)
+            .fetch_all(self.pool.as_ref())
+            .await?
         } else {
-            sqlx::query_as::<_, crate::analytics::AnalyticsAggregate>(&query_str)
-                .bind(short_code)
-                .bind(limit)
-                .fetch_all(self.pool.as_ref())
-                .await?
+            sqlx::query_as::<_, crate::analytics::AnalyticsAggregate>(sqlx::AssertSqlSafe(
+                query_str.as_str(),
+            ))
+            .bind(short_code)
+            .bind(limit)
+            .fetch_all(self.pool.as_ref())
+            .await?
         };
 
         Ok(results)
@@ -2264,7 +2272,7 @@ impl Storage for SqliteStorage {
             select_clause, now, now, group_by_clause
         );
 
-        let insert_result = sqlx::query(&aggregate_query)
+        let insert_result = sqlx::query(sqlx::AssertSqlSafe(aggregate_query))
             .bind(cutoff_time)
             .execute(&mut *tx)
             .await?;
