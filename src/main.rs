@@ -7,8 +7,6 @@ use lynx::auth::AuthService;
 use lynx::config::{AuthMode, Config, DatabaseBackend};
 use lynx::storage::{CachedStorage, PostgresStorage, SqliteStorage, Storage};
 
-// musl's allocator takes one global lock.
-#[cfg(target_env = "musl")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

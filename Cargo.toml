@@ -61,6 +61,9 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 sha2 = "0.11"
 hmac = "0.13"
 
+# Allocator
+mimalloc = { version = "0.1", default-features = false }
+
 # Static file embedding
 rust-embed = "8"
 mime_guess = "2"
@@ -77,9 +80,6 @@ ipnet = "2"
 
 # In-process sampling for the opt-in performance harness.
 pprof = { version = "0.15", default-features = false, features = ["flamegraph"], optional = true }
-
-[target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = { version = "0.1", default-features = false }
 
 [build-dependencies]
 statrs = "0.19"
