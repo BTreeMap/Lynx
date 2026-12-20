@@ -398,10 +398,9 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                 );
                 println!("{}", "-".repeat(128));
                 for link in links {
-                    let url_display = if link.original_url.len() > 57 {
-                        format!("{}...", &link.original_url[..57])
-                    } else {
-                        link.original_url.clone()
+                    let url_display = match link.original_url.char_indices().nth(57) {
+                        Some((cut, _)) => format!("{}...", &link.original_url[..cut]),
+                        None => link.original_url.clone(),
                     };
                     let active_str = if link.is_active { "✓" } else { "✗" };
                     let datetime = format_time(link.created_at);
