@@ -24,7 +24,7 @@ async fn download_db(url: &str, path: &str) -> Result<(), Box<dyn std::error::Er
         .redirect(reqwest::redirect::Policy::limited(10))
         .build()?;
 
-    let response = client.get(url).send().await?;
+    let response = client.get(url).send().await?.error_for_status()?;
     let bytes = response.bytes().await?;
     tokio::fs::write(path, bytes).await?;
     Ok(())
