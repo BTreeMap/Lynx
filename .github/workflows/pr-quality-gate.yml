@@ -134,9 +134,6 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
-
       - uses: docker/setup-buildx-action@v4
 
       - name: Build Docker image
