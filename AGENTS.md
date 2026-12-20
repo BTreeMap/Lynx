@@ -93,7 +93,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 ```bash
 cd frontend && npm ci && npm run verify          # build, lint, test
 cargo fmt --all -- --check
-cargo clippy --all-features -- -D warnings -A clippy::too_many_arguments
+cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments
 DATABASE_BACKEND=sqlite cargo test
 DATABASE_BACKEND=postgres DATABASE_URL=postgresql://lynx:lynx_password@localhost:5432/lynx cargo test --tests
 bash scripts/check-docs-drift.sh

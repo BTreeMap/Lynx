@@ -1,9 +1,6 @@
-//! Rust-native performance and CPU-profiling harness.
-//!
-//! The profiling test is ignored by default and compiled only with the
-//! `profiling` feature:
-//! `cargo test --profile profiling --features profiling --test performance_harness -- --ignored --nocapture`
-#![cfg(feature = "profiling")]
+//! In-process CPU flamegraphs of the API and redirect servers under load.
+//! See `docs/MEASURING.md`. pprof samples with SIGPROF, so Unix only.
+#![cfg(unix)]
 
 #[path = "performance_harness/profiling.rs"]
 mod profiling;
