@@ -699,27 +699,8 @@ async fn run_server() -> Result<()> {
         analytics_aggregator.clone(),
     );
 
-    // Check if timing headers should be enabled (disabled by default for max performance)
-    let enable_timing_headers = std::env::var("ENABLE_TIMING_HEADERS")
-        .map(|v| matches!(v.to_lowercase().as_str(), "true" | "1" | "yes"))
-        .unwrap_or(false);
-
-    // Convert RedirectMode to StatusCode for runtime performance
     let redirect_status: axum::http::StatusCode = config.redirect_status.into();
     info!("🔀 Redirect status code: {}", redirect_status.as_u16());
-
-    let redirect_analytics = analytics_aggregator.as_ref().and_then(|aggregator| {
-        lynx::redirect::RedirectAnalytics::from_enabled(
-            config.analytics.clone(),
-            Arc::clone(aggregator),
-        )
-    });
-    let redirect_router = lynx::redirect::create_redirect_router(
-        Arc::clone(&cached_storage),
-        redirect_analytics,
-        enable_timing_headers,
-        redirect_status,
-    );
 
     // Log frontend configuration
     if let Some(ref static_dir) = config.frontend.static_dir {
@@ -786,16 +767,21 @@ async fn run_server() -> Result<()> {
         let _ = shutdown_rx.await;
     });
 
-    let redirect_server = axum::serve(
+    let redirect_server = lynx::redirect::RedirectServer::start(
         redirect_listener,
-        redirect_router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    );
+        Arc::clone(&cached_storage),
+        lynx::redirect::RedirectOptions {
+            status: redirect_status,
+            analytics: analytics_aggregator
+                .as_ref()
+                .map(|aggregator| (config.analytics.clone(), Arc::clone(aggregator))),
+            flush_interval: std::time::Duration::from_millis(config.cache.actor_flush_interval_ms),
+            cores: std::thread::available_parallelism().map_or(1, usize::from),
+        },
+    )?;
 
-    // Run servers
-    let result = tokio::select! {
-        result = api_server => result,
-        result = redirect_server => result,
-    };
+    let result = api_server.await;
+    redirect_server.shutdown().await;
 
     // Flush cached data on shutdown
     info!("Flushing cached data before shutdown...");

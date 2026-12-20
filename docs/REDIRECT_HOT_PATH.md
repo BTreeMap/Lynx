@@ -1,134 +1,59 @@
-# Redirect Hot-Path Architecture
+# Redirect hot path
 
-This document records the performance model and remaining work for the redirect
-service. The target workload is 100,000 requests/second with approximately
-1,000 active connections and skewed short-code popularity.
+The redirect port answers one question: where does this code go? This file is the model of how `src/redirect/` answers it and how to measure a change.
 
-## Successful cached redirect
+## Design
 
-1. Axum extracts the owned path `String`.
-2. A startup-selected handler avoids disabled analytics/timing extractors.
-3. `CachedStorage` reads a TTL-free Moka entry.
-4. The entry returns an immutable URL model, prevalidated `HeaderValue`, and
-   shared analytics short code.
-5. The response clones the cached header.
-6. The owned path code is synchronously offered to a bounded click actor.
-7. If the actor queue is saturated, the increment is merged into the shared
-   flush layer without awaiting or creating a task.
-8. Analytics uses bounded `try_send`; saturation moves the event into its shared
-   layer without awaiting or dropping it.
+The redirect server is shared-nothing. One task on the main runtime accepts connections and deals them round-robin to core threads, one per available CPU. A connection lives on its core until it closes. Each core runs a single-threaded Tokio runtime and owns:
 
-There is no database operation, task spawn, channel-capacity wait, destination
-parse, or short-code allocation on the successful lean cached path.
+- its connections, each with one read buffer and one write buffer that last as long as the connection;
+- a hot table (`hot.rs`): 65,536 direct-mapped slots holding the links this core has served;
+- the click counts and analytics events made on it since the last flush.
 
-## Read-cache policy
+A redirect for a link the core holds:
 
-- Entries have no TTL or time-to-idle and therefore remain until explicit
-  invalidation or configured capacity pressure.
-- Positive and negative misses use Moka fallible single-flight. Concurrent first
-  requests for one code perform one database read.
-- Create populates the cache immediately.
-- Deactivate, reactivate, destination update, and history restore invalidate the
-  affected code.
-- Bulk activation changes invalidate the whole cache because the storage API
-  returns only a row count, not the changed code set.
-- The database remains authoritative across process restarts.
+1. `read` returns one or more requests.
+2. `httparse` parses a request in place. `http.rs` checks the method and framing headers, strips the query and percent-decodes the code, borrowing unless the code had an escape.
+3. The core loads the cache epoch, hashes the code and compares one slot.
+4. The response is appended to the write buffer from fixed byte strings, the cached `Date` and the stored `Location` bytes.
+5. The slot's click count is incremented. With analytics on, one event is pushed to the core's list.
+6. After the last complete request in the read buffer, one `write` sends every response.
 
-`CACHE_MAX_ENTRIES` must exceed the expected active working set to achieve
-virtually permanent residency. Truly unbounded retention is intentionally not
-used because an attacker can generate unbounded negative codes.
+Per request this path takes no lock, writes no shared memory, allocates nothing, spawns no task and awaits nothing. Its only shared read is the cache epoch. The clock is read once per `read`, and the `Date` header is reformatted when the second changes.
 
-## Click persistence
+Every `ACTOR_FLUSH_INTERVAL_MS` a core hands its click counts to the click actor (`CachedStorage::buffer_click_owned`) and its events to the analytics aggregator. Shutdown stops the accept task, lets every core hand over, joins the threads, then flushes the click actor and the aggregator.
 
-- Layer 1: actor-local `HashMap`, no shared lock.
-- Layer 2: sharded `DashMap`, used for overflow and flush visibility.
-- Layer 3: database.
-- Each periodic flush snapshots nonzero counts into validated `ClickIncrement`
-  values and submits one logical atomic batch.
-- PostgreSQL applies a batch with one `UPDATE ... FROM UNNEST` statement.
-- SQLite applies the batch in one transaction.
-- Failed batches are merged back into Layer 2 for retry.
-- Graceful shutdown joins actor and database flush tasks.
+## Misses and invalidation
 
-The queue-full fallback can contend on one DashMap shard for an extremely hot
-code, but it runs only when the large bounded actor queue is saturated. The
-normal path is message passing and actor-local aggregation.
+A code the core does not hold is looked up through `CachedStorage::get_redirect` on the main runtime, which owns the database pool. That is the shared Moka cache with the database behind it. An active or deactivated link is then stored in the hot table. Unknown codes are not stored, so a scan of random codes cannot evict hot links; Moka caches the negative answer.
 
-## Analytics persistence
+Two codes that hash to one slot take turns. The displaced link's pending clicks are handed over before the slot is reused.
 
-- Request handling only constructs a small event, clones an `Arc<str>`, and uses
-  `try_send`.
-- GeoIP work and multidimensional aggregation occur off the serving path.
-- Queue saturation falls back to the shared event layer without awaiting.
-- PostgreSQL writes a complete rollup batch with one `UNNEST` upsert.
-- SQLite writes a complete rollup batch in one transaction.
-- Failed rollup flushes are requeued in memory.
+`CachedStorage` keeps a cache epoch and bumps it after every invalidation. A hot slot records the epoch read before its link was fetched, and counts only while that epoch is current. Any link change therefore empties every core's table at the cost of one miss per link per core. Invalidate the shared cache first, then bump: a lookup that sees the new epoch must already see the new link.
 
-## Contention budget
+## What the server accepts
 
-| Operation | Normal path | Saturated/failure path |
-|---|---|---|
-| URL lookup | Moka concurrent cache read | One single-flight database future per code |
-| Click record | Bounded `try_send` | One sharded-map entry update |
-| Analytics record | Bounded `try_send` | One sharded-map vector append |
-| Header construction | Clone cached `HeaderValue` | Invalid cached header logs and returns 500 |
-| Database writes | None per request | Periodic aggregate batches |
+`GET` and `HEAD`, HTTP/1.0 and 1.1, keep-alive and pipelining. The request head is at most 16 KiB and 64 headers; larger gets 431. Other methods get 405. A request with a body (`Transfer-Encoding`, or `Content-Length` other than 0), an absolute-form target, a code that is not UTF-8, or bytes that are not HTTP get 400. Every refusal that could leave the connection out of step closes it. HTTP/2 is not spoken; a reverse proxy must use HTTP/1.x to this port.
 
-No global mutex is acquired per redirect. Locks used for graceful shutdown are
-not touched by request handling.
+## Measuring
 
-## Ownership and synchronization audit
+Measure what the server spends, not what a client sees. Three numbers, in this order:
 
-- `Arc<RedirectState>` is retained because Axum clones extracted route state per
-  request. One outer `Arc` is cheaper and clearer than cloning its storage and
-  optional analytics members independently.
-- `Arc<dyn Storage>` and `Arc<DashMap<...>>` express real `Send + 'static`
-  ownership shared by the long-lived click actor, its asynchronous database
-  flushes, and the storage facade. They are cloned at startup or on a periodic
-  flush, not by successful lean redirects.
-- A cache hit retains one `Arc<CachedUrl>` through `RedirectTarget`. It does
-  not clone the entry's `Arc<ShortenedUrl>` or analytics `Arc<str>` unless the
-  selected handler actually records analytics. This removes two unrelated
-  atomic reference-count operations from lean redirect construction.
-- `Arc<str>` remains the event's ownership boundary: the bounded analytics
-  queue can outlive both the request and a cache eviction, without allocating a
-  new short-code string for every access record. It is a deliberate tradeoff;
-  cross-core contention on one viral code's reference count must be evaluated
-  under representative PostgreSQL load rather than inferred from microbenchmarks.
-- Actor-handle mutexes are lifecycle-only `std::sync::Mutex` values. Their
-  guards are dropped before signaling or awaiting actors; no request obtains
-  either lock. Analytics shutdown uses a Tokio watch channel, whose stateful
-  notification cannot lose a request between checking state and awaiting a
-  wakeup.
-- `DashMap` locking occurs only on click/analytics queue saturation or background
-  flushes. It is not part of the normal bounded-channel serving path.
+1. User-space cost per redirect. `cargo bench --bench redirect_hot_path` times parsing, the table lookup, the response write and the whole sequence. This is what code in `src/redirect/` can change.
+2. Server CPU per redirect under load: `utime + stime` from `/proc/<pid>/stat` before and after a run, divided by requests served. This adds the kernel's share, which dominates when each request is its own `read` and `write`.
+3. Requests per second, last, because it depends on the load generator and the machine.
 
-There is deliberately no `Arc<Mutex<T>>` in the redirect or analytics serving
-path. An `Arc` makes a value shareable; a mutex makes mutation serial. Combining
-them is appropriate only when independently owned tasks must synchronously
-serialize a mutable resource. The request path instead transfers ownership to
-one actor, which preserves the single-writer invariant without a global lock.
+Rules:
 
-## Remaining optimization plan
+- Compare two builds on one machine, runs interleaved (A, B, A, B), at least three each. Shared runners differ by up to 2x between runs of one build.
+- The load generator must be cheaper than the server, or it is the thing being measured. A generic HTTP client is not.
+- Run keep-alive with one request in flight, and pipelined with 16. The first shows the kernel floor, the second the server's own cost.
+- Run with `ANALYTICS_ENABLED=true` and without.
+- A claim that a change is faster needs the bench case and the interleaved runs. Add a dated file under `docs/benchmarks/`.
 
-1. Split oversized cache and analytics modules into cohesive actor/cache modules.
-2. Add authoritative cache-hit/miss and overflow counters without enabling
-   request timing on the lean route.
-3. Evaluate a cache weigher based on destination/code bytes if link counts can
-   exceed configured capacity.
-4. Re-profile PostgreSQL 18 after every phase; retain only changes with neutral
-   or improved throughput/tail latency.
-5. Migrate shell benchmark orchestration incrementally:
-   - replace curl-based functional/concurrency scripts with an external Rust E2E
-     harness while retaining container-boundary coverage;
-   - replace Bash parsing/Lua generation with typed Rust scenario and result
-     models;
-   - retain an external load generator until the Rust generator demonstrates it
-     can drive 100k RPS without becoming the bottleneck;
-   - keep the documentation drift script as shell because it is not a benchmark.
+## Limits
 
-## Evidence
-
-Microbenchmark cases and dated snapshots are under
-[benchmarks/](benchmarks/README.md). PostgreSQL 18 CI throughput, latency, and
-flamegraphs remain authoritative.
+- Idle connections are never timed out. Put the port behind a proxy that does.
+- A core does not steal work. Connections that are busy at once on one core wait for each other while another core idles.
+- The dashboard's click count trails a redirect by up to two flush intervals: core to actor, actor to its read view.
+- With analytics on, each redirect keeps one event in memory until the analytics flush. Memory grows with redirects per flush interval.

@@ -196,8 +196,7 @@ Lynx reads environment variables, and a `.env` file in the working directory if 
 | `CACHE_MAX_ENTRIES` | `500000` | Links kept in memory for fast redirects |
 | `CACHE_FLUSH_INTERVAL_SECS` | `5` | How often click counts are written |
 | `ACTOR_BUFFER_SIZE` | `1000000` | Clicks that may wait in the queue during a burst |
-| `ACTOR_FLUSH_INTERVAL_MS` | `100` | How far the dashboard's click count may lag |
-| `ENABLE_TIMING_HEADERS` | `false` | Add `X-Lynx-Cache-Hit` and `X-Lynx-Timing-*-Ms` headers to redirects |
+| `ACTOR_FLUSH_INTERVAL_MS` | `100` | How often click counts move toward the dashboard; a count may trail by twice this |
 | `FRONTEND_STATIC_DIR` | none | Serve the dashboard from this directory instead of the built-in copy |
 
 ## API
@@ -237,7 +236,7 @@ curl -X PATCH "http://localhost:8080/api/urls/$code" \
 curl "http://localhost:8080/api/urls/$code/history"
 ```
 
-The redirect port answers `GET /<code>` with the redirect, `410 Gone` for a deactivated link and `404 Not Found` for an unknown code. `GET /` on that port is a health check.
+The redirect port answers `GET /<code>` and `HEAD /<code>` with the redirect, `410 Gone` for a deactivated link and `404 Not Found` for an unknown code. `GET /` on that port is a health check. The port speaks HTTP/1.1 and 1.0 only and accepts no request body, so a reverse proxy in front of it must not use HTTP/2 to reach it.
 
 ## Contributing
 

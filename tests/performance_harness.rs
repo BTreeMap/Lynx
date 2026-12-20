@@ -23,7 +23,7 @@ use lynx::config::{
     AnalyticsConfig, AuthConfig, AuthMode, CacheConfig, Config, DatabaseBackend, DatabaseConfig,
     FrontendConfig, PaginationConfig, RedirectMode, ServerConfig,
 };
-use lynx::redirect::create_redirect_router;
+use lynx::redirect::{RedirectOptions, RedirectServer};
 use lynx::storage::{CachedStorage, PostgresStorage, Storage};
 use reqwest::redirect::Policy;
 use serde_json::json;
@@ -40,7 +40,8 @@ struct Harness {
     redirect_base: String,
     client: reqwest::Client,
     cached_storage: Arc<CachedStorage>,
-    servers: [JoinHandle<()>; 2],
+    api_server: JoinHandle<()>,
+    redirect_server: Option<RedirectServer>,
 }
 
 impl Harness {
@@ -67,14 +68,22 @@ impl Harness {
         );
 
         let api = create_api_router(Arc::clone(&storage), auth, config, None);
-        let redirect = create_redirect_router(
-            Arc::clone(&cached_storage),
-            None,
-            false,
-            StatusCode::PERMANENT_REDIRECT,
-        );
         let (api_base, api_server) = serve(api).await?;
-        let (redirect_base, redirect_server) = serve_with_connect_info(redirect).await?;
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .context("bind performance harness redirect server")?;
+        let redirect_base = format!("http://{}", listener.local_addr()?);
+        let redirect_server = RedirectServer::start(
+            listener,
+            Arc::clone(&cached_storage),
+            RedirectOptions {
+                status: StatusCode::PERMANENT_REDIRECT,
+                analytics: None,
+                flush_interval: Duration::from_millis(100),
+                cores: std::thread::available_parallelism().map_or(1, usize::from),
+            },
+        )
+        .context("start performance harness redirect server")?;
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .redirect(Policy::none())
@@ -86,7 +95,8 @@ impl Harness {
             redirect_base,
             client,
             cached_storage,
-            servers: [api_server, redirect_server],
+            api_server,
+            redirect_server: Some(redirect_server),
         })
     }
 
@@ -189,9 +199,7 @@ impl Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
-        for server in &self.servers {
-            server.abort();
-        }
+        self.api_server.abort();
     }
 }
 
@@ -254,24 +262,6 @@ async fn serve(router: Router) -> Result<(String, JoinHandle<()>)> {
     Ok((format!("http://{address}"), server))
 }
 
-async fn serve_with_connect_info(router: Router) -> Result<(String, JoinHandle<()>)> {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .context("bind performance harness server")?;
-    let address = listener.local_addr().context("read harness address")?;
-    let server = tokio::spawn(async move {
-        if let Err(error) = axum::serve(
-            listener,
-            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await
-        {
-            panic!("performance harness server failed: {error}");
-        }
-    });
-    Ok((format!("http://{address}"), server))
-}
-
 fn harness_config(database_url: String) -> Config {
     Config {
         database: DatabaseConfig {
@@ -314,7 +304,7 @@ fn harness_config(database_url: String) -> Config {
 async fn representative_hot_path_flamegraphs() -> Result<()> {
     let config = FlamegraphConfig::from_env()?;
     config.write_report(&[])?;
-    let harness = Harness::start().await?;
+    let mut harness = Harness::start().await?;
     let mut metrics = Vec::new();
 
     for &scenario in config.scenarios() {
@@ -357,6 +347,9 @@ async fn representative_hot_path_flamegraphs() -> Result<()> {
 
     config.write_metrics(&metrics)?;
     config.write_report(&metrics)?;
+    if let Some(server) = harness.redirect_server.take() {
+        server.shutdown().await;
+    }
     harness.cached_storage.shutdown().await;
 
     Ok(())
@@ -365,9 +358,6 @@ async fn representative_hot_path_flamegraphs() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::extract::ConnectInfo;
-    use axum::routing::get;
-    use std::net::SocketAddr;
 
     #[test]
     fn scenario_concurrency_is_nonzero() {
@@ -380,20 +370,5 @@ mod tests {
     #[test]
     fn management_api_url_encodes_short_code() {
         assert_eq!(api_url("http://api", "a/b"), "http://api/api/urls/YS9i");
-    }
-
-    #[tokio::test]
-    async fn redirect_server_injects_peer_address() {
-        async fn peer_address(ConnectInfo(address): ConnectInfo<SocketAddr>) -> String {
-            address.ip().to_string()
-        }
-
-        let router = Router::new().route("/", get(peer_address));
-        let (base, server) = serve_with_connect_info(router).await.unwrap();
-        let response = reqwest::get(base).await.unwrap();
-
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.text().await.unwrap(), "127.0.0.1");
-        server.abort();
     }
 }

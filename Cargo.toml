@@ -61,8 +61,13 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 sha2 = "0.11"
 hmac = "0.13"
 
+# Redirect server
+httparse = "1"
+httpdate = "1"
+percent-encoding = "2"
+
 # Allocator
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2" }
 
 # Static file embedding
 rust-embed = "8"

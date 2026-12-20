@@ -5,7 +5,7 @@ Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedd
 ## Docs
 
 - README: users and operators, humanized prose, no implementation detail. This file: what next code change needs, caveman. `docs/`: redirect performance model, benchmark and profiling method. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
-- Docs and comments state current truth only. No history: no "was", "previously", "no longer", no decision dates, no story of how code got here. Git keeps history. Exception: dated snapshots in `docs/benchmarks/` are evidence, append-only.
+- Docs and comments state current truth only. No history: no "was", "previously", "no longer", no decision dates, no story of how code got here. Git keeps history. Exception: dated snapshots in `docs/benchmarks/` are evidence, append-only while code they measured exists.
 - Line stays only while next change needs it. Settled or stale = delete. Change = edit line in place, never append correction.
 - README must name every route and every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
 
@@ -27,7 +27,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - No migration files. Each backend's `init()` (`src/storage/sqlite.rs`, `src/storage/postgres.rs`) creates schema at every boot: must stay idempotent (`IF NOT EXISTS`, guarded `ALTER`). New column = default or backfill. Never drop or rename column holding data without copying it first.
 - Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`; SQLite adds FTS5 tables `urls_fts_code`, `urls_fts_url` kept in step by triggers. `init()` = authoritative column list.
 - Destination change (`update_url`, `restore_url`) writes old destination to `url_history` first. History only grows.
-- Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` chars. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect route `/{*code}` takes it raw.
+- Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` chars. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
 - Random code: length 3 up; `build.rs` precomputes table (`required_successes.in`) deciding when collisions mean move to next length.
 - Clicks buffered in memory, flushed every `CACHE_FLUSH_INTERVAL_SECS`; analytics every `ANALYTICS_FLUSH_INTERVAL_SECS`. SIGTERM/SIGINT flushes both before exit (`run_server`). Keep shutdown exact: external harness asserts click totals survive restart.
 
@@ -44,13 +44,16 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 ## 3. Redirect path does no avoidable work
 
-- Cached hit: no database call, no task spawn, no await on channel capacity, no destination parse. Model in `docs/REDIRECT_HOT_PATH.md`; change path = update that file.
-- Handler chosen at startup (`redirect/routes.rs`): four variants by analytics on/off, timing headers on/off. Lean variant takes no extractor it does not use.
-- Read cache (`storage/cached.rs`): Moka, no TTL, capacity `CACHE_MAX_ENTRIES`. Every write that changes link (deactivate, reactivate, update, restore) invalidates its code; bulk change invalidates all. New mutation without invalidation = stale redirects forever.
+- Redirect port = own HTTP/1 server (`src/redirect/`), not Axum. Shared-nothing: accept task deals connections round-robin to one thread per CPU; each core owns its connections, hot table (`hot.rs`), pending clicks, pending analytics events. Model, accepted HTTP subset, measurement method in `docs/REDIRECT_HOT_PATH.md`; change path = update that file.
+- Hit on core's hot table, per request: no lock, no shared write, no allocation, no task spawn, no await. Only shared read = cache epoch. Keep it so; `benches/redirect_hot_path.rs` shows cost of each step.
+- One read buffer, one write buffer per connection. All complete requests in a read answered with one write.
+- Miss goes to `CachedStorage::get_redirect` on main runtime (Moka, no TTL, capacity `CACHE_MAX_ENTRIES`, database behind). Unknown codes never enter hot table.
+- Every write that changes link (deactivate, reactivate, update, restore) invalidates its code in Moka, then bumps cache epoch; bulk change invalidates all, then bumps. Order matters: invalidate first. New mutation without both = stale redirects forever.
 - Cache is per process. Second process on same database serves stale links. CLI commands are separate processes: same limit.
-- Click and analytics events: bounded `try_send` to actor; full queue falls to shared `DashMap`, never drops, never blocks. GeoIP lookup at flush, not per request.
-- No `Arc<Mutex<T>>` on request path.
-- Performance claim needs evidence: `benches/redirect_hot_path.rs` (Divan) for mechanism, PostgreSQL CI benchmark for keeping it. Rules in `docs/benchmarks/README.md`.
+- Clicks: counted in core's slot, handed to click actor every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Never dropped: displaced link hands over before slot reused. Actor queue full = merge into shared `DashMap`, never block.
+- Analytics event built on core from borrowed request headers; GeoIP lookup at flush, not per request.
+- Request with body, unknown method, oversized or malformed head: refuse, close when framing unsure. Never guess where next request starts.
+- Performance claim needs evidence: bench case plus interleaved same-machine runs of server CPU per redirect, dated file in `docs/benchmarks/`. Analytics on and off both measured.
 
 ## 4. Both databases behave the same
 
@@ -67,9 +70,9 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - New code in small single-purpose files. `storage/sqlite.rs`, `storage/postgres.rs`, `storage/cached.rs`, `analytics/aggregator.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
 - No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<dyn Storage>`) fine.
 - Image = `scratch` plus static musl `/lynx` plus CA bundle plus empty `/home/lynx` (uid 1000). No shell, no loader, no shared library. Runs read-only with no capabilities and `no-new-privileges`; external harness starts it that way. Only write path: `/home/lynx` (SQLite). New runtime file only if binary cannot run without it. Keep uid 1000 and `/home/lynx/lynx.db`: deployed SQLite volumes depend on them. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
-- Binary uses mimalloc on every target (`main.rs`): musl malloc holds one global lock, and all shipped artifacts share one allocator. Tests and benches link the library, so they keep system allocator.
+- Binary uses mimalloc on every target (`main.rs`), Microsoft's own bindings pinned to a release tag: musl malloc holds one global lock, and all shipped artifacts share one allocator. Tests and benches link the library, so they keep system allocator.
 - Dependencies latest stable, no unused crate or feature. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
-- Config = env vars only (`config/mod.rs`; `ENABLE_TIMING_HEADERS` read in `main.rs`). New var: README table, same commit.
+- Config = env vars only (`config/mod.rs`). New var: README table, same commit.
 
 ## 6. Dashboard state lives in types
 
@@ -115,7 +118,7 @@ GeoIP tests download MaxMind files, skip when download fails. Done = commands ab
 | `src/config/` | Every setting, from env |
 | `src/auth/` | Token validation: OIDC, Cloudflare Access, none |
 | `src/api/` | Management routes, handlers, analytics API, embedded dashboard |
-| `src/redirect/` | Redirect routes and handlers |
+| `src/redirect/` | Redirect server: per-core connection loop, hot table, HTTP subset |
 | `src/storage/` | `Storage` trait, SQLite, PostgreSQL, cache and click actor |
 | `src/analytics/` | Client IP extraction, GeoIP, aggregator |
 | `src/cursor.rs` | Signed pagination cursors |

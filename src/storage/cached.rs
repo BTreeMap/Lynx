@@ -1,7 +1,6 @@
 use crate::models::{ShortenedUrl, UrlHistoryEntry};
 use crate::storage::{
-    ClickIncrement, LookupMetadata, LookupResult, OwnedClickError, SearchParams, SearchResult,
-    Storage, StorageResult,
+    ClickIncrement, OwnedClickError, SearchParams, SearchResult, Storage, StorageResult,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -10,8 +9,9 @@ use dashmap::DashMap;
 use moka::future::Cache;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::{mpsc, mpsc::error::TrySendError};
 use tokio::task::JoinHandle;
 use tokio::time;
@@ -229,6 +229,7 @@ pub struct CachedStorage {
     actor_tx: mpsc::Sender<ActorMessage>,
     /// Long-lived actor task, joined during graceful shutdown.
     actor_handle: Mutex<Option<JoinHandle<()>>>,
+    cache_epoch: AtomicU64,
 }
 
 struct CachedUrl {
@@ -247,11 +248,8 @@ impl CachedUrl {
     }
 }
 
-/// An immutable redirect projection retained directly from the cache.
-///
-/// Holding the cache entry avoids separately cloning its URL model and
-/// analytics-code allocations for every successful redirect. The response still
-/// receives an owned header value because Axum must own response headers.
+/// What a redirect needs from a cached link, shared with the cache entry.
+#[derive(Clone)]
 pub struct RedirectTarget {
     cached: Arc<CachedUrl>,
 }
@@ -269,22 +267,27 @@ impl RedirectTarget {
         &self.cached.url.short_code
     }
 
-    pub fn original_url(&self) -> &str {
-        &self.cached.url.original_url
-    }
-
-    pub fn location(&self) -> Option<HeaderValue> {
-        self.cached.location.clone()
+    /// The destination as validated header bytes; `None` if it cannot be a header value.
+    pub fn location(&self) -> Option<&[u8]> {
+        self.cached.location.as_ref().map(HeaderValue::as_bytes)
     }
 
     pub fn analytics_code(&self) -> Arc<str> {
         Arc::clone(&self.cached.analytics_code)
     }
-}
 
-pub struct RedirectLookup {
-    pub target: Option<RedirectTarget>,
-    pub metadata: LookupMetadata,
+    #[cfg(test)]
+    pub(crate) fn for_test(short_code: &str) -> Self {
+        Self::new(CachedUrl::new(Arc::new(ShortenedUrl {
+            id: 0,
+            short_code: short_code.to_owned(),
+            original_url: format!("https://example.com/{short_code}"),
+            created_at: 0,
+            created_by: None,
+            clicks: 0,
+            is_active: true,
+        })))
+    }
 }
 
 impl CachedStorage {
@@ -321,6 +324,7 @@ impl CachedStorage {
             read_view,
             actor_tx,
             actor_handle: Mutex::new(Some(actor_handle)),
+            cache_epoch: AtomicU64::new(0),
         }
     }
 
@@ -373,30 +377,10 @@ impl CachedStorage {
         Ok(self.get_cached(short_code).await?.map(RedirectTarget::new))
     }
 
-    pub async fn get_redirect_with_metadata(&self, short_code: &str) -> Result<RedirectLookup> {
-        let cache_start = Instant::now();
-        if let Some(cached) = self.read_cache.get(short_code).await {
-            return Ok(RedirectLookup {
-                target: cached.map(RedirectTarget::new),
-                metadata: LookupMetadata {
-                    cache_hit: true,
-                    cache_duration: Some(cache_start.elapsed()),
-                    db_duration: None,
-                },
-            });
-        }
-        let cache_duration = cache_start.elapsed();
-        let db_start = Instant::now();
-        let target = self.get_cached(short_code).await?.map(RedirectTarget::new);
-
-        Ok(RedirectLookup {
-            target,
-            metadata: LookupMetadata {
-                cache_hit: false,
-                cache_duration: Some(cache_duration),
-                db_duration: Some(db_start.elapsed()),
-            },
-        })
+    /// Changes whenever a cached link may have changed; copies held outside
+    /// this cache are stale once it differs from the value they were read under.
+    pub fn cache_epoch(&self) -> u64 {
+        self.cache_epoch.load(Ordering::Acquire)
     }
 
     /// Get buffered click count for a short code from Layer 2 (read_view)
@@ -410,6 +394,7 @@ impl CachedStorage {
     /// Invalidate cache entry for a specific short code
     async fn invalidate_cache(&self, short_code: &str) {
         self.read_cache.invalidate(short_code).await;
+        self.cache_epoch.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -446,37 +431,6 @@ impl Storage for CachedStorage {
             .get_cached(short_code)
             .await?
             .map(|cached| Arc::clone(&cached.url)))
-    }
-
-    async fn get_with_metadata(&self, short_code: &str) -> Result<LookupResult> {
-        let cache_start = Instant::now();
-        if let Some(cached) = self.read_cache.get(short_code).await {
-            let cache_duration = cache_start.elapsed();
-            return Ok(LookupResult {
-                url: cached.map(|cached| Arc::clone(&cached.url)),
-                metadata: LookupMetadata {
-                    cache_hit: true,
-                    cache_duration: Some(cache_duration),
-                    db_duration: None,
-                },
-            });
-        }
-        let cache_duration = cache_start.elapsed();
-
-        // Cache miss - fetch from underlying storage. Moka coalesces concurrent
-        // misses for the same code into this single fallible initialization.
-        let db_start = Instant::now();
-        let url = self.get_cached(short_code).await?;
-        let db_duration = db_start.elapsed();
-
-        Ok(LookupResult {
-            url: url.map(|cached| Arc::clone(&cached.url)),
-            metadata: LookupMetadata {
-                cache_hit: false,
-                cache_duration: Some(cache_duration),
-                db_duration: Some(db_duration),
-            },
-        })
     }
 
     async fn get_authoritative(&self, short_code: &str) -> Result<Option<Arc<ShortenedUrl>>> {
@@ -666,6 +620,7 @@ impl Storage for CachedStorage {
         let changed = self.inner.bulk_deactivate_user_links(user_id).await?;
         if changed > 0 {
             self.read_cache.invalidate_all();
+            self.cache_epoch.fetch_add(1, Ordering::Release);
             self.read_cache.run_pending_tasks().await;
         }
         Ok(changed)
@@ -675,6 +630,7 @@ impl Storage for CachedStorage {
         let changed = self.inner.bulk_reactivate_user_links(user_id).await?;
         if changed > 0 {
             self.read_cache.invalidate_all();
+            self.cache_epoch.fetch_add(1, Ordering::Release);
             self.read_cache.run_pending_tasks().await;
         }
         Ok(changed)
