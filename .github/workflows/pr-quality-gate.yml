@@ -193,6 +193,8 @@ jobs:
       - name: Start Lynx container
         run: |
           docker run --detach --name lynx \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --volume lynx-data:/home/lynx \
             --publish 8080:8080 --publish 3000:3000 \
             --env DATABASE_BACKEND=sqlite --env DATABASE_URL \
             --env RUST_LOG=info \
@@ -270,6 +272,7 @@ jobs:
       - name: Start Lynx container
         run: |
           docker run --detach --name lynx --network host \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
             --env DATABASE_BACKEND=postgres --env DATABASE_URL \
             --env RUST_LOG=info \
             --env AUTH_MODE=none \
