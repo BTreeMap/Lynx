@@ -143,7 +143,7 @@ action runs `npm run verify` (build → lint → test), the same command a
 developer runs locally.
 
 It caches npm's global download store only. The key includes the lockfile hash,
-OS, architecture, and Node 24; `node_modules` and frontend build outputs are
+OS, architecture, and Node 26; `node_modules` and frontend build outputs are
 never cached. `npm ci` verifies lockfile integrity before using cached
 tarballs. The cache is saved directly after installation rather than after
 verification, since it holds resolved dependencies and a lint or test failure

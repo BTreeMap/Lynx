@@ -22,9 +22,9 @@ runs:
   using: composite
   steps:
     - name: Set up Node.js
-      uses: actions/setup-node@v7.0.0
+      uses: actions/setup-node@v7
       with:
-        node-version: "24"
+        node-version: "26"
 
     - name: Resolve npm cache directory
       id: npm-cache-path
@@ -36,9 +36,9 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: ${{ steps.npm-cache-path.outputs.path }}
-        key: v1-lynx-npm-${{ runner.os }}-${{ runner.arch }}-node-24-${{ hashFiles('frontend/package-lock.json') }}
+        key: v1-lynx-npm-${{ runner.os }}-${{ runner.arch }}-node-26-${{ hashFiles('frontend/package-lock.json') }}
         restore-keys: |
-          v1-lynx-npm-${{ runner.os }}-${{ runner.arch }}-node-24-
+          v1-lynx-npm-${{ runner.os }}-${{ runner.arch }}-node-26-
 
     - name: Install frontend dependencies
       shell: bash

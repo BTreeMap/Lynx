@@ -1,13 +1,7 @@
 # syntax=docker/dockerfile:1.26
 
 # Use the official Rust image as the builder stage
-FROM rust:1.97-slim AS builder
-
-# Install build dependencies
-RUN apt-get update && apt-get install -y \
-    pkg-config \
-    libssl-dev \
-    && rm -rf /var/lib/apt/lists/*
+FROM rust:1.100.1-slim-trixie AS builder
 
 # Set the working directory
 WORKDIR /usr/src/lynx
@@ -30,7 +24,6 @@ FROM debian:trixie-slim
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y \
     ca-certificates \
-    libssl3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user
