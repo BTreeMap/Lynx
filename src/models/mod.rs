@@ -1,3 +1,3 @@
 pub mod url;
 
-pub use url::{CreateUrlRequest, ShortenedUrl, UpdateUrlRequest, UrlHistoryEntry};
+pub use url::{location_header, CreateUrlRequest, ShortenedUrl, UpdateUrlRequest, UrlHistoryEntry};

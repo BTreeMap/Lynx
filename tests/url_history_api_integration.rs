@@ -84,7 +84,10 @@ async fn create_test_auth_service() -> Arc<AuthService> {
 }
 
 async fn build_app() -> Router {
-    let storage = create_test_storage().await;
+    build_app_on(create_test_storage().await).await
+}
+
+async fn build_app_on(storage: Arc<dyn Storage>) -> Router {
     let config = create_test_config();
     let auth_service = create_test_auth_service().await;
     api::routes::create_api_router(storage, auth_service, config, None)
@@ -277,4 +280,83 @@ async fn test_restore_unknown_history_returns_404() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A raw non-ASCII character, which an HTTP header cannot carry.
+const UNSERVABLE: &str = "https://example.com/caf\u{e9}";
+const ENCODED: &str = "https://example.com/caf%C3%A9";
+
+#[tokio::test]
+async fn test_create_refuses_a_destination_http_cannot_carry() {
+    let app = build_app().await;
+    let bodies = [
+        json!({ "url": UNSERVABLE, "custom_code": "raw" }),
+        json!({ "url": UNSERVABLE }),
+        json!({ "url": "https://example.com/\u{7f}", "custom_code": "ctl" }),
+    ];
+    for body in bodies {
+        let (status, error) = send(&app, "POST", "/api/urls", Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(error["error"].as_str().unwrap().contains("percent-encode"));
+    }
+    let (status, _) = send(
+        &app,
+        "GET",
+        &format!("/api/urls/{}", encode_short_code("raw")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    create_url(&app, "encoded", ENCODED).await;
+}
+
+#[tokio::test]
+async fn test_update_refuses_a_destination_http_cannot_carry() {
+    let app = build_app().await;
+    create_url(&app, "keep", ENCODED).await;
+    let encoded = encode_short_code("keep");
+
+    let (status, _) = send(
+        &app,
+        "PATCH",
+        &format!("/api/urls/{encoded}"),
+        Some(json!({ "url": UNSERVABLE })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (_, body) = send(&app, "GET", &format!("/api/urls/{encoded}"), None).await;
+    assert_eq!(body["original_url"], ENCODED);
+    let (_, history) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
+    assert_eq!(history.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn test_restore_refuses_a_stored_destination_http_cannot_carry() {
+    // Rows written before the API checked destinations can hold raw bytes.
+    let storage = create_test_storage().await;
+    storage
+        .create_with_code("legacy", UNSERVABLE, None)
+        .await
+        .unwrap();
+    storage.update_url("legacy", ENCODED, None).await.unwrap();
+    let app = build_app_on(storage).await;
+    let encoded = encode_short_code("legacy");
+
+    let (_, history) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
+    let entry = &history.as_array().unwrap()[0];
+    assert_eq!(entry["historic_url"], UNSERVABLE);
+    let id = entry["id"].as_i64().unwrap();
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        &format!("/api/urls/{encoded}/history/{id}/restore"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, body) = send(&app, "GET", &format!("/api/urls/{encoded}"), None).await;
+    assert_eq!(body["original_url"], ENCODED);
 }

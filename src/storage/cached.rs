@@ -1,4 +1,4 @@
-use crate::models::{ShortenedUrl, UrlHistoryEntry};
+use crate::models::{location_header, ShortenedUrl, UrlHistoryEntry};
 use crate::storage::{
     ClickIncrement, OwnedClickError, SearchParams, SearchResult, Storage, StorageResult,
 };
@@ -241,7 +241,7 @@ struct CachedUrl {
 impl CachedUrl {
     fn new(url: Arc<ShortenedUrl>) -> Arc<Self> {
         Arc::new(Self {
-            location: HeaderValue::try_from(&url.original_url).ok(),
+            location: location_header(&url.original_url),
             analytics_code: Arc::from(url.short_code.as_str()),
             url,
         })
