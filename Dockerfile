@@ -30,7 +30,7 @@ RUN apt-get update && apt-get install -y \
 RUN groupadd --gid 1000 lynx && \
     useradd --uid 1000 --gid 1000 --shell /bin/bash --create-home lynx
 
-# Environment variables (see .env.example for details)
+# Environment variables (see README.md)
 ENV DATABASE_BACKEND=sqlite \
     DATABASE_URL=sqlite:///home/lynx/lynx.db \
     API_HOST=0.0.0.0 \

@@ -11,7 +11,6 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 README="$REPO_ROOT/README.md"
-ENV_EXAMPLE="$REPO_ROOT/.env.example"
 DRIFT=0
 
 # ── 1. API route coverage ───────────────────────────────────────────
@@ -44,8 +43,8 @@ done
 
 # ── 2. Environment variable coverage ────────────────────────────────
 # Check that key env vars read in config/mod.rs and main.rs appear in
-# README.md or .env.example.
-echo "=== Checking env var coverage in README + .env.example ==="
+# README.md.
+echo "=== Checking env var coverage in README ==="
 
 # Collect env var names from config source and main.rs
 ENV_SOURCES=(
@@ -65,13 +64,8 @@ done
 UNIQUE_VARS=($(printf '%s\n' "${KNOWN_VARS[@]}" | sort -u))
 
 for var in "${UNIQUE_VARS[@]}"; do
-  found=0
-  grep -qF "$var" "$README" && found=1
-  if [[ $found -eq 0 ]]; then
-    grep -qF "$var" "$ENV_EXAMPLE" && found=1
-  fi
-  if [[ $found -eq 0 ]]; then
-    echo "DRIFT: Env var '$var' (from source) not found in README.md or .env.example"
+  if ! grep -qF "$var" "$README"; then
+    echo "DRIFT: Env var '$var' (from source) not found in README.md"
     DRIFT=1
   fi
 done

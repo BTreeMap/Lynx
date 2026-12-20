@@ -1,254 +1,50 @@
-# Lynx URL Shortener
+# Lynx
 
-A high-performance URL shortener written in Rust with dual-server architecture, multi-backend storage support, and enterprise authentication.
+A self-hosted URL shortener. The public follows links on one port, and you manage them on another, behind OpenID Connect or Cloudflare Access.
 
-## Features
+A short link has two kinds of users. Anyone on the internet may follow it, while only a few people create and edit links. Lynx runs a separate HTTP server for each, so the redirect port can sit on a public domain while the management port stays on a private network or behind single sign-on. It is one binary with the dashboard built in, and it stores links in SQLite or PostgreSQL.
 
-- **URL Shortening**: Create short codes for long URLs with optional custom codes
-- **Extensible Storage**: SQLite and PostgreSQL backends with automatic schema initialization
-- **Access Control**: OAuth 2.0 and Cloudflare Zero Trust authentication with pass-through mode
-- **Dual Server Architecture**: Separate API server (management) and redirect server (public-facing)
-- **Analytics**: Click tracking with optional GeoIP-based visitor analytics ([Analytics Guide](docs/ANALYTICS.md))
-- **Versioned Destinations**: A link's destination can be updated in place, with every previous destination retained as restorable history; URLs are never deleted
-- **Delete Protection**: Database-level triggers prevent accidental deletion ([Delete Protection](docs/DELETE_PROTECTION.md))
-- **Multi-User Support**: User-specific link management with admin roles
-- **Web Frontend**: React-based dashboard bundled into the binary
-- **High Performance**: In-memory caching and write buffering ([Performance Optimizations](docs/PERFORMANCE_OPTIMIZATIONS.md))
+## What you get
 
-## Frontend
+- Short links with a code you choose or a random one. Random codes start at three characters and grow as the short ones fill up.
+- A web dashboard to create, search and edit links, with click counts and charts.
+- Destinations you can change later. Every earlier destination is kept, and you can restore any of them.
+- Links that are never deleted. An admin can deactivate a link, which then answers `410 Gone` until it is reactivated. The database itself refuses to delete rows from the links table.
+- Sign-in through any OpenID Connect provider or Cloudflare Access. Each person sees their own links, and admins see all of them.
+- Optional analytics by country, region, city, network and hour, from a MaxMind database you supply. No IP address is stored.
+- A JSON API for everything the dashboard does.
 
-Lynx includes a modern React-based web frontend for managing short URLs. The frontend is **bundled into the binary at compile time** and served directly from the API server.
-
-### Accessing the Frontend
-
-The frontend is automatically available at the API server's root path:
-
-- **Frontend UI**: `http://localhost:8080/` (default)
-- **API endpoints**: `http://localhost:8080/api/...`
-
-### Frontend Features
-
-- OAuth 2.0 Bearer token authentication
-- Creating short URLs with optional custom codes
-- Viewing URL statistics (clicks, status, creation date)
-- User-specific URL filtering (users see only their own links)
-- Admin panel for managing all users' links
-- Admin-only deactivation/reactivation of URLs
-
-### Serving from Custom Directory
-
-You can optionally serve frontend files from a custom directory instead of using the embedded version:
+## Run it
 
 ```bash
-export FRONTEND_STATIC_DIR=/path/to/frontend/dist
-```
-
-This is useful for:
-
-- Serving a custom frontend without recompiling
-- Static hosting scenarios where you extract the frontend separately
-- Development with hot-reload (point to your dev server's output)
-
-### Standalone Frontend Archive
-
-A separate `frontend-static.tar.gz` archive is available in releases and CI artifacts. Extract and serve with any static file server:
-
-```bash
-# Extract the frontend
-tar -xzf frontend-static.tar.gz -C /var/www/lynx-frontend
-
-# Serve with nginx, Apache, or any static file server
-# Point FRONTEND_STATIC_DIR to the extracted directory
-export FRONTEND_STATIC_DIR=/var/www/lynx-frontend
-```
-
-See the [frontend README](frontend/README.md) for development setup.
-
-## Architecture
-
-Lynx runs two separate HTTP servers:
-
-**API Server** (default: port 8080)
-- Serves the bundled React frontend at `/`
-- API endpoints at `/api/...`
-- Optional authentication (OAuth 2.0, Cloudflare Zero Trust, or disabled)
-- Create URLs with auto-generated or custom codes
-- Update a link's destination with full version history
-- Deactivate/reactivate URLs
-- List and search capabilities
-
-**Redirect Server** (default: port 3000)
-- Public-facing URL redirects
-- No authentication required
-- Fast redirects with click tracking
-- Handles deactivated links with appropriate HTTP status codes
-
-This separation allows you to expose the redirect server publicly while keeping the API server internal, apply different security policies, and use separate domains via reverse proxy.
-
-## Quick Start
-
-### Docker (Recommended)
-
-**For production deployments, use the stable release tag:**
-
-```bash
-# Pull the latest stable release
-docker pull ghcr.io/btreemap/lynx:stable
-
-# Run with SQLite (simplest setup)
-docker run -d \
-  -p 8080:8080 \
-  -p 3000:3000 \
-  -v $(pwd)/data:/data \
-  -e DATABASE_BACKEND=sqlite \
-  -e DATABASE_URL=sqlite:///data/lynx.db \
-  -e AUTH_MODE=none \
+docker run -d --name lynx \
+  -p 8080:8080 -p 3000:3000 \
+  -v lynx:/home/lynx \
+  -e REDIRECT_BASE_URL=http://localhost:3000 \
   ghcr.io/btreemap/lynx:stable
 ```
 
-**For testing unreleased features, use the latest development tag:**
+Open `http://localhost:8080`, create a link, and follow it at `http://localhost:3000/<code>`. Links are saved in a SQLite file in the `lynx` volume.
 
-```bash
-# Pull the latest main branch build (updated on every commit, may be unstable)
-docker pull ghcr.io/btreemap/lynx:latest
-```
+This first run has no sign-in. The image starts with `AUTH_MODE=none`, where every request is treated as an admin. Choose a [sign-in mode](#sign-in) before anyone else can reach port 8080.
 
-**Available Docker tags:**
-- `:stable` - Latest stable release (recommended for production)
-- `:latest` - Latest main branch build (unstable, for testing)
-- `:v1.0.0` - Specific version tag
+Image tags: `stable` is the newest release, a version such as `0.3.1` pins one release, and `latest` follows the main branch. Each [release](https://github.com/BTreeMap/Lynx/releases) also carries binaries for Linux and macOS (amd64, arm64) and Windows (amd64). To build from source you need Rust and Node.js; see [AGENTS.md](AGENTS.md).
 
-Access the web UI at `http://localhost:8080` and test a redirect:
-
-```bash
-# Create a short URL (no auth required with AUTH_MODE=none)
-curl -X POST http://localhost:8080/api/urls \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://github.com/BTreeMap/Lynx", "custom_code": "gh"}'
-
-# Access the shortened URL
-curl -L http://localhost:3000/gh
-```
-
-### Pre-built Binaries
-
-Download from [GitHub Releases](https://github.com/BTreeMap/Lynx/releases) for Linux, macOS, or Windows:
-
-```bash
-# Example: Linux
-wget https://github.com/BTreeMap/Lynx/releases/download/v1.0.0/lynx-linux-amd64
-chmod +x lynx-linux-amd64
-./lynx-linux-amd64
-```
-
-### Building from Source
-
-Requires Rust 1.93+ and Node.js 24+ for frontend compilation:
-
-```bash
-git clone https://github.com/BTreeMap/Lynx.git
-cd Lynx
-cargo build --release
-./target/release/lynx
-```
-
-## Sample Deployments
-
-### Development (SQLite, No Auth)
-
-Simplest setup for local development:
-
-```bash
-docker run -d \
-  -p 8080:8080 \
-  -p 3000:3000 \
-  -e DATABASE_BACKEND=sqlite \
-  -e DATABASE_URL=sqlite:///tmp/lynx.db \
-  -e AUTH_MODE=none \
-  ghcr.io/btreemap/lynx:stable
-```
-
-Or with environment file:
-
-```bash
-# .env
-DATABASE_BACKEND=sqlite
-DATABASE_URL=sqlite://./lynx.db
-AUTH_MODE=none
-API_HOST=127.0.0.1
-API_PORT=8080
-REDIRECT_HOST=127.0.0.1
-REDIRECT_PORT=3000
-```
-
-```bash
-./lynx
-```
-
-### Production with PostgreSQL and OAuth 2.0
-
-Enterprise deployment with OAuth authentication:
-
-```bash
-docker run -d \
-  -p 8080:8080 \
-  -p 3000:3000 \
-  -e DATABASE_BACKEND=postgres \
-  -e DATABASE_URL=postgresql://user:password@postgres:5432/lynx \
-  -e AUTH_MODE=oauth \
-  -e OAUTH_ISSUER_URL=https://auth.example.com/realms/lynx \
-  -e OAUTH_CLIENT_ID=lynx-frontend \
-  -e OAUTH_REDIRECT_URI=https://lynx.example.com/auth/callback \
-  -e OAUTH_SCOPES="openid profile email" \
-  -e OAUTH_AUDIENCE=lynx-frontend \
-  -e API_HOST=0.0.0.0 \
-  -e REDIRECT_HOST=0.0.0.0 \
-  ghcr.io/btreemap/lynx:stable
-```
-
-See [OAuth Setup](#authentication) for detailed configuration.
-
-### Production with Cloudflare Zero Trust
-
-Use Cloudflare Access for authentication:
-
-```bash
-docker run -d \
-  -p 8080:8080 \
-  -p 3000:3000 \
-  -e DATABASE_BACKEND=postgres \
-  -e DATABASE_URL=postgresql://user:password@postgres:5432/lynx \
-  -e AUTH_MODE=cloudflare \
-  -e CLOUDFLARE_TEAM_DOMAIN=https://your-team.cloudflareaccess.com \
-  -e CLOUDFLARE_AUDIENCE=your-aud-tag \
-  -e API_HOST=0.0.0.0 \
-  -e REDIRECT_HOST=0.0.0.0 \
-  ghcr.io/btreemap/lynx:stable
-```
-
-See [Cloudflare Setup Guide](docs/CLOUDFLARE_SETUP.md) for complete instructions.
-
-### Docker Compose with PostgreSQL
-
-Complete stack with PostgreSQL:
+### With PostgreSQL
 
 ```yaml
-version: '3.8'
-
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18-alpine3.23
     environment:
       POSTGRES_USER: lynx
-      POSTGRES_PASSWORD: secure_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: lynx
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U lynx"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 5s
 
   lynx:
     image: ghcr.io/btreemap/lynx:stable
@@ -257,316 +53,194 @@ services:
       - "3000:3000"
     environment:
       DATABASE_BACKEND: postgres
-      DATABASE_URL: postgresql://lynx:secure_password@postgres:5432/lynx
-      AUTH_MODE: oauth
-      OAUTH_ISSUER_URL: https://auth.example.com
-      OAUTH_CLIENT_ID: lynx-frontend
-      OAUTH_REDIRECT_URI: https://lynx.example.com/auth/callback
-      OAUTH_SCOPES: openid profile email
-      OAUTH_AUDIENCE: lynx-frontend
-      API_HOST: 0.0.0.0
-      REDIRECT_HOST: 0.0.0.0
+      DATABASE_URL: postgresql://lynx:${POSTGRES_PASSWORD}@postgres:5432/lynx
+      REDIRECT_BASE_URL: https://go.example.com
+      CURSOR_HMAC_SECRET: ${CURSOR_HMAC_SECRET}
+      AUTH_MODE: cloudflare
+      CLOUDFLARE_TEAM_DOMAIN: https://your-team.cloudflareaccess.com
+      CLOUDFLARE_AUDIENCE: ${CLOUDFLARE_AUDIENCE}
     depends_on:
       postgres:
         condition: service_healthy
 
 volumes:
-  postgres-data:
+  postgres:
 ```
 
-## Authentication
+Lynx creates the tables it needs when it starts. It is tested against PostgreSQL 18. Search is faster with the `pg_trgm` extension, which Lynx enables when its database role is allowed to.
 
-Lynx supports three authentication modes configured via the `AUTH_MODE` environment variable.
+## Before you go public
 
-### No Authentication (Development Only)
+- Set `REDIRECT_BASE_URL` to the address people will see, such as `https://go.example.com`. The dashboard builds every short link from it.
+- Set `CURSOR_HMAC_SECRET` to a random string of 32 characters or more. Without it Lynx makes up a key at each start, and a list page that was open across a restart cannot load its next page.
+- Put HTTPS in front of both ports with a reverse proxy or a tunnel. Lynx itself speaks plain HTTP.
+- Run one Lynx process per database. Each process remembers the links it has served, with no expiry, so a second process would keep redirecting a link after the first one deactivated or changed it.
+- Stop Lynx with SIGTERM or SIGINT, which is what `docker stop` sends. Click counts are written every five seconds and analytics every minute; a clean stop writes what is pending, and a kill loses it.
+- Think about `REDIRECT_STATUS_CODE`. The default, 308, is a permanent redirect that browsers may remember. A visitor who has already followed a link might not see a later change or deactivation. Use 307 if you expect to edit destinations.
 
-```bash
-AUTH_MODE=none
-```
+## Sign-in
 
-All API endpoints are accessible without authentication. All users are automatically granted admin privileges. **Not recommended for production.**
+`AUTH_MODE` selects how the management port knows who is calling. The redirect port never asks.
 
-### OAuth 2.0
+| Mode | Use it when | Who is the user |
+|---|---|---|
+| `none` | You are trying Lynx out, or the port is reachable only by you | Everyone is one shared admin |
+| `oauth` | You have an OpenID Connect provider such as Keycloak, Auth0 or Okta | The `sub` claim of the access token |
+| `cloudflare` | Port 8080 is published through Cloudflare Access | The `sub` claim of the Access token |
 
-Uses frontend-managed OIDC Authorization Code + PKCE login and validates bearer
-JWTs from any OpenID Connect provider (Keycloak, Auth0, Okta, etc.):
+Check the startup log for the mode in effect. A value Lynx does not recognize is treated as `none`, with a warning.
+
+### OpenID Connect
 
 ```bash
 AUTH_MODE=oauth
 OAUTH_ISSUER_URL=https://auth.example.com/realms/lynx
-OAUTH_CLIENT_ID=lynx-frontend
-OAUTH_REDIRECT_URI=http://localhost:8080/auth/callback
-OAUTH_SCOPES=openid profile email
-# Optional: defaults to OAUTH_CLIENT_ID when omitted
-# OAUTH_AUDIENCE=lynx-frontend
-# Optional: OAUTH_JWKS_URL (if not using OIDC discovery)
-# Optional: OAUTH_JWKS_CACHE_SECS=300
+OAUTH_CLIENT_ID=lynx
+OAUTH_REDIRECT_URI=https://lynx.example.com/auth/callback
 ```
 
-The frontend starts the OAuth login redirect and stores the resulting bearer
-token in local storage. API requests continue using the `Authorization` header.
+Register Lynx with your provider as a public client that uses the authorization code flow with PKCE; there is no client secret. The dashboard sends you to the provider to sign in and keeps the access token in the browser. The API accepts the same token as `Authorization: Bearer <token>` and checks its signature against the provider's published keys, its issuer and its audience. The audience defaults to the client id; set `OAUTH_AUDIENCE` if your provider issues a different one.
 
-API clients must include a valid Bearer token:
-
-```bash
-curl -H "Authorization: Bearer <access-token>" \
-  http://localhost:8080/api/urls
-```
-
-### Cloudflare Zero Trust
-
-Validates Cloudflare Access JWT tokens when deployed behind Cloudflare Access:
+### Cloudflare Access
 
 ```bash
 AUTH_MODE=cloudflare
 CLOUDFLARE_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
-CLOUDFLARE_AUDIENCE=your-aud-tag
-# Optional: CLOUDFLARE_CERTS_CACHE_SECS=86400
+CLOUDFLARE_AUDIENCE=<Application Audience (AUD) tag>
 ```
 
-See the [Cloudflare Setup Guide](docs/CLOUDFLARE_SETUP.md) for complete configuration including:
-- Creating a Cloudflare Access application
-- Obtaining your team domain and audience tag
-- Configuring identity providers
-- Setting up admin users
+Create a self-hosted Access application for the hostname that serves port 8080, and copy its AUD tag from the application's settings. Cloudflare signs each request it lets through, and Lynx verifies that signature, so a request that reaches the port without passing through Access is refused.
+
+### Admins
+
+Admins see every link and are the only ones who can deactivate or reactivate one. Everyone else works with the links they created.
+
+A person is an admin if their token says so (`"is_admin": true`, or `admin` in a `roles` or `role` claim) or if you promote them:
+
+```bash
+docker exec lynx /opt/lynx user list                       # ids of everyone who has signed in
+docker exec lynx /opt/lynx admin promote <user-id> oauth   # or: cloudflare
+docker exec lynx /opt/lynx admin demote <user-id> oauth
+docker exec lynx /opt/lynx admin list
+```
+
+Four more commands help with housekeeping:
+
+```bash
+lynx user links <user-id>                 # one person's links
+lynx user deactivate-links <user-id>      # or reactivate-links; restart the server afterwards
+lynx patch link <user-id> <code>          # give a link to someone
+lynx patch fix-all <user-id>              # give every link without a real owner to someone
+```
+
+Links created under `AUTH_MODE=none` belong to a placeholder user. `patch fix-all` hands them to a real person after you turn sign-in on. A running server keeps serving links it has already loaded, which is why bulk deactivation from the command line needs a restart.
+
+## Analytics
+
+Click counts are always on. Set `ANALYTICS_ENABLED=true` to also record where visits come from. Lynx then counts visits per link in hourly buckets by country, region, city, network (ASN) and IP version. It looks each visitor's address up in memory and stores only those counts.
+
+Locations come from MaxMind databases that you download, for example the free [GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) City and ASN files. Without them Lynx still counts visits by hour and IP version.
+
+Tell Lynx where the visitor's address comes from, or every visit will appear to come from your proxy:
+
+| `ANALYTICS_TRUSTED_PROXY_MODE` | Address used |
+|---|---|
+| `none` (default) | The TCP peer. Right when visitors connect to Lynx directly |
+| `standard` | `Forwarded` or `X-Forwarded-For`, read from the right, skipping proxies you trust: either the ranges in `ANALYTICS_TRUSTED_PROXIES` or the last `ANALYTICS_NUM_TRUSTED_PROXIES` hops |
+| `cloudflare` | `CF-Connecting-IP`. Use it only when the redirect port is reachable through Cloudflare alone, because anyone else could set that header |
+
+`ANALYTICS_IP_ANONYMIZATION=true` drops the last octet of an IPv4 address, and all but the first 48 bits of an IPv6 address, before the lookup. Locations become coarser.
+
+To shrink old data, merge buckets older than a cutoff and forget some of their detail:
+
+```bash
+lynx analytics prune --retention-days 30 --drop city,region
+```
 
 ## Configuration
 
-All configuration is done via environment variables. See `.env.example` for a complete reference.
+Lynx reads environment variables, and a `.env` file in the working directory if there is one. The Docker image changes three defaults: both servers listen on `0.0.0.0`, and the database is `sqlite:///home/lynx/lynx.db`.
 
-### Core Settings
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_BACKEND` | `sqlite` | `sqlite` or `postgres` |
+| `DATABASE_URL` | `sqlite://./lynx.db` | Connection string, e.g. `postgresql://user:password@host:5432/lynx` |
+| `DATABASE_MAX_CONNECTIONS` | `30` | Connection pool size |
+| `API_HOST`, `API_PORT` | `127.0.0.1`, `8080` | Where the dashboard and API listen |
+| `REDIRECT_HOST`, `REDIRECT_PORT` | `127.0.0.1`, `3000` | Where redirects are served |
+| `REDIRECT_BASE_URL` | from host and port | Public address of the redirect server, shown in the dashboard |
+| `REDIRECT_SCHEME` | `https` on port 443, else `http` | Scheme used when `REDIRECT_BASE_URL` is not set |
+| `REDIRECT_STATUS_CODE` | `308` | `301`, `302`, `303`, `307` or `308` |
+| `SHORT_CODE_MAX_LENGTH` | `50` | Longest code allowed |
+| `CURSOR_HMAC_SECRET` | random at each start | Signs the page cursors of list and search |
+| `AUTH_MODE` | `none` | `none`, `oauth` or `cloudflare` |
+| `DISABLE_AUTH` | `false` | `true` forces `AUTH_MODE=none` |
+| `OAUTH_ISSUER_URL` | required for `oauth` | Issuer, also used to discover the provider's endpoints |
+| `OAUTH_CLIENT_ID` | required for `oauth` | Client id the dashboard signs in with |
+| `OAUTH_REDIRECT_URI` | required for `oauth` | `https://<management host>/auth/callback` |
+| `OAUTH_SCOPES` | `openid profile email` | Scopes the dashboard asks for |
+| `OAUTH_AUDIENCE` | the client id | Audience a token must carry |
+| `OAUTH_JWKS_URL` | discovered | Where to fetch signing keys, if not from discovery |
+| `OAUTH_JWKS_CACHE_SECS` | `300` | How long signing keys are kept |
+| `CLOUDFLARE_TEAM_DOMAIN` | required for `cloudflare` | `https://<team>.cloudflareaccess.com` |
+| `CLOUDFLARE_AUDIENCE` | required for `cloudflare` | AUD tag of the Access application |
+| `CLOUDFLARE_CERTS_CACHE_SECS` | `86400` | How long Cloudflare's signing keys are kept |
+| `ANALYTICS_ENABLED` | `false` | Record where visits come from |
+| `ANALYTICS_GEOIP_CITY_DB_PATH` | none | MaxMind City database (`.mmdb`) |
+| `ANALYTICS_GEOIP_ASN_DB_PATH` | none | MaxMind ASN database (`.mmdb`) |
+| `ANALYTICS_TRUSTED_PROXY_MODE` | `none` | `none`, `standard` or `cloudflare` |
+| `ANALYTICS_TRUSTED_PROXIES` | none | Comma-separated ranges, e.g. `10.0.0.0/8,172.16.0.0/12` |
+| `ANALYTICS_NUM_TRUSTED_PROXIES` | none | Number of proxies in front of Lynx |
+| `ANALYTICS_IP_ANONYMIZATION` | `false` | Shorten addresses before the lookup |
+| `ANALYTICS_FLUSH_INTERVAL_SECS` | `60` | How often analytics are written |
+| `CACHE_MAX_ENTRIES` | `500000` | Links kept in memory for fast redirects |
+| `CACHE_FLUSH_INTERVAL_SECS` | `5` | How often click counts are written |
+| `ACTOR_BUFFER_SIZE` | `1000000` | Clicks that may wait in the queue during a burst |
+| `ACTOR_FLUSH_INTERVAL_MS` | `100` | How far the dashboard's click count may lag |
+| `ENABLE_TIMING_HEADERS` | `false` | Add `X-Lynx-Cache-Hit` and `X-Lynx-Timing-*-Ms` headers to redirects |
+| `FRONTEND_STATIC_DIR` | none | Serve the dashboard from this directory instead of the built-in copy |
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `DATABASE_BACKEND` | Storage backend: `sqlite` or `postgres` | `sqlite` |
-| `DATABASE_URL` | Database connection string | `sqlite://./lynx.db` |
-| `DATABASE_MAX_CONNECTIONS` | Connection pool size | `30` |
-| `API_HOST` | API server bind address | `127.0.0.1` |
-| `API_PORT` | API server port | `8080` |
-| `REDIRECT_HOST` | Redirect server bind address | `127.0.0.1` |
-| `REDIRECT_PORT` | Redirect server port | `3000` |
-| `SHORT_CODE_MAX_LENGTH` | Maximum length for custom short codes | `50` |
-| `AUTH_MODE` | Authentication mode: `none`, `oauth`, or `cloudflare` | `none` |
+## API
 
-### Performance Tuning
+The API lives under `/api` on the management port. Every call needs the same sign-in as the dashboard, except the first two.
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `CACHE_MAX_ENTRIES` | Maximum entries in read cache | `500000` (~100MB) |
-| `REDIRECT_STATUS_CODE` | HTTP status code for redirects: `301`, `302`, `303`, `307`, `308` | `308` |
-| `ENABLE_TIMING_HEADERS` | Include diagnostic timing headers in redirect responses | `false` |
-
-### Frontend
-
-| Variable | Description |
-|----------|-------------|
-| `FRONTEND_STATIC_DIR` | Optional: Serve frontend from custom directory instead of embedded version |
-
-For advanced configuration including analytics, see the [full documentation](docs/).
-
-## Web Frontend
-
-The React-based web frontend is bundled into the binary and served at the root path (`/`).
-
-**Features:**
-- Create short URLs with optional custom codes
-- View statistics (clicks, status, creation date)
-- User-specific URL filtering
-- Admin panel for managing all links
-- Deactivate/reactivate URLs
-
-Access at `http://localhost:8080/` (or your configured API server address).
-
-For custom frontend deployment or development, see the [Frontend README](frontend/README.md).
-
-## API Reference
-
-The API server exposes RESTful endpoints at `/api/*`. Authentication is required unless `AUTH_MODE=none`.
-
-### Public Endpoints (no auth required)
-
-```bash
-GET  /api/health              # Health check
-GET  /api/auth/mode           # Returns the configured authentication mode
+```text
+GET   /api/health
+GET   /api/auth/mode
+GET   /api/user/info
+POST  /api/urls                                         {"url": "...", "custom_code": "..."}
+GET   /api/urls                                         ?limit=&cursor=
+GET   /api/urls/search                                  ?q=&is_active=&created_by=&created_from=&created_to=&limit=&cursor=
+GET   /api/urls/{code}
+PATCH /api/urls/{code}                                  {"url": "..."}; owner or admin
+GET   /api/urls/{code}/history                          owner or admin
+POST  /api/urls/{code}/history/{history_id}/restore     owner or admin
+PUT   /api/urls/{code}/deactivate                       admin
+PUT   /api/urls/{code}/reactivate                       admin
+GET   /api/analytics/{code}                             ?start_time=&end_time=&limit=
+GET   /api/analytics/{code}/aggregate                   ?group_by=country|region|city|asn|hour|day
 ```
 
-### Protected Endpoints (auth required unless AUTH_MODE=none)
+In a path, `{code}` is the short code in base64url without padding, so that a code may hold any character. Times are Unix seconds. List and search return a `next_cursor` to pass back for the next page.
 
 ```bash
-POST /api/urls                # Create short URL
-GET  /api/urls                # List URLs (cursor-based pagination)
-GET  /api/urls/search         # Search URLs by query string
-GET  /api/urls/{code}         # Get URL details
-PATCH /api/urls/{code}        # Update destination, owner or admin (keeps history)
-GET  /api/urls/{code}/history # List previous destinations (owner or admin)
-POST /api/urls/{code}/history/{history_id}/restore # Restore a previous destination (owner or admin)
-PUT  /api/urls/{code}/deactivate   # Deactivate URL (admin only)
-PUT  /api/urls/{code}/reactivate   # Reactivate URL (admin only)
-GET  /api/user/info           # Get current user info
-GET  /api/analytics/{code}           # Get analytics for a URL (admin only)
-GET  /api/analytics/{code}/aggregate # Get aggregated analytics (admin only)
-```
-
-### Quick Examples
-
-```bash
-# Create short URL
 curl -X POST http://localhost:8080/api/urls \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://example.com/very/long/url", "custom_code": "mycode"}'
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://github.com/BTreeMap/Lynx", "custom_code": "gh"}'
 
-# List URLs (cursor-based pagination, default limit=50)
-curl http://localhost:8080/api/urls?limit=20
+code=$(printf %s gh | basenc --base64url | tr -d '=')    # Z2g
 
-# Paginate using the next_cursor from the previous response
-curl http://localhost:8080/api/urls?limit=20&cursor=<next_cursor>
+curl -X PATCH "http://localhost:8080/api/urls/$code" \
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://github.com/BTreeMap"}'
 
-# Get URL details
-curl http://localhost:8080/api/urls/mycode
-
-# Update the destination (owner or admin) — the old destination is kept in history
-curl -X PATCH http://localhost:8080/api/urls/mycode \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://example.com/new-destination"}'
-
-# View destination history (owner or admin)
-curl http://localhost:8080/api/urls/mycode/history
-
-# Restore a previous destination by its history id (owner or admin)
-curl -X POST http://localhost:8080/api/urls/mycode/history/1/restore
-
-# Deactivate URL (admin only)
-curl -X PUT http://localhost:8080/api/urls/mycode/deactivate
-
-# Reactivate URL (admin only)
-curl -X PUT http://localhost:8080/api/urls/mycode/reactivate
+curl "http://localhost:8080/api/urls/$code/history"
 ```
 
-### Redirect Server
-
-The redirect server handles public-facing redirects:
-
-```bash
-GET /{code}
-→ 308 Permanent Redirect to original URL (configurable via REDIRECT_STATUS_CODE)
-
-# Returns 410 Gone for deactivated URLs
-# Returns 404 Not Found for non-existent codes
-```
-
-When `ENABLE_TIMING_HEADERS=true`, the redirect endpoint includes performance tracing headers:
-- `X-Lynx-Cache-Hit`: Whether served from cache (`true`/`false`)
-- `X-Lynx-Timing-Total-Ms`: Total request time in milliseconds
-- `X-Lynx-Timing-Cache-Ms`: Cache lookup time
-- `X-Lynx-Timing-Db-Ms`: Database lookup time (0 if cache hit)
-- `X-Lynx-Timing-Handler-Ms`: Handler processing time
-
-## Admin Management
-
-Promote users to admin role using the CLI:
-
-```bash
-# Promote user to admin
-./lynx admin promote <user-id> <auth-method>
-
-# Example for Cloudflare
-./lynx admin promote "google-oauth2|123456" cloudflare
-
-# List admins
-./lynx admin list
-
-# Demote admin
-./lynx admin demote <user-id> <auth-method>
-```
-
-Admin status from OAuth/Cloudflare JWT claims takes precedence over manual promotion.
-
-## Deployment with Reverse Proxy
-
-Example Nginx configuration:
-
-```nginx
-# API server (internal or with additional auth)
-server {
-    listen 443 ssl;
-    server_name api.example.com;
-    
-    location / {
-        proxy_pass http://localhost:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-}
-
-# Redirect server (public)
-server {
-    listen 443 ssl;
-    server_name short.example.com;
-    
-    location / {
-        proxy_pass http://localhost:3000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-}
-```
-
-For Caddy, Apache, or advanced configurations, see the [deployment documentation](docs/).
-
-## Development
-
-### Running Tests
-
-```bash
-# Unit and integration tests
-cargo test
-
-# Typed HTTP, concurrency, and graceful-shutdown tests (requires a running service)
-LYNX_E2E_CONTAINER=lynx \
-LYNX_E2E_CONCURRENCY=100 \
-cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
-
-# Native Rust benchmark traffic and reports (requires a running service)
-BENCHMARK_SUITE=standard \
-cargo test --profile profiling --locked --test benchmark_harness \
-  native_external_benchmark -- --ignored --nocapture
-```
-
-See [tests/README.md](tests/README.md) for comprehensive testing documentation.
-
-### Running with Logging
-
-```bash
-RUST_LOG=debug cargo run
-```
-
-## Documentation
-
-### Core Documentation
-- [Performance Optimizations](docs/PERFORMANCE_OPTIMIZATIONS.md) - Caching strategies and actor pattern
-- [Performance Benchmarks](docs/BENCHMARKS.md) - Benchmarking guide and methodology
-- [Rust Performance Profiling](docs/PROFILING_RUST.md) - CI flamegraphs and hot-path analysis
-- [Analytics Guide](docs/ANALYTICS.md) - GeoIP-based visitor analytics
-- [Delete Protection](docs/DELETE_PROTECTION.md) - Database-level delete prevention
-- [Cloudflare Setup Guide](docs/CLOUDFLARE_SETUP.md) - Cloudflare Zero Trust configuration
-
-### Testing Documentation
-- [Tests Overview](tests/README.md) - Integration and benchmark test documentation
-- [Frontend README](frontend/README.md) - Frontend development and deployment
-
-## Security Considerations
-
-1. **Authentication**: Use OAuth or Cloudflare Zero Trust in production; never expose `AUTH_MODE=none` publicly
-2. **HTTPS**: Always use HTTPS in production (configure via reverse proxy)
-3. **Network Isolation**: Run the API server on a private network when possible
-4. **Rate Limiting**: Implement rate limiting at the reverse proxy level
-5. **Database Credentials**: Use strong passwords and restrict network access
-6. **Token Rotation**: Rotate OAuth credentials and secrets regularly
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+The redirect port answers `GET /<code>` with the redirect, `410 Gone` for a deactivated link and `404 Not Found` for an unknown code. `GET /` on that port is a health check.
 
 ## Contributing
 
-Contributions are welcome! Please submit a Pull Request.
+Build commands, code layout and the rules every change follows are in [AGENTS.md](AGENTS.md).
+
+MIT licensed.

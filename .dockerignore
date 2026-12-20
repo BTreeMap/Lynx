@@ -17,7 +17,6 @@ frontend/.env.*
 # Environment
 .env
 .env.*
-!.env.example
 
 # Documentation
 README.md

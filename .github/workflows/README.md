@@ -95,7 +95,7 @@ The Docker images are based on Debian slim and include:
 
 ### Environment Variables
 
-The Docker images support the following environment variables (see `.env.example` for more):
+The Docker images support the following environment variables (the root `README.md` lists all of them):
 
 - `DATABASE_BACKEND` - Database type (`sqlite` or `postgres`)
 - `DATABASE_URL` - Database connection string
