@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::time::Duration;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -59,26 +58,6 @@ impl ClickIncrement {
     }
 }
 
-/// Metadata about a storage lookup operation
-#[derive(Debug, Clone)]
-pub struct LookupMetadata {
-    /// Whether the result was served from cache
-    pub cache_hit: bool,
-    /// Time spent in cache lookup (if cache hit)
-    pub cache_duration: Option<Duration>,
-    /// Time spent in database lookup (if cache miss)
-    pub db_duration: Option<Duration>,
-}
-
-/// Result of a storage lookup with metadata
-#[derive(Debug, Clone)]
-pub struct LookupResult {
-    /// The URL data, if found
-    pub url: Option<Arc<ShortenedUrl>>,
-    /// Metadata about the lookup operation
-    pub metadata: LookupMetadata,
-}
-
 /// Parameters for search queries
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchParams {
@@ -124,22 +103,8 @@ pub trait Storage: Send + Sync {
 
     // Additional helper methods may be added for automatic code generation if storage-backed.
 
-    /// Get a shortened URL by short code without observability metadata.
+    /// Get a shortened URL by short code.
     async fn get(&self, short_code: &str) -> Result<Option<Arc<ShortenedUrl>>>;
-
-    /// Get a shortened URL with cache and database timing metadata.
-    async fn get_with_metadata(&self, short_code: &str) -> Result<LookupResult> {
-        let start = std::time::Instant::now();
-        let url = self.get(short_code).await?;
-        Ok(LookupResult {
-            url,
-            metadata: LookupMetadata {
-                cache_hit: false,
-                cache_duration: None,
-                db_duration: Some(start.elapsed()),
-            },
-        })
-    }
 
     /// Get a shortened URL by short code with authoritative statistics
     async fn get_authoritative(&self, short_code: &str) -> Result<Option<Arc<ShortenedUrl>>>;

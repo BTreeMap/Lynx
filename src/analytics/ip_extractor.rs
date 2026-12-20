@@ -6,7 +6,6 @@
 //! - Falls back to socket remote address when headers are untrusted
 //! - Handles both IPv4 and IPv6
 
-use axum::http::HeaderMap;
 use ipnet::IpNet;
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -23,8 +22,9 @@ use crate::config::{AnalyticsConfig, TrustedProxyMode};
 ///
 /// # Returns
 /// The client IP address, extracted according to the trust configuration
-pub fn extract_client_ip(
-    headers: &HeaderMap,
+/// `header` returns the value of a request header by lowercase name.
+pub fn extract_client_ip<'a>(
+    headers: &dyn Fn(&str) -> Option<&'a str>,
     socket_addr: IpAddr,
     config: &AnalyticsConfig,
 ) -> IpAddr {
@@ -39,15 +39,15 @@ pub fn extract_client_ip(
 }
 
 /// Extract IP from Cloudflare-specific header
-fn extract_cloudflare_ip(headers: &HeaderMap) -> Option<IpAddr> {
-    headers
-        .get("cf-connecting-ip")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.parse::<IpAddr>().ok())
+fn extract_cloudflare_ip<'a>(headers: &dyn Fn(&str) -> Option<&'a str>) -> Option<IpAddr> {
+    headers("cf-connecting-ip").and_then(|s| s.trim().parse::<IpAddr>().ok())
 }
 
 /// Extract IP from standard headers (Forwarded, X-Forwarded-For) with trust validation
-fn extract_standard_ip(headers: &HeaderMap, config: &AnalyticsConfig) -> Option<IpAddr> {
+fn extract_standard_ip<'a>(
+    headers: &dyn Fn(&str) -> Option<&'a str>,
+    config: &AnalyticsConfig,
+) -> Option<IpAddr> {
     // Prefer RFC 7239 Forwarded header
     if let Some(ip) = extract_from_forwarded(headers, config) {
         return Some(ip);
@@ -58,8 +58,11 @@ fn extract_standard_ip(headers: &HeaderMap, config: &AnalyticsConfig) -> Option<
 }
 
 /// Parse RFC 7239 Forwarded header with right-to-left trust validation
-fn extract_from_forwarded(headers: &HeaderMap, config: &AnalyticsConfig) -> Option<IpAddr> {
-    let forwarded = headers.get("forwarded")?.to_str().ok()?;
+fn extract_from_forwarded<'a>(
+    headers: &dyn Fn(&str) -> Option<&'a str>,
+    config: &AnalyticsConfig,
+) -> Option<IpAddr> {
+    let forwarded = headers("forwarded")?;
 
     // Parse all "for" parameters from the Forwarded header
     let mut ips = Vec::new();
@@ -94,8 +97,11 @@ fn extract_from_forwarded(headers: &HeaderMap, config: &AnalyticsConfig) -> Opti
 }
 
 /// Parse X-Forwarded-For header with right-to-left trust validation
-fn extract_from_x_forwarded_for(headers: &HeaderMap, config: &AnalyticsConfig) -> Option<IpAddr> {
-    let xff = headers.get("x-forwarded-for")?.to_str().ok()?;
+fn extract_from_x_forwarded_for<'a>(
+    headers: &dyn Fn(&str) -> Option<&'a str>,
+    config: &AnalyticsConfig,
+) -> Option<IpAddr> {
+    let xff = headers("x-forwarded-for")?;
 
     let ips: Vec<IpAddr> = xff
         .split(',')
@@ -204,7 +210,15 @@ pub fn anonymize_ip(ip: IpAddr) -> IpAddr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderValue;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    fn extract_client_ip(headers: &HeaderMap, socket: IpAddr, config: &AnalyticsConfig) -> IpAddr {
+        super::extract_client_ip(
+            &|name| headers.get(name).and_then(|value| value.to_str().ok()),
+            socket,
+            config,
+        )
+    }
 
     fn create_config(mode: TrustedProxyMode) -> AnalyticsConfig {
         AnalyticsConfig {
