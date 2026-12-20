@@ -1,165 +1,44 @@
-# GitHub Actions Workflows
+# CI and releases
 
-This repository includes GitHub Actions workflows for automated building and publishing of binaries and Docker containers.
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `pr-quality-gate.yml` | Pull requests to `main`, or by hand | Format, lint and test; integration tests on SQLite and PostgreSQL 18; build the amd64 image; external harness against it on both databases |
+| `docker-publish.yml` | Push to `main`, and daily at 04:00 and 16:00 UTC | Build the amd64 and arm64 images and publish them to GHCR |
+| `integration-tests.yml` | After `docker-publish.yml`, or by hand | External harness against the published image on SQLite and PostgreSQL 18 |
+| `performance-benchmark.yml` | After `docker-publish.yml`, or by hand | Load benchmarks and flamegraphs; see [docs/MEASURING.md](../../docs/MEASURING.md) |
+| `build-binaries.yml` | Push to `main` | Build binaries for Linux and macOS (amd64, arm64) and Windows (amd64), kept as artifacts for 30 days |
+| `release.yml` | A published GitHub release | Attach the same binaries to the release; publish release images |
+| `sync-skills.yml` | Daily at 04:23 and 16:23 UTC, or by hand | Commit the newest BTreeMap/SKILLs revision to the `.github/skills` submodule on `main` |
 
-## Workflows
+## Image tags
 
-### 1. Docker Image Publishing (`docker-publish.yml`)
+Every image is `ghcr.io/btreemap/lynx`, a manifest list over amd64 and arm64.
 
-**Triggers:**
-- Push to `main` branch
-- Scheduled builds (twice daily at 4:00 AM and 4:00 PM UTC)
+- A build of `main` is tagged `latest`, its date (`YYYY-MM-DD`), its date and time (`YYYY-MM-DD.HH-MM-SS`), its commit SHA, and the SHA joined with each of the two dates.
+- A release is tagged with its Git tag and with `stable`.
 
-**What it does:**
-- Builds Docker images for `linux/amd64` and `linux/arm64` platforms
-- Publishes images to GitHub Container Registry (GHCR)
-- Creates multi-platform manifests with multiple tags:
-  - `latest` - Latest main branch build
-  - `YYYY-MM-DD` - Build date
-  - `YYYY-MM-DD.HH-MM-SS` - Build date and time
-  - `<commit-sha>` - Git commit SHA
-  - Combined tags with SHA and date
+## Image contents
 
-**Usage:**
-```bash
-# Pull the latest main branch image
-docker pull ghcr.io/btreemap/lynx:latest
+The image is built `FROM scratch` and holds three things:
 
-# Pull a specific commit
-docker pull ghcr.io/btreemap/lynx:<commit-sha>
+- `/lynx`, a binary statically linked against musl;
+- the CA roots, for fetching the sign-in provider's signing keys;
+- `/home/lynx`, an empty directory owned by uid 1000, which the process runs as.
 
-# Run the container
-docker run -p 8080:8080 -p 3000:3000 ghcr.io/btreemap/lynx:latest
-```
+It has no shell, package manager or shared library. By default Lynx keeps a SQLite database in `/home/lynx` and listens on 8080 (management) and 3000 (redirects).
 
-### 2. Binary Artifacts (`build-binaries.yml`)
+The release binaries for Linux are built on the runners' glibc and link it dynamically. Only the image holds the static musl build.
 
-**Triggers:**
-- Push to `main` branch
+## Caches
 
-**What it does:**
-- Builds release binaries for multiple platforms:
-  - Linux (amd64, arm64)
-  - macOS (amd64, arm64)
-  - Windows (amd64)
-- Uploads binaries as GitHub Actions artifacts
-- Artifacts are retained for 30 days
+Rust jobs use `Swatinem/rust-cache@v2` with separate keys: `debug` for tests, `profiling` for load benchmarks, `profiling-flamegraph` for the frame-pointer build, and `release-<target>` for each release target. No cache holds `${CARGO_HOME}/bin`, because CI installs no Cargo tools.
 
-**Supported Platforms:**
-- `lynx-linux-amd64` - Linux x86_64
-- `lynx-linux-arm64` - Linux ARM64
-- `lynx-macos-amd64` - macOS x86_64 (Intel)
-- `lynx-macos-arm64` - macOS ARM64 (Apple Silicon)
-- `lynx-windows-amd64.exe` - Windows x86_64
+Jobs that compile Rust on the runner build the dashboard with the `build-frontend` action, which runs `npm ci` and `npm run verify` (build, lint, test). The Dockerfile runs the same command in its own stage, so nothing is published, imaged or benchmarked without a checked dashboard. The action caches npm's download store, keyed on the lockfile, OS, architecture and Node 26; `node_modules` and build output are never cached.
 
-### 3. Release Publishing (`release.yml`)
+Docker builds keep a BuildKit cache per architecture.
 
-**Triggers:**
-- When a GitHub release is published
+## Who may write
 
-**What it does:**
-- Builds release binaries for all supported platforms
-- Attaches binaries to the GitHub release as downloadable assets
-- Builds and publishes Docker images tagged with the release version
-- Creates multi-platform Docker manifests
+Every workflow starts with `permissions: {}`. Build and test jobs get `contents: read` only; the skills sync gets `contents: write` to commit its update. Jobs that publish packages or upload release assets do not check out or run repository code, so a build dependency cannot publish anything.
 
-**Usage:**
-To create a release:
-1. Create a new tag: `git tag v1.0.0`
-2. Push the tag: `git push origin v1.0.0`
-3. Create a GitHub release from the tag
-4. The workflow will automatically build and attach binaries
-
-**Download binaries from releases:**
-```bash
-# Example: Download v1.0.0 for Linux amd64
-wget https://github.com/BTreeMap/Lynx/releases/download/v1.0.0/lynx-linux-amd64
-chmod +x lynx-linux-amd64
-./lynx-linux-amd64
-```
-
-**Pull release Docker images:**
-```bash
-# Pull a specific release
-docker pull ghcr.io/btreemap/lynx:v1.0.0
-```
-
-## Docker Image Details
-
-The image is built from `scratch` and holds three things:
-
-- `/lynx`, a statically linked binary (musl libc)
-- the CA roots, for calls to the sign-in provider
-- `/home/lynx`, an empty data directory owned by uid 1000, which the process runs as
-
-It has no shell, package manager or shared library. The default database is
-SQLite in `/home/lynx`; ports 8080 (API) and 3000 (redirect) are exposed.
-
-### Environment Variables
-
-The Docker images support the following environment variables (the root `README.md` lists all of them):
-
-- `DATABASE_BACKEND` - Database type (`sqlite` or `postgres`)
-- `DATABASE_URL` - Database connection string
-- `API_HOST` - API server host (default: `0.0.0.0`)
-- `API_PORT` - API server port (default: `8080`)
-- `REDIRECT_HOST` - Redirect server host (default: `0.0.0.0`)
-- `REDIRECT_PORT` - Redirect server port (default: `3000`)
-- `AUTH_MODE` - Authentication mode (`none`, `oauth`, or `cloudflare`)
-
-## Development
-
-To build locally:
-
-```bash
-# Build binary
-cargo build --release
-
-# Build Docker image
-docker build -t lynx:local .
-```
-
-## Cache and Capability Boundaries
-
-Rust jobs use `Swatinem/rust-cache@v2` only after selecting their toolchain.
-The cache namespaces are deliberately disjoint:
-
-- `debug` for component and external-harness tests;
-- `profiling` for native traffic benchmarks;
-- `profiling-flamegraph` for the frame-pointer and `pprof` build;
-- `release-<target>` for each release target triple.
-
-None of these caches retain `${CARGO_HOME}/bin`: CI does not install Cargo CLI
-tools, so caching executable files would add risk without improving reuse.
-
-PR and manual-dispatch Rust jobs restore caches but never save them. Only
-trusted `push` runs on the default branch, trusted downstream `workflow_run`
-runs whose head is that branch in this repository, and published releases can
-write caches. This prevents a PR from becoming a cache producer.
-
-Jobs that compile Rust on the runner use the reusable `build-frontend` action,
-which installs, builds, lints, and tests the frontend in one step. The
-Dockerfile builds the frontend in its own stage with the same command,
-`npm run verify` (build → lint → test). Every flow that needs `frontend/dist`
-therefore verifies it on the way to producing it, so no commit can be
-published, imaged, or benchmarked without having been checked.
-
-It caches npm's global download store only. The key includes the lockfile hash,
-OS, architecture, and Node 26; `node_modules` and frontend build outputs are
-never cached. `npm ci` verifies lockfile integrity before using cached
-tarballs. The cache is saved directly after installation rather than after
-verification, since it holds resolved dependencies and a lint or test failure
-says nothing about those. PR and manual-dispatch callers restore only. Explicit
-trusted callers use the same default-branch, downstream-run, or
-published-release conditions as the Rust cache writers before saving a cache.
-
-Docker builds use separate BuildKit cache scopes per architecture. PR builds
-may restore the trusted amd64 scope but never export to it. Main-branch and
-published-release builds are the only Docker cache exporters. The Dockerfile
-uses locked Cargo builds and BuildKit cache mounts for the Cargo registry and
-release target data.
-
-Every workflow begins with `permissions: {}`. Build/test jobs receive only
-`contents: read`; package-publish and release-asset upload permissions live in
-separate jobs that do not check out or execute repository source. This avoids
-giving build-time dependency code authority to publish a release or container.
+Pull requests and manual runs restore caches but never save them. Only pushes to `main`, downstream runs whose head is `main` in this repository, and published releases save Rust, npm or Docker caches.

@@ -4,7 +4,7 @@ Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedd
 
 ## Docs
 
-- README: users and operators, humanized prose, no implementation detail. This file: what next code change needs, caveman. `docs/`: redirect performance model, benchmark and profiling method. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
+- README: users and operators, humanized prose, no implementation detail. This file: what next code change needs, caveman. `docs/PERFORMANCE.md`: redirect server, caches, click and analytics paths. `docs/MEASURING.md`: how to measure, what a result proves. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
 - Docs and comments state current truth only. No history: no "was", "previously", "no longer", no decision dates, no story of how code got here. Git keeps history. Exception: dated snapshots in `docs/benchmarks/` are evidence, append-only while code they measured exists.
 - Line stays only while next change needs it. Settled or stale = delete. Change = edit line in place, never append correction.
 - README must name every route and every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
@@ -44,7 +44,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 ## 3. Redirect path does no avoidable work
 
-- Redirect port = own HTTP/1 server (`src/redirect/`), not Axum. Shared-nothing: accept task deals connections round-robin to one thread per CPU; each core owns its connections, hot table (`hot.rs`), pending clicks, pending analytics events. Model, accepted HTTP subset, measurement method in `docs/REDIRECT_HOT_PATH.md`; change path = update that file.
+- Redirect port = own HTTP/1 server (`src/redirect/`), not Axum. Shared-nothing: accept task deals connections round-robin to one thread per CPU; each core owns its connections, hot table (`hot.rs`), pending clicks, pending analytics events. Model and accepted HTTP subset in `docs/PERFORMANCE.md`; change path, cache, click or analytics flow = update that file.
 - Hit on core's hot table, per request: no lock, no shared write, no allocation, no task spawn, no await. Only shared read = cache epoch. Keep it so; `benches/redirect_hot_path.rs` shows cost of each step.
 - One read buffer, one write buffer per connection. All complete requests in a read answered with one write.
 - Miss goes to `CachedStorage::get_redirect` on main runtime (Moka, no TTL, capacity `CACHE_MAX_ENTRIES`, database behind). Unknown codes never enter hot table.
@@ -53,7 +53,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Clicks: counted in core's slot, handed to click actor every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Never dropped: displaced link hands over before slot reused. Actor queue full = merge into shared `DashMap`, never block.
 - Analytics event built on core from borrowed request headers; GeoIP lookup at flush, not per request.
 - Request with body, unknown method, oversized or malformed head: refuse, close when framing unsure. Never guess where next request starts.
-- Performance claim needs evidence: bench case plus interleaved same-machine runs of server CPU per redirect, dated file in `docs/benchmarks/`. Analytics on and off both measured.
+- Performance claim needs evidence: bench case plus interleaved same-machine runs of server CPU per redirect, analytics on and off, dated file in `docs/benchmarks/`. Method in `docs/MEASURING.md`.
 
 ## 4. Both databases behave the same
 
@@ -71,7 +71,8 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<dyn Storage>`) fine.
 - Image = `scratch` plus static musl `/lynx` plus CA bundle plus empty `/home/lynx` (uid 1000). No shell, no loader, no shared library. Runs read-only with no capabilities and `no-new-privileges`; external harness starts it that way. Only write path: `/home/lynx` (SQLite). New runtime file only if binary cannot run without it. Keep uid 1000 and `/home/lynx/lynx.db`: deployed SQLite volumes depend on them. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
 - Binary uses mimalloc on every target (`main.rs`), Microsoft's own bindings pinned to a release tag: musl malloc holds one global lock, and all shipped artifacts share one allocator. Tests and benches link the library, so they keep system allocator.
-- Dependencies latest stable, no unused crate or feature. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
+- Dependencies latest stable, no unused crate or feature. Test-only crate goes in `[dev-dependencies]`, never behind optional feature.
+- Current time = `clock::unix_now()`; no other clock reading code. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
 - Config = env vars only (`config/mod.rs`). New var: README table, same commit.
 
 ## 6. Dashboard state lives in types
@@ -124,7 +125,7 @@ GeoIP tests download MaxMind files, skip when download fails. Done = commands ab
 | `src/cursor.rs` | Signed pagination cursors |
 | `build.rs` | Code-length table, frontend build |
 | `frontend/src/` | Dashboard |
-| `tests/` | Integration tests; `external/` black-box, benchmark; `performance_harness` flamegraphs |
+| `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (Unix, pprof) |
 | `benches/` | Divan microbenchmarks |
 | `.github/skills/` | Submodule of [BTreeMap/SKILLs](https://github.com/BTreeMap/SKILLs); read-only here, `sync-skills.yml` bumps it |
 

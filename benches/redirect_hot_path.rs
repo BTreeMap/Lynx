@@ -1,6 +1,6 @@
 //! What one cached redirect costs in user space, step by step and whole.
 //! Kernel time (read, write, wake-up) is outside these numbers; measure it
-//! with a load generator as `docs/REDIRECT_HOT_PATH.md` describes.
+//! with a load generator as `docs/MEASURING.md` describes.
 
 use std::mem::MaybeUninit;
 use std::sync::Arc;

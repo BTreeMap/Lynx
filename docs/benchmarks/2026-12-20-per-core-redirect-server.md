@@ -1,8 +1,8 @@
 # Per-core redirect server
 
-Machine: 2 vCPU x86_64 Linux sandbox, Rust 1.100.1, release profile, glibc, mimalloc v3.7.2. Load generator and server share the two cores. 200 links, 64 connections, 5 s per run, runs interleaved.
+Machine: 2 vCPU x86_64 Linux sandbox, Rust 1.100.1, release profile, glibc. Load generator and server share the two cores. 200 links, 64 connections, 5 s per run, runs interleaved.
 
-"Before" is the Axum and Hyper redirect router at commit 215cf37 with analytics off, its cheapest configuration. "After" is `src/redirect/` as introduced with this file.
+"Before" is the Axum and Hyper redirect router at commit 19bc93e with analytics off, its cheapest configuration, linked with mimalloc 3.3.2 from the `mimalloc` 0.1.52 crate. "After" is `src/redirect/` at commit 482458f, linked with mimalloc 3.7.2 from Microsoft's bindings. The allocator is not on the new hit path, which allocates nothing.
 
 ## Server CPU per redirect
 
