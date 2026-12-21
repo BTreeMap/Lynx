@@ -1,8 +1,8 @@
 //! API integration tests for version-controlled URL updates.
 //!
 //! These exercise the HTTP surface for the destination-history feature:
-//! `PATCH /api/urls/{code}`, `GET /api/urls/{code}/history`, and
-//! `POST /api/urls/{code}/history/{history_id}/restore`.
+//! `PATCH /api/urls/{code}` and `GET /api/urls/{code}/history`. The dashboard
+//! restores a previous destination by sending it back with `PATCH`.
 //!
 //! Tests run with `AUTH_MODE=none`, so the caller is always treated as an
 //! admin. Fine-grained owner/admin authorization is covered by unit tests in
@@ -193,49 +193,6 @@ async fn test_history_is_ordered_newest_first() {
 }
 
 #[tokio::test]
-async fn test_restore_reverts_destination() {
-    let app = build_app().await;
-    create_url(&app, "restore", "https://v1.example.com").await;
-    let encoded = encode_short_code("restore");
-
-    for next in ["https://v2.example.com", "https://v3.example.com"] {
-        send(
-            &app,
-            "PATCH",
-            &format!("/api/urls/{encoded}"),
-            Some(json!({ "url": next })),
-        )
-        .await;
-    }
-
-    // Oldest history entry holds the original destination.
-    let (_, body) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
-    let entries = body.as_array().unwrap();
-    let original_id = entries.last().unwrap()["id"].as_i64().unwrap();
-    assert_eq!(
-        entries.last().unwrap()["historic_url"],
-        "https://v1.example.com"
-    );
-
-    // Restore to the original destination.
-    let (status, body) = send(
-        &app,
-        "POST",
-        &format!("/api/urls/{encoded}/history/{original_id}/restore"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["original_url"], "https://v1.example.com");
-
-    // The currently-active destination (v3) was preserved in history.
-    let (_, body) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
-    let entries = body.as_array().unwrap();
-    assert_eq!(entries.len(), 3);
-    assert_eq!(entries[0]["historic_url"], "https://v3.example.com");
-}
-
-#[tokio::test]
 async fn test_update_missing_code_returns_404() {
     let app = build_app().await;
     let encoded = encode_short_code("nope");
@@ -264,17 +221,52 @@ async fn test_update_empty_url_returns_400() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+/// A raw non-ASCII character, which an HTTP header cannot carry.
+const UNSERVABLE: &str = "https://example.com/caf\u{e9}";
+const ENCODED: &str = "https://example.com/caf%C3%A9";
+
 #[tokio::test]
-async fn test_restore_unknown_history_returns_404() {
+async fn test_create_refuses_a_destination_http_cannot_carry() {
     let app = build_app().await;
-    create_url(&app, "badrestore", "https://v1.example.com").await;
-    let encoded = encode_short_code("badrestore");
+    let bodies = [
+        json!({ "url": UNSERVABLE, "custom_code": "raw" }),
+        json!({ "url": UNSERVABLE }),
+        json!({ "url": "https://example.com/\u{7f}", "custom_code": "ctl" }),
+    ];
+    for body in bodies {
+        let (status, error) = send(&app, "POST", "/api/urls", Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(error["error"].as_str().unwrap().contains("percent-encode"));
+    }
     let (status, _) = send(
         &app,
-        "POST",
-        &format!("/api/urls/{encoded}/history/999999/restore"),
+        "GET",
+        &format!("/api/urls/{}", encode_short_code("raw")),
         None,
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    create_url(&app, "encoded", ENCODED).await;
+}
+
+#[tokio::test]
+async fn test_update_refuses_a_destination_http_cannot_carry() {
+    let app = build_app().await;
+    create_url(&app, "keep", ENCODED).await;
+    let encoded = encode_short_code("keep");
+
+    let (status, _) = send(
+        &app,
+        "PATCH",
+        &format!("/api/urls/{encoded}"),
+        Some(json!({ "url": UNSERVABLE })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (_, body) = send(&app, "GET", &format!("/api/urls/{encoded}"), None).await;
+    assert_eq!(body["original_url"], ENCODED);
+    let (_, history) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
+    assert_eq!(history.as_array().unwrap().len(), 0);
 }

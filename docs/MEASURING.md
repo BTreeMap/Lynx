@@ -12,7 +12,7 @@ Measure what the server spends, not what a client sees. Three numbers, in this o
 
 Rules for comparing two builds:
 
-- Same machine, runs interleaved (A, B, A, B), at least three of each. On shared CI runners, two runs of one build can differ by 2x.
+- Same machine, runs in ABBA order (A, B, B, A, repeated), at least eight of each. Whichever build runs first in a pair can look 5 to 10% faster, so plain alternation (A, B, A, B) shows a difference that is not there. On shared CI runners, two runs of one build can differ by 2x.
 - The load generator must cost less than the server, or it is what you measure. A general-purpose HTTP client usually costs more than a cached redirect.
 - Run keep-alive with one request in flight, and pipelined with 16 in flight. The first shows the kernel floor, the second the server's own cost.
 - Run with `ANALYTICS_ENABLED=true` and without.

@@ -1316,7 +1316,7 @@ impl Storage for SqliteStorage {
         .execute(self.pool.as_ref())
         .await?;
 
-        // Create url_history table to record previous destinations on update/restore
+        // Create url_history table to record previous destinations on update
         sqlx::query(
             r#"
             CREATE TABLE IF NOT EXISTS url_history (
@@ -1583,75 +1583,6 @@ impl Storage for SqliteStorage {
         .await?;
 
         Ok(history)
-    }
-
-    async fn restore_url(
-        &self,
-        short_code: &str,
-        history_id: i64,
-        restored_by: Option<&str>,
-    ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
-        let changed_at = crate::clock::unix_now();
-
-        let mut tx = self.pool.begin().await.map_err(|e| anyhow!(e))?;
-
-        // Resolve the destination to restore to.
-        let historic_url: Option<String> = sqlx::query_scalar(
-            "SELECT historic_url FROM url_history WHERE id = ? AND short_code = ?",
-        )
-        .bind(history_id)
-        .bind(short_code)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| anyhow!(e))?;
-
-        let historic_url =
-            historic_url.ok_or_else(|| StorageError::Other(anyhow!("history entry not found")))?;
-
-        // Read the current destination so it is preserved in history.
-        let old_url: Option<String> =
-            sqlx::query_scalar("SELECT original_url FROM urls WHERE short_code = ?")
-                .bind(short_code)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| anyhow!(e))?;
-
-        let Some(old_url) = old_url else {
-            return Ok(None);
-        };
-
-        sqlx::query(
-            r#"
-            INSERT INTO url_history (short_code, historic_url, changed_at, changed_by)
-            VALUES (?, ?, ?, ?)
-            "#,
-        )
-        .bind(short_code)
-        .bind(&old_url)
-        .bind(changed_at)
-        .bind(restored_by)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| anyhow!(e))?;
-
-        // The `urls_fts_update` trigger keeps the FTS tables in sync automatically.
-        let updated = sqlx::query_as::<_, ShortenedUrl>(
-            r#"
-            UPDATE urls
-            SET original_url = ?
-            WHERE short_code = ?
-            RETURNING id, short_code, original_url, created_at, created_by, clicks, is_active
-            "#,
-        )
-        .bind(&historic_url)
-        .bind(short_code)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| anyhow!(e))?;
-
-        tx.commit().await.map_err(|e| anyhow!(e))?;
-
-        Ok(Some(Arc::new(updated)))
     }
 
     async fn increment_clicks(&self, short_code: &str, amount: u64) -> Result<()> {

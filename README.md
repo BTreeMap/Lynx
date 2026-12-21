@@ -213,14 +213,13 @@ GET   /api/urls/search                                  ?q=&is_active=&created_b
 GET   /api/urls/{code}
 PATCH /api/urls/{code}                                  {"url": "..."}; owner or admin
 GET   /api/urls/{code}/history                          owner or admin
-POST  /api/urls/{code}/history/{history_id}/restore     owner or admin
 PUT   /api/urls/{code}/deactivate                       admin
 PUT   /api/urls/{code}/reactivate                       admin
 GET   /api/analytics/{code}                             ?start_time=&end_time=&limit=
 GET   /api/analytics/{code}/aggregate                   ?group_by=country|region|city|asn|hour|day
 ```
 
-In a path, `{code}` is the short code in base64url without padding, so that a code may hold any character. Times are Unix seconds. List and search return a `next_cursor` to pass back for the next page.
+In a path, `{code}` is the short code in base64url without padding, so that a code may hold any character. A destination must be visible ASCII, because the redirect sends it as an HTTP header: percent-encode anything else, as the dashboard does. Create and update answer `400` otherwise. To restore an earlier destination, send it back with `PATCH`; the dashboard's Restore button does that. Times are Unix seconds. List and search return a `next_cursor` to pass back for the next page.
 
 ```bash
 curl -X POST http://localhost:8080/api/urls \

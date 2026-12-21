@@ -13,7 +13,9 @@ use rand::distr::{Alphanumeric, Distribution};
 use crate::api::code_param::decode_code_path_param;
 use crate::auth::AuthClaims;
 use crate::config::Config;
-use crate::models::{CreateUrlRequest, ShortenedUrl, UpdateUrlRequest, UrlHistoryEntry};
+use crate::models::{
+    location_header, CreateUrlRequest, ShortenedUrl, UpdateUrlRequest, UrlHistoryEntry,
+};
 use crate::storage::{SearchParams, Storage, StorageError};
 
 pub struct AppState {
@@ -150,6 +152,16 @@ fn validated_short_code_max_length(max_length: usize) -> usize {
     max_length.max(MIN_SHORT_CODE_LENGTH)
 }
 
+/// Refuses a destination the redirect server could not send as `Location`.
+fn require_servable(destination: &str) -> Result<(), ApiError> {
+    match location_header(destination) {
+        Some(_) => Ok(()),
+        None => Err(ApiError::BadRequest(
+            "URL may contain only visible ASCII characters; percent-encode the rest".to_string(),
+        )),
+    }
+}
+
 async fn create_with_random_code(
     storage: &dyn Storage,
     original_url: &str,
@@ -203,6 +215,7 @@ pub async fn create_url(
     if url.is_empty() {
         return Err(ApiError::BadRequest("URL cannot be empty".to_string()));
     }
+    require_servable(&url)?;
 
     // Extract user ID from claims
     let created_by = claims.as_ref().and_then(|c| c.user_id());
@@ -378,6 +391,7 @@ pub async fn update_url(
     if new_url.is_empty() {
         return Err(ApiError::BadRequest("URL cannot be empty".to_string()));
     }
+    require_servable(new_url)?;
 
     authorize_url_mutation(state.storage.as_ref(), &claims, &code).await?;
 
@@ -413,33 +427,6 @@ pub async fn get_url_history(
             "Failed to load URL history: {}",
             e
         ))),
-    }
-}
-
-/// Restore a shortened URL to a previous destination (owner or admin).
-/// The current destination is recorded in the URL's history.
-pub async fn restore_url(
-    State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
-    Path((encoded_code, history_id)): Path<(String, i64)>,
-) -> Result<Json<ShortenedUrlResponse>, ApiError> {
-    let code = decode_code_path_param(&encoded_code)?;
-
-    authorize_url_mutation(state.storage.as_ref(), &claims, &code).await?;
-
-    let restored_by = claims.as_ref().and_then(|c| c.user_id());
-
-    match state
-        .storage
-        .restore_url(&code, history_id, restored_by.as_deref())
-        .await
-    {
-        Ok(Some(url)) => Ok(Json(ShortenedUrlResponse::with_base(
-            url,
-            Some(state.config.redirect_base_url.as_str()),
-        ))),
-        Ok(None) => Err(ApiError::NotFound("URL not found".to_string())),
-        Err(e) => Err(ApiError::NotFound(format!("Failed to restore URL: {}", e))),
     }
 }
 

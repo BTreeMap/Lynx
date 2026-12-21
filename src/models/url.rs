@@ -1,5 +1,13 @@
+use axum::http::HeaderValue;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+
+/// The `Location` header for a destination; `None` if HTTP cannot carry it.
+/// A header value holds visible ASCII and tab only, so anything else must be
+/// percent-encoded before it is stored.
+pub fn location_header(destination: &str) -> Option<HeaderValue> {
+    HeaderValue::from_str(destination).ok()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct ShortenedUrl {

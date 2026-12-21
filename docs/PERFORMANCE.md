@@ -27,7 +27,7 @@ A code the core does not hold is looked up with `CachedStorage::get_redirect` on
 
 When two codes hash to the same slot, the newer one takes it. The displaced link's pending clicks are handed to the click actor first.
 
-`CachedStorage` keeps a cache epoch. Every write that changes a link (deactivate, reactivate, update, restore, bulk deactivation) removes it from Moka and then increments the epoch. A hot slot remembers the epoch read before its link was fetched and is used only while that epoch is current. So any change to any link empties every core's table, at the cost of one miss per link per core. The order matters: a lookup that sees the new epoch must already miss in Moka and read the new link.
+`CachedStorage` keeps a cache epoch. Every write that changes a link (deactivate, reactivate, update, bulk deactivation) removes it from Moka and then increments the epoch. A hot slot remembers the epoch read before its link was fetched and is used only while that epoch is current. So any change to any link empties every core's table, at the cost of one miss per link per core. The order matters: a lookup that sees the new epoch must already miss in Moka and read the new link.
 
 ## What the redirect port accepts
 

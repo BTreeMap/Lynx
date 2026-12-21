@@ -1,4 +1,4 @@
-use crate::models::{ShortenedUrl, UrlHistoryEntry};
+use crate::models::{location_header, ShortenedUrl, UrlHistoryEntry};
 use crate::storage::{
     ClickIncrement, OwnedClickError, SearchParams, SearchResult, Storage, StorageResult,
 };
@@ -241,7 +241,7 @@ struct CachedUrl {
 impl CachedUrl {
     fn new(url: Arc<ShortenedUrl>) -> Arc<Self> {
         Arc::new(Self {
-            location: HeaderValue::try_from(&url.original_url).ok(),
+            location: location_header(&url.original_url),
             analytics_code: Arc::from(url.short_code.as_str()),
             url,
         })
@@ -496,23 +496,6 @@ impl Storage for CachedStorage {
 
     async fn get_url_history(&self, short_code: &str) -> Result<Vec<UrlHistoryEntry>> {
         self.inner.get_url_history(short_code).await
-    }
-
-    async fn restore_url(
-        &self,
-        short_code: &str,
-        history_id: i64,
-        restored_by: Option<&str>,
-    ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
-        let result = self
-            .inner
-            .restore_url(short_code, history_id, restored_by)
-            .await?;
-
-        // Invalidate cache so the restored destination is served immediately
-        self.invalidate_cache(short_code).await;
-
-        Ok(result)
     }
 
     async fn increment_clicks(&self, short_code: &str, amount: u64) -> Result<()> {
