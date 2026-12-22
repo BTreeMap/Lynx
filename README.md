@@ -171,7 +171,7 @@ Lynx reads environment variables, and a `.env` file in the working directory if 
 | `REDIRECT_BASE_URL` | from host and port | Public address of the redirect server, shown in the dashboard |
 | `REDIRECT_SCHEME` | `https` on port 443, else `http` | Scheme used when `REDIRECT_BASE_URL` is not set |
 | `REDIRECT_STATUS_CODE` | `308` | `301`, `302`, `303`, `307` or `308` |
-| `SHORT_CODE_MAX_LENGTH` | `50` | Longest code allowed |
+| `SHORT_CODE_MAX_LENGTH` | `50` | Longest code allowed, in bytes; at most 256 |
 | `CURSOR_HMAC_SECRET` | random at each start | Signs the page cursors of list and search |
 | `AUTH_MODE` | `none` | `none`, `oauth` or `cloudflare` |
 | `DISABLE_AUTH` | `false` | `true` forces `AUTH_MODE=none` |

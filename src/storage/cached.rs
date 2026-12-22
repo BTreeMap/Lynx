@@ -1,4 +1,4 @@
-use crate::models::{location_header, ShortenedUrl, UrlHistoryEntry};
+use crate::models::{location_header, ShortenedUrl, UrlHistoryEntry, MAX_SHORT_CODE_BYTES};
 use crate::storage::{
     ClickIncrement, OwnedClickError, SearchParams, SearchResult, Storage, StorageResult,
 };
@@ -361,6 +361,9 @@ impl CachedStorage {
     }
 
     async fn get_cached(&self, short_code: &str) -> Result<Option<Arc<CachedUrl>>> {
+        if short_code.len() > MAX_SHORT_CODE_BYTES {
+            return Ok(None);
+        }
         let inner = Arc::clone(&self.inner);
         self.read_cache
             .try_get_with_by_ref(short_code, async move {
@@ -434,6 +437,9 @@ impl Storage for CachedStorage {
     }
 
     async fn get_authoritative(&self, short_code: &str) -> Result<Option<Arc<ShortenedUrl>>> {
+        if short_code.len() > MAX_SHORT_CODE_BYTES {
+            return Ok(None);
+        }
         let mut result = self.inner.get_authoritative(short_code).await?;
 
         if let Some(url) = result.as_mut() {
@@ -765,5 +771,31 @@ mod tests {
 
         let url = inner.get_authoritative("durable").await.unwrap().unwrap();
         assert_eq!(url.clicks, 8);
+    }
+
+    #[tokio::test]
+    async fn an_overlong_code_reaches_neither_the_cache_nor_the_database() {
+        let inner = Arc::new(SqliteStorage::new("sqlite::memory:", 1).await.unwrap());
+        inner.init().await.unwrap();
+        let longest = "a".repeat(MAX_SHORT_CODE_BYTES);
+        let overlong = "a".repeat(MAX_SHORT_CODE_BYTES + 1);
+        for code in [&longest, &overlong] {
+            inner
+                .create_with_code(code, "https://example.com", None)
+                .await
+                .unwrap();
+        }
+        let storage = CachedStorage::new(inner, 10, 3_600, 1, 3_600_000);
+
+        assert!(storage.get_redirect(&longest).await.unwrap().is_some());
+        assert!(storage.get_redirect(&overlong).await.unwrap().is_none());
+        assert!(storage
+            .get_authoritative(&overlong)
+            .await
+            .unwrap()
+            .is_none());
+
+        storage.read_cache.run_pending_tasks().await;
+        assert_eq!(storage.read_cache.entry_count(), 1);
     }
 }

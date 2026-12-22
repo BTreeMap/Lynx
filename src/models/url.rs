@@ -2,6 +2,10 @@ use axum::http::HeaderValue;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
+/// Longest short code Lynx creates or looks up, in bytes. The link cache holds
+/// a fixed number of codes, unknown ones included, so this bounds its keys.
+pub const MAX_SHORT_CODE_BYTES: usize = 256;
+
 /// The `Location` header for a destination; `None` if HTTP cannot carry it.
 /// A header value holds visible ASCII and tab only, so anything else must be
 /// percent-encoded before it is stored.

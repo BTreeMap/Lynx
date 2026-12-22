@@ -433,7 +433,8 @@ impl Config {
         let short_code_max_length = std::env::var("SHORT_CODE_MAX_LENGTH")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or_else(Config::default_short_code_max_length);
+            .unwrap_or_else(Config::default_short_code_max_length)
+            .min(crate::models::MAX_SHORT_CODE_BYTES);
 
         // Warn if cursor HMAC secret is not set
         if cursor_hmac_secret.is_none() {
