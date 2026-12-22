@@ -77,6 +77,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Dependencies latest stable, no unused crate or feature. Test-only crate goes in `[dev-dependencies]`, never behind optional feature.
 - Current time = `clock::unix_now()`; no other clock reading code. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
 - Config = env vars only (`config/mod.rs`). New var: README table, same commit.
+- Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
 
 ## 6. Dashboard state lives in types
 

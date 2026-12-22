@@ -57,14 +57,8 @@ fn create_test_config() -> Arc<Config> {
             url: "sqlite::memory:".to_string(),
             max_connections: 5,
         },
-        api_server: ServerConfig {
-            host: "127.0.0.1".to_string(),
-            port: 8080,
-        },
-        redirect_server: ServerConfig {
-            host: "127.0.0.1".to_string(),
-            port: 3000,
-        },
+        api_addr: ([127, 0, 0, 1], 8080).into(),
+        redirect_addr: ([127, 0, 0, 1], 3000).into(),
         redirect_base_url: "http://localhost:3000".to_string(),
         auth: AuthConfig {
             mode: AuthMode::None,

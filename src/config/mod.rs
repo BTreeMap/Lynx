@@ -1,3 +1,7 @@
+mod listen;
+
+use std::net::SocketAddr;
+
 use anyhow::Context;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -67,8 +71,8 @@ impl From<RedirectMode> for StatusCode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub database: DatabaseConfig,
-    pub api_server: ServerConfig,
-    pub redirect_server: ServerConfig,
+    pub api_addr: SocketAddr,
+    pub redirect_addr: SocketAddr,
     pub redirect_base_url: String,
     pub auth: AuthConfig,
     pub frontend: FrontendConfig,
@@ -140,12 +144,6 @@ impl DatabaseConfig {
 pub enum DatabaseBackend {
     Sqlite,
     Postgres,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ServerConfig {
-    pub host: String,
-    pub port: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -320,22 +318,14 @@ impl Config {
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or_else(CacheConfig::default_actor_flush_interval_ms);
 
-        let api_host = std::env::var("API_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-        let api_port = std::env::var("API_PORT")
-            .unwrap_or_else(|_| "8080".to_string())
-            .parse::<u16>()?;
-
-        let redirect_host =
-            std::env::var("REDIRECT_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-        let redirect_port = std::env::var("REDIRECT_PORT")
-            .unwrap_or_else(|_| "3000".to_string())
-            .parse::<u16>()?;
+        let api_addr = listen::from_env("API_ADDR", 8080)?;
+        let redirect_addr = listen::from_env("REDIRECT_ADDR", 3000)?;
         let redirect_scheme = std::env::var("REDIRECT_SCHEME")
             .ok()
             .map(|s| s.trim().to_lowercase())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| {
-                if redirect_port == 443 {
+                if redirect_addr.port() == 443 {
                     "https"
                 } else {
                     "http"
@@ -347,12 +337,7 @@ impl Config {
             .ok()
             .map(|value| value.trim().trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| match (redirect_scheme.as_str(), redirect_port) {
-                ("http", 80) | ("https", 443) => {
-                    format!("{}://{}", redirect_scheme, redirect_host)
-                }
-                _ => format!("{}://{}:{}", redirect_scheme, redirect_host, redirect_port),
-            });
+            .unwrap_or_else(|| listen::local_url(&redirect_scheme, redirect_addr));
 
         let disable_auth = std::env::var("DISABLE_AUTH")
             .map(|v| matches!(v.to_lowercase().as_str(), "true" | "1" | "yes"))
@@ -509,14 +494,8 @@ impl Config {
                 url: database_url,
                 max_connections: database_max_connections,
             },
-            api_server: ServerConfig {
-                host: api_host,
-                port: api_port,
-            },
-            redirect_server: ServerConfig {
-                host: redirect_host,
-                port: redirect_port,
-            },
+            api_addr,
+            redirect_addr,
             redirect_base_url,
             auth: AuthConfig {
                 mode: auth_mode,

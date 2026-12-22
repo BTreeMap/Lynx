@@ -17,7 +17,7 @@ use lynx::api::create_api_router;
 use lynx::auth::AuthService;
 use lynx::config::{
     AnalyticsConfig, AuthConfig, AuthMode, CacheConfig, Config, DatabaseBackend, DatabaseConfig,
-    FrontendConfig, PaginationConfig, RedirectMode, ServerConfig,
+    FrontendConfig, PaginationConfig, RedirectMode,
 };
 use lynx::redirect::{RedirectOptions, RedirectServer};
 use lynx::storage::{CachedStorage, PostgresStorage, Storage};
@@ -265,14 +265,8 @@ fn harness_config(database_url: String) -> Config {
             url: database_url,
             max_connections: 50,
         },
-        api_server: ServerConfig {
-            host: "127.0.0.1".into(),
-            port: 0,
-        },
-        redirect_server: ServerConfig {
-            host: "127.0.0.1".into(),
-            port: 0,
-        },
+        api_addr: ([127, 0, 0, 1], 0).into(),
+        redirect_addr: ([127, 0, 0, 1], 0).into(),
         redirect_base_url: "http://127.0.0.1".into(),
         auth: AuthConfig {
             mode: AuthMode::None,

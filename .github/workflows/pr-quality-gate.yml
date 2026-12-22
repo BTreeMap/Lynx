@@ -200,8 +200,6 @@ jobs:
             --env RUST_LOG=info \
             --env AUTH_MODE=none \
             --env ANALYTICS_ENABLED=true --env ANALYTICS_FLUSH_INTERVAL_SECS=1 \
-            --env API_HOST=0.0.0.0 --env API_PORT=8080 \
-            --env REDIRECT_HOST=0.0.0.0 --env REDIRECT_PORT=3000 \
             lynx-pr:${{ github.sha }}
 
       - name: Run typed external scenarios
@@ -277,8 +275,6 @@ jobs:
             --env RUST_LOG=info \
             --env AUTH_MODE=none \
             --env ANALYTICS_ENABLED=true --env ANALYTICS_FLUSH_INTERVAL_SECS=1 \
-            --env API_HOST=0.0.0.0 --env API_PORT=8080 \
-            --env REDIRECT_HOST=0.0.0.0 --env REDIRECT_PORT=3000 \
             lynx-pr:${{ github.sha }}
 
       - name: Run typed external scenarios

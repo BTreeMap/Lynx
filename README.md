@@ -26,7 +26,7 @@ docker run -d --name lynx \
 
 Open `http://localhost:8080`, create a link, and follow it at `http://localhost:3000/<code>`. Links are saved in a SQLite file in the `lynx` volume.
 
-This first run has no sign-in. The image starts with `AUTH_MODE=none`, where every request is treated as an admin. Choose a [sign-in mode](#sign-in) before anyone else can reach port 8080.
+This first run has no sign-in. Lynx starts with `AUTH_MODE=none`, where every request is treated as an admin. Choose a [sign-in mode](#sign-in) before anyone else can reach port 8080.
 
 Image tags: `stable` is the newest release, a version such as `0.3.1` pins one release, and `latest` follows the main branch. Each [release](https://github.com/BTreeMap/Lynx/releases) also carries Linux binaries (amd64, arm64). To build from source you need Rust and Node.js; see [AGENTS.md](AGENTS.md).
 
@@ -159,16 +159,16 @@ lynx analytics prune --retention-days 30 --drop city,region
 
 ## Configuration
 
-Lynx reads environment variables, and a `.env` file in the working directory if there is one. The Docker image changes three defaults: both servers listen on `0.0.0.0`, and the database is `sqlite:///home/lynx/lynx.db`.
+Lynx reads environment variables, and a `.env` file in the working directory if there is one. The Docker image changes one default: the database is `sqlite:///home/lynx/lynx.db`.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_BACKEND` | `sqlite` | `sqlite` or `postgres` |
 | `DATABASE_URL` | `sqlite://./lynx.db` | Connection string, e.g. `postgresql://user:password@host:5432/lynx` |
 | `DATABASE_MAX_CONNECTIONS` | `30` | Connection pool size |
-| `API_HOST`, `API_PORT` | `127.0.0.1`, `8080` | Where the dashboard and API listen |
-| `REDIRECT_HOST`, `REDIRECT_PORT` | `127.0.0.1`, `3000` | Where redirects are served |
-| `REDIRECT_BASE_URL` | from host and port | Public address of the redirect server, shown in the dashboard |
+| `API_ADDR` | `[::]:8080` | Where the dashboard and API listen. `[::]` is every interface, over IPv4 and IPv6; `127.0.0.1:8080` keeps them on this machine |
+| `REDIRECT_ADDR` | `[::]:3000` | Where redirects are served |
+| `REDIRECT_BASE_URL` | from `REDIRECT_ADDR`, as `http://localhost:3000` | Public address of the redirect server, shown in the dashboard |
 | `REDIRECT_SCHEME` | `https` on port 443, else `http` | Scheme used when `REDIRECT_BASE_URL` is not set |
 | `REDIRECT_STATUS_CODE` | `308` | `301`, `302`, `303`, `307` or `308` |
 | `SHORT_CODE_MAX_LENGTH` | `50` | Longest code allowed, in bytes; at most 256 |
