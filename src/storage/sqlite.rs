@@ -1521,32 +1521,24 @@ impl Storage for SqliteStorage {
 
         let mut tx = self.pool.begin().await.map_err(|e| anyhow!(e))?;
 
-        // Read the current (soon-to-be-previous) destination.
-        let old_url: Option<String> =
-            sqlx::query_scalar("SELECT original_url FROM urls WHERE short_code = ?")
-                .bind(short_code)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| anyhow!(e))?;
-
-        let Some(old_url) = old_url else {
-            return Ok(None);
-        };
-
-        // Record the previous destination in history.
-        sqlx::query(
+        // Record the previous destination in history. The transaction starts
+        // with this write, so a second edit of the same link waits here and
+        // then records the first one's destination.
+        let known = sqlx::query(
             r#"
             INSERT INTO url_history (short_code, historic_url, changed_at, changed_by)
-            VALUES (?, ?, ?, ?)
+            SELECT short_code, original_url, ?, ? FROM urls WHERE short_code = ?
             "#,
         )
-        .bind(short_code)
-        .bind(&old_url)
         .bind(changed_at)
         .bind(updated_by)
+        .bind(short_code)
         .execute(&mut *tx)
         .await
         .map_err(|e| anyhow!(e))?;
+        if known.rows_affected() == 0 {
+            return Ok(None);
+        }
 
         // Point the active record at the new destination.
         // The `urls_fts_update` trigger keeps the FTS tables in sync automatically.

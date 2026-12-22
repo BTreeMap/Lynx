@@ -1379,53 +1379,34 @@ impl Storage for PostgresStorage {
     ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
         let changed_at = crate::clock::unix_now();
 
-        let mut tx = self.pool.begin().await.map_err(|e| anyhow!(e))?;
-
-        // Read the current (soon-to-be-previous) destination.
-        let old_url: Option<String> =
-            sqlx::query_scalar("SELECT original_url FROM urls WHERE short_code = $1")
-                .bind(short_code)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| anyhow!(e))?;
-
-        let Some(old_url) = old_url else {
-            return Ok(None);
-        };
-
-        // Record the previous destination in history.
-        sqlx::query(
-            r#"
-            INSERT INTO url_history (short_code, historic_url, changed_at, changed_by)
-            VALUES ($1, $2, $3, $4)
-            "#,
-        )
-        .bind(short_code)
-        .bind(&old_url)
-        .bind(changed_at)
-        .bind(updated_by)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| anyhow!(e))?;
-
-        // Point the active record at the new destination.
+        // The previous destination goes to history in the same statement. The
+        // row lock makes a second edit of the same link wait and then record
+        // the first one's destination.
         let updated = sqlx::query_as::<_, ShortenedUrl>(
             r#"
+            WITH previous AS (
+                SELECT short_code, original_url FROM urls WHERE short_code = $1 FOR NO KEY UPDATE
+            ), recorded AS (
+                INSERT INTO url_history (short_code, historic_url, changed_at, changed_by)
+                SELECT short_code, original_url, $3, $4 FROM previous
+            )
             UPDATE urls
             SET original_url = $2
-            WHERE short_code = $1
-            RETURNING id, short_code, original_url, created_at, created_by, clicks, is_active
+            FROM previous
+            WHERE urls.short_code = previous.short_code
+            RETURNING urls.id, urls.short_code, urls.original_url, urls.created_at,
+                      urls.created_by, urls.clicks, urls.is_active
             "#,
         )
         .bind(short_code)
         .bind(new_url)
-        .fetch_one(&mut *tx)
+        .bind(changed_at)
+        .bind(updated_by)
+        .fetch_optional(self.pool.as_ref())
         .await
         .map_err(|e| anyhow!(e))?;
 
-        tx.commit().await.map_err(|e| anyhow!(e))?;
-
-        Ok(Some(Arc::new(updated)))
+        Ok(updated.map(Arc::new))
     }
 
     async fn get_url_history(&self, short_code: &str) -> Result<Vec<UrlHistoryEntry>> {
