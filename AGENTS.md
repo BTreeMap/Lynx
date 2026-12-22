@@ -49,7 +49,8 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Hit on core's hot table, per request: no lock, no shared write, no allocation, no task spawn, no await. Only shared read = cache epoch. Keep it so; `benches/redirect_hot_path.rs` shows cost of each step.
 - One read buffer, one write buffer per connection. All complete requests in a read answered with one write.
 - Miss goes to `CachedStorage::get_redirect` on main runtime (Moka, no TTL, capacity `CACHE_MAX_ENTRIES`, database behind). Unknown codes never enter hot table.
-- Every write that changes link (deactivate, reactivate, update) invalidates its code in Moka, then bumps cache epoch; bulk change invalidates all, then bumps. Order matters: invalidate first. New mutation without both = stale redirects forever.
+- Every write that changes link (deactivate, reactivate, update) raises code's change counter, invalidates code in Moka, then bumps cache epoch (`invalidate_cache`; bulk: `invalidate_all`). Order matters: epoch last. Do it after an error too: change may be saved. New mutation without it = stale redirects forever. Create raises counter only: hot tables hold no unknown code.
+- Database read can finish before a change and reach Moka after it. So every Moka entry carries counter value from before its read, and reader refuses entry older than changes it must see (`read_through`). Nothing enters Moka without stamp.
 - Cache is per process. Second process on same database serves stale links. CLI commands are separate processes: same limit.
 - Clicks: counted in core's slot, handed to click actor every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Never dropped: displaced link hands over before slot reused. Actor queue full = merge into shared `DashMap`, never block.
 - Analytics event built on core from borrowed request headers; GeoIP lookup at flush, not per request.
