@@ -55,7 +55,7 @@ services:
       DATABASE_BACKEND: postgres
       DATABASE_URL: postgresql://lynx:${POSTGRES_PASSWORD}@postgres:5432/lynx
       REDIRECT_BASE_URL: https://go.example.com
-      CURSOR_HMAC_SECRET: ${CURSOR_HMAC_SECRET}
+      LYNX_SERVER_SECRET: ${LYNX_SERVER_SECRET}
       AUTH_MODE: cloudflare
       CLOUDFLARE_TEAM_DOMAIN: https://your-team.cloudflareaccess.com
       CLOUDFLARE_AUDIENCE: ${CLOUDFLARE_AUDIENCE}
@@ -72,7 +72,7 @@ Lynx creates the tables it needs when it starts. It is tested against PostgreSQL
 ## Before you go public
 
 - Set `REDIRECT_BASE_URL` to the address people will see, such as `https://go.example.com`. The dashboard builds every short link from it.
-- Set `CURSOR_HMAC_SECRET` to a random string of 32 characters or more. Without it Lynx makes up a key at each start, and a list page that was open across a restart cannot load its next page.
+- Set `LYNX_SERVER_SECRET` to a random string of 32 characters or more. Without it Lynx makes up a key at each start, and a list page that was open across a restart cannot load its next page.
 - Put HTTPS in front of both ports with a reverse proxy or a tunnel. Lynx itself speaks plain HTTP.
 - Run one Lynx process per database. Each process remembers the links it has served, with no expiry, so a second process would keep redirecting a link after the first one deactivated or changed it.
 - Stop Lynx with SIGTERM or SIGINT, which is what `docker stop` sends. Click counts are written every five seconds and analytics every minute; a clean stop writes what is pending, and a kill loses it.
@@ -172,7 +172,7 @@ Lynx reads environment variables, and a `.env` file in the working directory if 
 | `REDIRECT_SCHEME` | `https` on port 443, else `http` | Scheme used when `REDIRECT_BASE_URL` is not set |
 | `REDIRECT_STATUS_CODE` | `308` | `301`, `302`, `303`, `307` or `308` |
 | `SHORT_CODE_MAX_LENGTH` | `50` | Longest code allowed, in bytes; at most 256 |
-| `CURSOR_HMAC_SECRET` | random at each start | Signs the page cursors of list and search |
+| `LYNX_SERVER_SECRET` | random at each start | Signs the page cursors of list and search |
 | `AUTH_MODE` | `none` | `none`, `oauth` or `cloudflare` |
 | `DISABLE_AUTH` | `false` | `true` forces `AUTH_MODE=none` |
 | `OAUTH_ISSUER_URL` | required for `oauth` | Issuer, also used to discover the provider's endpoints |

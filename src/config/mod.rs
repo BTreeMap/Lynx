@@ -413,7 +413,7 @@ impl Config {
 
         let frontend_static_dir = std::env::var("FRONTEND_STATIC_DIR").ok();
 
-        let cursor_hmac_secret = std::env::var("CURSOR_HMAC_SECRET").ok();
+        let cursor_hmac_secret = std::env::var("LYNX_SERVER_SECRET").ok();
 
         let short_code_max_length = std::env::var("SHORT_CODE_MAX_LENGTH")
             .ok()
@@ -424,9 +424,9 @@ impl Config {
         // Warn if cursor HMAC secret is not set
         if cursor_hmac_secret.is_none() {
             tracing::warn!(
-                "CURSOR_HMAC_SECRET is not set. Using a dynamic key generated at runtime. \
+                "LYNX_SERVER_SECRET is not set. Using a dynamic key generated at runtime. \
                 Previous cursors won't work after server restart. \
-                For production, set CURSOR_HMAC_SECRET in your environment."
+                For production, set LYNX_SERVER_SECRET in your environment."
             );
         }
 

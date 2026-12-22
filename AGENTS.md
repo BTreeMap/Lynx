@@ -39,7 +39,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
 - Admin = claim (`is_admin`, `roles`, `role`) or row in `admin_users` (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin.
 - User id = `sub` claim. `/user/info` upserts `users`.
-- Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `CURSOR_HMAC_SECRET`. Client never builds one.
+- Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `LYNX_SERVER_SECRET`. Client never builds one.
 - Never log `DATABASE_URL`, tokens, secrets.
 - sqlx takes static SQL only. Dynamic SQL needs `AssertSqlSafe`: allowed only when every interpolated piece comes from code (enum match, constant, integer), never from request.
 
