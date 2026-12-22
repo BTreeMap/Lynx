@@ -39,7 +39,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
 - Admin = claim (`is_admin`, `roles`, `role`) or row in `admin_users` (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin.
 - User id = `sub` claim. `/user/info` upserts `users`.
-- Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `CURSOR_HMAC_SECRET`. Client never builds one.
+- Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `LYNX_SERVER_SECRET`. Client never builds one.
 - Never log `DATABASE_URL`, tokens, secrets.
 - sqlx takes static SQL only. Dynamic SQL needs `AssertSqlSafe`: allowed only when every interpolated piece comes from code (enum match, constant, integer), never from request.
 
@@ -49,7 +49,9 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Hit on core's hot table, per request: no lock, no shared write, no allocation, no task spawn, no await. Only shared read = cache epoch. Keep it so; `benches/redirect_hot_path.rs` shows cost of each step.
 - One read buffer, one write buffer per connection. All complete requests in a read answered with one write.
 - Miss goes to `CachedStorage::get_redirect` on main runtime (Moka, no TTL, capacity `CACHE_MAX_ENTRIES`, database behind). Unknown codes never enter hot table.
-- Every write that changes link (deactivate, reactivate, update) invalidates its code in Moka, then bumps cache epoch; bulk change invalidates all, then bumps. Order matters: invalidate first. New mutation without both = stale redirects forever.
+- Every write that changes link (deactivate, reactivate, update) raises code's change counter, invalidates code in Moka, then bumps cache epoch (`invalidate_cache`; bulk: `invalidate_all`). Order matters: epoch last. Do it after an error too: change may be saved. New mutation without it = stale redirects forever. Create raises counter only: hot tables hold no unknown code.
+- Database read can finish before a change and reach Moka after it. So every Moka entry carries counter value from before its read, and reader refuses entry older than changes it must see (`read_through`). Nothing enters Moka without stamp.
+- Handler that changes link runs save inside `api::finish`: client may leave after commit and before invalidation, and Axum then drops handler.
 - Cache is per process. Second process on same database serves stale links. CLI commands are separate processes: same limit.
 - Clicks: counted in core's slot, handed to click actor every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Never dropped: displaced link hands over before slot reused. Actor queue full = merge into shared `DashMap`, never block.
 - Analytics event built on core from borrowed request headers; GeoIP lookup at flush, not per request.
@@ -66,6 +68,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 ## 5. Least code, least runtime
 
+- Runs on Linux only. No code, CI job or binary for another system.
 - First check problem exists, then simplest design. Prefer deleting to adding. One implementation per concern. Abstraction only for second real use.
 - Invalid states unrepresentable; push invariants into types. Errors via `Result`, `?`, `thiserror`; `anyhow` at boundaries. Never swallow.
 - Comments rare: only what code cannot say. No doc comments restating names.
@@ -76,6 +79,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Dependencies latest stable, no unused crate or feature. Test-only crate goes in `[dev-dependencies]`, never behind optional feature.
 - Current time = `clock::unix_now()`; no other clock reading code. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
 - Config = env vars only (`config/mod.rs`). New var: README table, same commit.
+- Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
 
 ## 6. Dashboard state lives in types
 
@@ -127,7 +131,7 @@ GeoIP tests download MaxMind files, skip when download fails. Done = commands ab
 | `src/cursor.rs` | Signed pagination cursors |
 | `build.rs` | Code-length table, frontend build |
 | `frontend/src/` | Dashboard |
-| `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (Unix, pprof) |
+| `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (pprof) |
 | `benches/` | Divan microbenchmarks |
 | `.github/skills/` | Submodule of [BTreeMap/SKILLs](https://github.com/BTreeMap/SKILLs); read-only here, `sync-skills.yml` bumps it |
 

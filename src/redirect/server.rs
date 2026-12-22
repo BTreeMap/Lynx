@@ -199,7 +199,10 @@ fn run_core(
 async fn serve_connection(mut stream: TcpStream, core: Rc<Core>) {
     let peer = stream
         .peer_addr()
-        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |address| address.ip());
+        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |address| {
+            // An IPv4 client of an IPv6 socket shows as ::ffff:a.b.c.d.
+            address.ip().to_canonical()
+        });
     let mut input: Vec<u8> = Vec::with_capacity(1024);
     let mut output: Vec<u8> = Vec::with_capacity(1024);
     let mut date = Date::default();

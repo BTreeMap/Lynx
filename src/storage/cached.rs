@@ -1,6 +1,7 @@
 use crate::models::{location_header, ShortenedUrl, UrlHistoryEntry, MAX_SHORT_CODE_BYTES};
 use crate::storage::{
-    ClickIncrement, OwnedClickError, SearchParams, SearchResult, Storage, StorageResult,
+    ClickIncrement, OwnedClickError, SearchParams, SearchResult, Storage, StorageError,
+    StorageResult,
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -8,6 +9,7 @@ use axum::http::HeaderValue;
 use dashmap::DashMap;
 use moka::future::Cache;
 use std::collections::HashMap;
+use std::future::Future;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -222,7 +224,10 @@ pub struct CachedStorage {
     /// Underlying storage implementation
     inner: Arc<dyn Storage>,
     /// Read cache for URL lookups (Moka cache)
-    read_cache: Cache<String, Option<Arc<CachedUrl>>>,
+    read_cache: Cache<String, Stamped>,
+    /// Change counters. Codes that hash to the same one share it, so a change
+    /// makes the others reload once: enough counters keep that rare.
+    changes: Box<[AtomicU64]>,
     /// Shared read view for real-time click statistics (Layer 2)
     read_view: Arc<DashMap<String, u64>>,
     /// Actor message sender
@@ -230,6 +235,16 @@ pub struct CachedStorage {
     /// Long-lived actor task, joined during graceful shutdown.
     actor_handle: Mutex<Option<JoinHandle<()>>>,
     cache_epoch: AtomicU64,
+}
+
+const CHANGE_COUNTERS: usize = 1 << 16;
+
+/// A cached answer, `None` for an unknown code, and the value of the code's
+/// change counter from before the database was read.
+#[derive(Clone)]
+struct Stamped {
+    stamp: u64,
+    link: Option<Arc<CachedUrl>>,
 }
 
 struct CachedUrl {
@@ -321,6 +336,7 @@ impl CachedStorage {
         Self {
             inner,
             read_cache,
+            changes: (0..CHANGE_COUNTERS).map(|_| AtomicU64::new(0)).collect(),
             read_view,
             actor_tx,
             actor_handle: Mutex::new(Some(actor_handle)),
@@ -364,16 +380,49 @@ impl CachedStorage {
         if short_code.len() > MAX_SHORT_CODE_BYTES {
             return Ok(None);
         }
-        let inner = Arc::clone(&self.inner);
-        self.read_cache
-            .try_get_with_by_ref(short_code, async move {
-                inner
-                    .get(short_code)
-                    .await
-                    .map(|url| url.map(CachedUrl::new))
-            })
+        self.read_through(short_code, || self.inner.get(short_code))
             .await
-            .map_err(|error| anyhow::anyhow!(error.to_string()))
+    }
+
+    /// Callers that miss at once share one `load`. One that began before a
+    /// change may have read the old link, so callers after the change refuse
+    /// its result and load again.
+    async fn read_through<F, Fut>(
+        &self,
+        short_code: &str,
+        load: F,
+    ) -> Result<Option<Arc<CachedUrl>>>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<Option<Arc<ShortenedUrl>>>>,
+    {
+        let changes = self.changes(short_code);
+        let needed = changes.load(Ordering::Acquire);
+        loop {
+            let stamp = changes.load(Ordering::Acquire);
+            let answer = self
+                .read_cache
+                .try_get_with_by_ref(short_code, async {
+                    let link = load().await?.map(CachedUrl::new);
+                    Ok::<_, anyhow::Error>(Stamped { stamp, link })
+                })
+                .await
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            if answer.stamp >= needed {
+                return Ok(answer.link);
+            }
+            self.read_cache.invalidate(short_code).await;
+        }
+    }
+
+    fn changes(&self, short_code: &str) -> &AtomicU64 {
+        // FNV-1a
+        let hash = short_code
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        &self.changes[(hash >> 32) as usize % CHANGE_COUNTERS]
     }
 
     pub async fn get_redirect(&self, short_code: &str) -> Result<Option<RedirectTarget>> {
@@ -394,10 +443,21 @@ impl CachedStorage {
             .unwrap_or(0)
     }
 
-    /// Invalidate cache entry for a specific short code
+    /// Runs after every change of a link. The epoch goes last: a core that
+    /// sees it must already miss here.
     async fn invalidate_cache(&self, short_code: &str) {
+        self.changes(short_code).fetch_add(1, Ordering::AcqRel);
         self.read_cache.invalidate(short_code).await;
         self.cache_epoch.fetch_add(1, Ordering::Release);
+    }
+
+    async fn invalidate_all(&self) {
+        for changes in &self.changes {
+            changes.fetch_add(1, Ordering::AcqRel);
+        }
+        self.read_cache.invalidate_all();
+        self.cache_epoch.fetch_add(1, Ordering::Release);
+        self.read_cache.run_pending_tasks().await;
     }
 }
 
@@ -413,20 +473,28 @@ impl Storage for CachedStorage {
         original_url: &str,
         created_by: Option<&str>,
     ) -> StorageResult<Arc<ShortenedUrl>> {
+        let changes = self.changes(short_code);
+        let before = changes.load(Ordering::Acquire);
         let result = self
             .inner
             .create_with_code(short_code, original_url, created_by)
-            .await?;
-
-        // Cache the newly created URL
-        self.read_cache
-            .insert(
-                short_code.to_string(),
-                Some(CachedUrl::new(Arc::clone(&result))),
-            )
             .await;
+        if matches!(result, Err(StorageError::Conflict)) {
+            return result;
+        }
 
-        Ok(result)
+        // From here on a cached "unknown" is refused. If something else changed
+        // meanwhile, this row may be old already: leave it to the next reader.
+        let unchanged = changes.fetch_add(1, Ordering::AcqRel) == before;
+        if let (Ok(url), true) = (&result, unchanged) {
+            let link = Some(CachedUrl::new(Arc::clone(url)));
+            let stamp = before + 1;
+            self.read_cache
+                .insert(short_code.to_string(), Stamped { stamp, link })
+                .await;
+        }
+
+        result
     }
 
     async fn get(&self, short_code: &str) -> Result<Option<Arc<ShortenedUrl>>> {
@@ -440,47 +508,41 @@ impl Storage for CachedStorage {
         if short_code.len() > MAX_SHORT_CODE_BYTES {
             return Ok(None);
         }
+        let stamp = self.changes(short_code).load(Ordering::Acquire);
         let mut result = self.inner.get_authoritative(short_code).await?;
 
-        if let Some(url) = result.as_mut() {
+        let link = if let Some(url) = result.as_mut() {
             let buffered = self.get_buffered_clicks(short_code);
             if buffered > 0 {
                 Arc::make_mut(url).clicks += buffered as i64;
             }
-
-            self.read_cache
-                .insert(
-                    short_code.to_string(),
-                    Some(CachedUrl::new(Arc::clone(url))),
-                )
-                .await;
+            Some(CachedUrl::new(Arc::clone(url)))
         } else {
-            self.read_cache.insert(short_code.to_string(), None).await;
-        }
+            None
+        };
+        self.read_cache
+            .insert(short_code.to_string(), Stamped { stamp, link })
+            .await;
 
         Ok(result)
     }
 
     async fn deactivate(&self, short_code: &str) -> Result<bool> {
-        let result = self.inner.deactivate(short_code).await?;
-
-        // Invalidate cache on deactivation
-        if result {
+        let result = self.inner.deactivate(short_code).await;
+        // An error can come after the change was saved.
+        if !matches!(result, Ok(false)) {
             self.invalidate_cache(short_code).await;
         }
-
-        Ok(result)
+        result
     }
 
     async fn reactivate(&self, short_code: &str) -> Result<bool> {
-        let result = self.inner.reactivate(short_code).await?;
-
-        // Invalidate cache on reactivation
-        if result {
+        let result = self.inner.reactivate(short_code).await;
+        // An error can come after the change was saved.
+        if !matches!(result, Ok(false)) {
             self.invalidate_cache(short_code).await;
         }
-
-        Ok(result)
+        result
     }
 
     async fn update_url(
@@ -489,15 +551,10 @@ impl Storage for CachedStorage {
         new_url: &str,
         updated_by: Option<&str>,
     ) -> StorageResult<Option<Arc<ShortenedUrl>>> {
-        let result = self
-            .inner
-            .update_url(short_code, new_url, updated_by)
-            .await?;
-
-        // Invalidate cache so the new destination is served immediately
+        let result = self.inner.update_url(short_code, new_url, updated_by).await;
+        // An error can come after the change was saved.
         self.invalidate_cache(short_code).await;
-
-        Ok(result)
+        result
     }
 
     async fn get_url_history(&self, short_code: &str) -> Result<Vec<UrlHistoryEntry>> {
@@ -608,9 +665,7 @@ impl Storage for CachedStorage {
     async fn bulk_deactivate_user_links(&self, user_id: &str) -> Result<i64> {
         let changed = self.inner.bulk_deactivate_user_links(user_id).await?;
         if changed > 0 {
-            self.read_cache.invalidate_all();
-            self.cache_epoch.fetch_add(1, Ordering::Release);
-            self.read_cache.run_pending_tasks().await;
+            self.invalidate_all().await;
         }
         Ok(changed)
     }
@@ -618,9 +673,7 @@ impl Storage for CachedStorage {
     async fn bulk_reactivate_user_links(&self, user_id: &str) -> Result<i64> {
         let changed = self.inner.bulk_reactivate_user_links(user_id).await?;
         if changed > 0 {
-            self.read_cache.invalidate_all();
-            self.cache_epoch.fetch_add(1, Ordering::Release);
-            self.read_cache.run_pending_tasks().await;
+            self.invalidate_all().await;
         }
         Ok(changed)
     }
@@ -771,6 +824,96 @@ mod tests {
 
         let url = inner.get_authoritative("durable").await.unwrap().unwrap();
         assert_eq!(url.clicks, 8);
+    }
+
+    /// A database read that finished before a change and arrives after it.
+    async fn late_read(
+        storage: &CachedStorage,
+        answer: Option<Arc<ShortenedUrl>>,
+        change: impl Future<Output = ()>,
+    ) {
+        let arrives = tokio::sync::Semaphore::new(0);
+        let load = || async {
+            arrives.acquire().await.unwrap().forget();
+            Ok(answer.clone())
+        };
+        let read = storage.read_through("link", load);
+        let change = async {
+            change.await;
+            arrives.add_permits(1);
+        };
+        // Polled in this order: the read is under way when the change starts.
+        let (read, ()) = tokio::join!(biased; read, change);
+        read.unwrap();
+    }
+
+    async fn on_one_link() -> CachedStorage {
+        let inner = Arc::new(SqliteStorage::new("sqlite::memory:", 1).await.unwrap());
+        inner.init().await.unwrap();
+        CachedStorage::new(inner, 10, 3_600, 1, 3_600_000)
+    }
+
+    async fn destination(storage: &CachedStorage) -> Option<Vec<u8>> {
+        let link = storage.get_redirect("link").await.unwrap()?;
+        Some(link.location().unwrap().to_vec())
+    }
+
+    #[tokio::test]
+    async fn a_read_that_a_change_overtook_is_not_served_after_it() {
+        let storage = on_one_link().await;
+        let old = storage
+            .create_with_code("link", "https://example.com/old", None)
+            .await
+            .unwrap();
+        storage.invalidate_cache("link").await;
+
+        late_read(&storage, Some(old), async {
+            storage
+                .update_url("link", "https://example.com/new", None)
+                .await
+                .unwrap();
+        })
+        .await;
+
+        let new = Some(b"https://example.com/new".to_vec());
+        assert_eq!(destination(&storage).await, new);
+    }
+
+    #[tokio::test]
+    async fn a_link_asked_for_while_it_is_created_is_found_afterwards() {
+        let storage = on_one_link().await;
+
+        late_read(&storage, None, async {
+            storage
+                .create_with_code("link", "https://example.com/new", None)
+                .await
+                .unwrap();
+        })
+        .await;
+
+        let new = Some(b"https://example.com/new".to_vec());
+        assert_eq!(destination(&storage).await, new);
+    }
+
+    #[tokio::test]
+    async fn a_read_that_a_bulk_change_overtook_is_not_served_after_it() {
+        let storage = on_one_link().await;
+        let old = storage
+            .create_with_code("link", "https://example.com/old", Some("owner"))
+            .await
+            .unwrap();
+        storage.invalidate_cache("link").await;
+
+        late_read(&storage, Some(old), async {
+            assert_eq!(
+                storage.bulk_deactivate_user_links("owner").await.unwrap(),
+                1
+            );
+        })
+        .await;
+
+        let link = storage.get_redirect("link").await.unwrap().unwrap();
+        assert!(!link.is_active());
     }
 
     #[tokio::test]

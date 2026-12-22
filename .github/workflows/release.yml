@@ -17,24 +17,10 @@ jobs:
         include:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            artifact_name: lynx
             asset_name: lynx-linux-amd64
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            artifact_name: lynx
             asset_name: lynx-linux-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact_name: lynx
-            asset_name: lynx-macos-amd64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact_name: lynx
-            asset_name: lynx-macos-arm64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact_name: lynx.exe
-            asset_name: lynx-windows-amd64.exe
 
     steps:
       - name: Checkout repository
@@ -77,16 +63,9 @@ jobs:
 
       - name: Build binary
         run: cargo build --release --target ${{ matrix.target }}
-        shell: bash
 
       - name: Rename binary
-        run: |
-          if [ "$RUNNER_OS" == "Windows" ]; then
-            mv target/${{ matrix.target }}/release/${{ matrix.artifact_name }} ${{ matrix.asset_name }}
-          else
-            mv target/${{ matrix.target }}/release/${{ matrix.artifact_name }} ${{ matrix.asset_name }}
-          fi
-        shell: bash
+        run: mv target/${{ matrix.target }}/release/lynx ${{ matrix.asset_name }}
 
       - name: Upload release asset archive
         uses: actions/upload-artifact@v7
@@ -105,9 +84,6 @@ jobs:
         include:
           - asset_name: lynx-linux-amd64
           - asset_name: lynx-linux-arm64
-          - asset_name: lynx-macos-amd64
-          - asset_name: lynx-macos-arm64
-          - asset_name: lynx-windows-amd64.exe
 
     steps:
       - name: Download release asset archive

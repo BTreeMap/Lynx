@@ -57,7 +57,7 @@ for src in "${ENV_SOURCES[@]}"; do
   if [[ ! -f "$src" ]]; then continue; fi
   while IFS= read -r var; do
     KNOWN_VARS+=("$var")
-  done < <(grep -oP 'std::env::var\(\s*"\K[^"]+(?=")' "$src")
+  done < <(grep -oP '(std::env::var|listen::from_env)\(\s*"\K[^"]+(?=")' "$src")
 done
 
 # De-duplicate

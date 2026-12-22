@@ -11,6 +11,7 @@ use anyhow::anyhow;
 use rand::distr::{Alphanumeric, Distribution};
 
 use crate::api::code_param::decode_code_path_param;
+use crate::api::finish::finish;
 use crate::auth::AuthClaims;
 use crate::config::Config;
 use crate::models::{
@@ -219,7 +220,6 @@ pub async fn create_url(
 
     // Extract user ID from claims
     let created_by = claims.as_ref().and_then(|c| c.user_id());
-    let created_by_ref = created_by.as_deref();
 
     let created = if let Some(custom) = custom_code {
         if custom.is_empty() || custom.len() > max_short_code_length {
@@ -229,11 +229,13 @@ pub async fn create_url(
             )));
         }
 
-        match state
-            .storage
-            .create_with_code(&custom, &url, created_by_ref)
-            .await
-        {
+        let storage = Arc::clone(&state.storage);
+        let created = finish(async move {
+            storage
+                .create_with_code(&custom, &url, created_by.as_deref())
+                .await
+        });
+        match created.await {
             Ok(url) => Ok((
                 StatusCode::CREATED,
                 Json(ShortenedUrlResponse::with_base(url, base)),
@@ -250,7 +252,7 @@ pub async fn create_url(
         match create_with_random_code(
             state.storage.as_ref(),
             &url,
-            created_by_ref,
+            created_by.as_deref(),
             max_short_code_length,
         )
         .await
@@ -305,7 +307,8 @@ pub async fn deactivate_url(
         ));
     }
 
-    match state.storage.deactivate(&code).await {
+    let storage = Arc::clone(&state.storage);
+    match finish(async move { storage.deactivate(&code).await }).await {
         Ok(true) => Ok(Json(SuccessResponse {
             message: "URL deactivated successfully".to_string(),
         })),
@@ -332,7 +335,8 @@ pub async fn reactivate_url(
         ));
     }
 
-    match state.storage.reactivate(&code).await {
+    let storage = Arc::clone(&state.storage);
+    match finish(async move { storage.reactivate(&code).await }).await {
         Ok(true) => Ok(Json(SuccessResponse {
             message: "URL reactivated successfully".to_string(),
         })),
@@ -397,11 +401,14 @@ pub async fn update_url(
 
     let updated_by = claims.as_ref().and_then(|c| c.user_id());
 
-    match state
-        .storage
-        .update_url(&code, new_url, updated_by.as_deref())
-        .await
-    {
+    let storage = Arc::clone(&state.storage);
+    let new_url = new_url.to_owned();
+    let updated = finish(async move {
+        storage
+            .update_url(&code, &new_url, updated_by.as_deref())
+            .await
+    });
+    match updated.await {
         Ok(Some(url)) => Ok(Json(ShortenedUrlResponse::with_base(
             url,
             Some(state.config.redirect_base_url.as_str()),

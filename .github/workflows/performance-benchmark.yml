@@ -81,8 +81,6 @@ jobs:
           docker run --detach --name lynx --network host --userns=host \
             --env DATABASE_BACKEND=postgres --env DATABASE_URL \
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
-            --env API_HOST=0.0.0.0 --env API_PORT=8080 \
-            --env REDIRECT_HOST=0.0.0.0 --env REDIRECT_PORT=3000 \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \
             --env ACTOR_BUFFER_SIZE=1000000 \
@@ -184,8 +182,6 @@ jobs:
           docker run --detach --name lynx-baseline --network host --userns=host \
             --env DATABASE_BACKEND=postgres --env DATABASE_URL \
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
-            --env API_HOST=0.0.0.0 --env API_PORT=8080 \
-            --env REDIRECT_HOST=0.0.0.0 --env REDIRECT_PORT=3000 \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \
             --env ACTOR_BUFFER_SIZE=1000000 \
@@ -212,8 +208,6 @@ jobs:
           docker run --detach --name lynx-analytics --network host --userns=host \
             --env DATABASE_BACKEND=postgres --env DATABASE_URL \
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
-            --env API_HOST=0.0.0.0 --env API_PORT=8080 \
-            --env REDIRECT_HOST=0.0.0.0 --env REDIRECT_PORT=3000 \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \
             --env ACTOR_BUFFER_SIZE=1000000 \

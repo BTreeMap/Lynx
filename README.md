@@ -26,9 +26,9 @@ docker run -d --name lynx \
 
 Open `http://localhost:8080`, create a link, and follow it at `http://localhost:3000/<code>`. Links are saved in a SQLite file in the `lynx` volume.
 
-This first run has no sign-in. The image starts with `AUTH_MODE=none`, where every request is treated as an admin. Choose a [sign-in mode](#sign-in) before anyone else can reach port 8080.
+This first run has no sign-in. Lynx starts with `AUTH_MODE=none`, where every request is treated as an admin. Choose a [sign-in mode](#sign-in) before anyone else can reach port 8080.
 
-Image tags: `stable` is the newest release, a version such as `0.3.1` pins one release, and `latest` follows the main branch. Each [release](https://github.com/BTreeMap/Lynx/releases) also carries binaries for Linux and macOS (amd64, arm64) and Windows (amd64). To build from source you need Rust and Node.js; see [AGENTS.md](AGENTS.md).
+Image tags: `stable` is the newest release, a version such as `0.3.1` pins one release, and `latest` follows the main branch. Each [release](https://github.com/BTreeMap/Lynx/releases) also carries Linux binaries (amd64, arm64). To build from source you need Rust and Node.js; see [AGENTS.md](AGENTS.md).
 
 ### With PostgreSQL
 
@@ -55,7 +55,7 @@ services:
       DATABASE_BACKEND: postgres
       DATABASE_URL: postgresql://lynx:${POSTGRES_PASSWORD}@postgres:5432/lynx
       REDIRECT_BASE_URL: https://go.example.com
-      CURSOR_HMAC_SECRET: ${CURSOR_HMAC_SECRET}
+      LYNX_SERVER_SECRET: ${LYNX_SERVER_SECRET}
       AUTH_MODE: cloudflare
       CLOUDFLARE_TEAM_DOMAIN: https://your-team.cloudflareaccess.com
       CLOUDFLARE_AUDIENCE: ${CLOUDFLARE_AUDIENCE}
@@ -72,7 +72,7 @@ Lynx creates the tables it needs when it starts. It is tested against PostgreSQL
 ## Before you go public
 
 - Set `REDIRECT_BASE_URL` to the address people will see, such as `https://go.example.com`. The dashboard builds every short link from it.
-- Set `CURSOR_HMAC_SECRET` to a random string of 32 characters or more. Without it Lynx makes up a key at each start, and a list page that was open across a restart cannot load its next page.
+- Set `LYNX_SERVER_SECRET` to a random string of 32 characters or more. Without it Lynx makes up a key at each start, and a list page that was open across a restart cannot load its next page.
 - Put HTTPS in front of both ports with a reverse proxy or a tunnel. Lynx itself speaks plain HTTP.
 - Run one Lynx process per database. Each process remembers the links it has served, with no expiry, so a second process would keep redirecting a link after the first one deactivated or changed it.
 - Stop Lynx with SIGTERM or SIGINT, which is what `docker stop` sends. Click counts are written every five seconds and analytics every minute; a clean stop writes what is pending, and a kill loses it.
@@ -159,20 +159,20 @@ lynx analytics prune --retention-days 30 --drop city,region
 
 ## Configuration
 
-Lynx reads environment variables, and a `.env` file in the working directory if there is one. The Docker image changes three defaults: both servers listen on `0.0.0.0`, and the database is `sqlite:///home/lynx/lynx.db`.
+Lynx reads environment variables, and a `.env` file in the working directory if there is one. The Docker image changes one default: the database is `sqlite:///home/lynx/lynx.db`.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_BACKEND` | `sqlite` | `sqlite` or `postgres` |
 | `DATABASE_URL` | `sqlite://./lynx.db` | Connection string, e.g. `postgresql://user:password@host:5432/lynx` |
 | `DATABASE_MAX_CONNECTIONS` | `30` | Connection pool size |
-| `API_HOST`, `API_PORT` | `127.0.0.1`, `8080` | Where the dashboard and API listen |
-| `REDIRECT_HOST`, `REDIRECT_PORT` | `127.0.0.1`, `3000` | Where redirects are served |
-| `REDIRECT_BASE_URL` | from host and port | Public address of the redirect server, shown in the dashboard |
+| `API_ADDR` | `[::]:8080` | Where the dashboard and API listen. `[::]` is every interface, over IPv4 and IPv6; `127.0.0.1:8080` keeps them on this machine |
+| `REDIRECT_ADDR` | `[::]:3000` | Where redirects are served |
+| `REDIRECT_BASE_URL` | from `REDIRECT_ADDR`, as `http://localhost:3000` | Public address of the redirect server, shown in the dashboard |
 | `REDIRECT_SCHEME` | `https` on port 443, else `http` | Scheme used when `REDIRECT_BASE_URL` is not set |
 | `REDIRECT_STATUS_CODE` | `308` | `301`, `302`, `303`, `307` or `308` |
 | `SHORT_CODE_MAX_LENGTH` | `50` | Longest code allowed, in bytes; at most 256 |
-| `CURSOR_HMAC_SECRET` | random at each start | Signs the page cursors of list and search |
+| `LYNX_SERVER_SECRET` | random at each start | Signs the page cursors of list and search |
 | `AUTH_MODE` | `none` | `none`, `oauth` or `cloudflare` |
 | `DISABLE_AUTH` | `false` | `true` forces `AUTH_MODE=none` |
 | `OAUTH_ISSUER_URL` | required for `oauth` | Issuer, also used to discover the provider's endpoints |

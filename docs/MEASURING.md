@@ -70,7 +70,7 @@ The client spends more CPU per request than a cached redirect does, and it share
 
 ## Flamegraphs
 
-`tests/performance_harness.rs` starts both servers in-process against PostgreSQL, loads them with `reqwest` and samples the whole process with `pprof`. It builds on Unix only.
+`tests/performance_harness.rs` starts both servers in-process against PostgreSQL, loads them with `reqwest` and samples the whole process with `pprof`.
 
 ```bash
 export DATABASE_URL=postgresql://lynx:lynx_password@localhost:5432/lynx

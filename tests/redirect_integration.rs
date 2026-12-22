@@ -1,6 +1,6 @@
 //! The redirect server, driven over real sockets.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,8 +34,10 @@ fn options() -> RedirectOptions {
 }
 
 async fn start_with(storage: Arc<CachedStorage>, options: RedirectOptions) -> Harness {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    // As deployed: an IPv6 socket that IPv4 clients reach, where there is IPv6.
+    let any: [SocketAddr; 2] = [([0; 16], 0).into(), ([0; 4], 0).into()];
+    let listener = TcpListener::bind(&any[..]).await.unwrap();
+    let address = ([127, 0, 0, 1], listener.local_addr().unwrap().port()).into();
     let server = RedirectServer::start(listener, Arc::clone(&storage), options).unwrap();
     Harness {
         storage,
@@ -476,7 +478,7 @@ async fn analytics_records_one_event_per_redirect() {
     assert_eq!(events.len(), 2);
     for event in events {
         assert_eq!(event.short_code.as_ref(), "seen");
-        assert!(event.client_ip.is_loopback() || event.client_ip.is_unspecified());
+        assert_eq!(event.client_ip, Ipv4Addr::LOCALHOST);
         assert!(event.timestamp > 1_700_000_000);
     }
 }

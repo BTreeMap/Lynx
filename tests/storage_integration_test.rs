@@ -979,3 +979,68 @@ async fn test_url_update_history_postgres() {
     assert_eq!(history[0].historic_url, "https://v2.example.com");
     assert_eq!(history[1].historic_url, "https://v1.example.com");
 }
+
+/// Edits one link from many tasks at once. History must hold every destination
+/// the link ever had except the one it has now.
+async fn assert_simultaneous_edits_keep_history(storage: Arc<dyn Storage>) {
+    let code = format!("edits-{}", rand::random::<u32>());
+    let first = "https://example.com/first".to_string();
+    storage
+        .create_with_code(&code, &first, Some("owner"))
+        .await
+        .unwrap();
+
+    let mut edits = tokio::task::JoinSet::new();
+    let mut destinations = vec![first];
+    for n in 0..20 {
+        let (storage, code) = (Arc::clone(&storage), code.clone());
+        let url = format!("https://example.com/{n}");
+        destinations.push(url.clone());
+        edits.spawn(async move { storage.update_url(&code, &url, Some("owner")).await });
+    }
+    while let Some(edit) = edits.join_next().await {
+        assert!(edit.unwrap().unwrap().is_some());
+    }
+
+    let current = storage.get_authoritative(&code).await.unwrap().unwrap();
+    destinations.retain(|url| *url != current.original_url);
+    let history = storage.get_url_history(&code).await.unwrap();
+    let mut recorded: Vec<_> = history
+        .into_iter()
+        .map(|entry| entry.historic_url)
+        .collect();
+    recorded.sort();
+    destinations.sort();
+    assert_eq!(recorded, destinations);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_simultaneous_edits_keep_history_sqlite() {
+    if !should_test_backend("sqlite") {
+        return;
+    }
+
+    // A file, as deployed: connections to a memory database lock differently.
+    let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/simultaneous-edits.db");
+    let _ = std::fs::remove_file(path);
+    let storage = SqliteStorage::new(&format!("sqlite://{path}"), 5)
+        .await
+        .unwrap();
+    storage.init().await.unwrap();
+    assert_simultaneous_edits_keep_history(Arc::new(storage)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_simultaneous_edits_keep_history_postgres() {
+    if !should_test_backend("postgres") {
+        return;
+    }
+
+    if let Some(storage) = create_postgres_storage().await {
+        let lock = POSTGRES_TABLE_LOCK
+            .get_or_init(|| async { Arc::new(tokio::sync::Mutex::new(())) })
+            .await;
+        let _guard = lock.lock().await;
+        assert_simultaneous_edits_keep_history(storage).await;
+    }
+}

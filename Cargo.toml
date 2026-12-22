@@ -93,8 +93,6 @@ strip = "none"
 
 [dev-dependencies]
 divan = "0.1"
+pprof = { version = "0.15", default-features = false, features = ["flamegraph"] }
 tokio = { version = "1", features = ["process"] }
 tower = "0.5"
-
-[target.'cfg(unix)'.dev-dependencies]
-pprof = { version = "0.15", default-features = false, features = ["flamegraph"] }

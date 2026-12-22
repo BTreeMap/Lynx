@@ -34,10 +34,6 @@ WORKDIR /home/lynx
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     DATABASE_BACKEND=sqlite \
     DATABASE_URL=sqlite:///home/lynx/lynx.db \
-    API_HOST=0.0.0.0 \
-    API_PORT=8080 \
-    REDIRECT_HOST=0.0.0.0 \
-    REDIRECT_PORT=3000 \
     AUTH_MODE=none
 EXPOSE 8080 3000
 ENTRYPOINT ["/lynx"]

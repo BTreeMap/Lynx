@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::sync::Arc;
 use tracing::info;
@@ -705,8 +705,10 @@ async fn run_server() -> Result<()> {
     }
 
     // Start API server
-    let api_addr = format!("{}:{}", config.api_server.host, config.api_server.port);
-    let api_listener = tokio::net::TcpListener::bind(&api_addr).await?;
+    let api_addr = config.api_addr;
+    let api_listener = tokio::net::TcpListener::bind(api_addr)
+        .await
+        .with_context(|| format!("API server cannot listen on {api_addr}"))?;
     info!("🚀 API server listening on http://{}", api_addr);
     info!(
         "   - API endpoints available at http://{}/api/...",
@@ -715,11 +717,10 @@ async fn run_server() -> Result<()> {
     info!("   - Frontend UI available at http://{}/", api_addr);
 
     // Start redirect server
-    let redirect_addr = format!(
-        "{}:{}",
-        config.redirect_server.host, config.redirect_server.port
-    );
-    let redirect_listener = tokio::net::TcpListener::bind(&redirect_addr).await?;
+    let redirect_addr = config.redirect_addr;
+    let redirect_listener = tokio::net::TcpListener::bind(redirect_addr)
+        .await
+        .with_context(|| format!("Redirect server cannot listen on {redirect_addr}"))?;
     info!("🚀 Redirect server listening on http://{}", redirect_addr);
 
     // Set up graceful shutdown signal
@@ -727,31 +728,20 @@ async fn run_server() -> Result<()> {
 
     // Spawn signal handler for both SIGINT and SIGTERM
     tokio::spawn(async move {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{signal, SignalKind};
+        use tokio::signal::unix::{signal, SignalKind};
 
-            let mut sigint =
-                signal(SignalKind::interrupt()).expect("Failed to install SIGINT signal handler");
-            let mut sigterm =
-                signal(SignalKind::terminate()).expect("Failed to install SIGTERM signal handler");
+        let mut sigint =
+            signal(SignalKind::interrupt()).expect("Failed to install SIGINT signal handler");
+        let mut sigterm =
+            signal(SignalKind::terminate()).expect("Failed to install SIGTERM signal handler");
 
-            tokio::select! {
-                _ = sigint.recv() => {
-                    info!("Received shutdown signal (SIGINT), initiating graceful shutdown...");
-                }
-                _ = sigterm.recv() => {
-                    info!("Received shutdown signal (SIGTERM), initiating graceful shutdown...");
-                }
+        tokio::select! {
+            _ = sigint.recv() => {
+                info!("Received shutdown signal (SIGINT), initiating graceful shutdown...");
             }
-        }
-
-        #[cfg(not(unix))]
-        {
-            tokio::signal::ctrl_c()
-                .await
-                .expect("Failed to install CTRL+C signal handler");
-            info!("Received shutdown signal (SIGINT), initiating graceful shutdown...");
+            _ = sigterm.recv() => {
+                info!("Received shutdown signal (SIGTERM), initiating graceful shutdown...");
+            }
         }
 
         let _ = shutdown_tx.send(());
