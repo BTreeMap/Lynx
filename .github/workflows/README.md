@@ -6,7 +6,7 @@
 | `docker-publish.yml` | Push to `main`, and daily at 04:00 and 16:00 UTC | Build the amd64 and arm64 images and publish them to GHCR |
 | `integration-tests.yml` | After `docker-publish.yml`, or by hand | External harness against the published image on SQLite and PostgreSQL 18 |
 | `performance-benchmark.yml` | After `docker-publish.yml`, or by hand | Load benchmarks and flamegraphs; see [docs/MEASURING.md](../../docs/MEASURING.md) |
-| `build-binaries.yml` | Push to `main` | Build binaries for Linux and macOS (amd64, arm64) and Windows (amd64), kept as artifacts for 30 days |
+| `build-binaries.yml` | Push to `main` | Build Linux binaries (amd64, arm64), kept as artifacts for 30 days |
 | `release.yml` | A published GitHub release | Attach the same binaries to the release; publish release images |
 | `sync-skills.yml` | Daily at 04:23 and 16:23 UTC, or by hand | Commit the newest BTreeMap/SKILLs revision to the `.github/skills` submodule on `main` |
 

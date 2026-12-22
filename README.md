@@ -28,7 +28,7 @@ Open `http://localhost:8080`, create a link, and follow it at `http://localhost:
 
 This first run has no sign-in. The image starts with `AUTH_MODE=none`, where every request is treated as an admin. Choose a [sign-in mode](#sign-in) before anyone else can reach port 8080.
 
-Image tags: `stable` is the newest release, a version such as `0.3.1` pins one release, and `latest` follows the main branch. Each [release](https://github.com/BTreeMap/Lynx/releases) also carries binaries for Linux and macOS (amd64, arm64) and Windows (amd64). To build from source you need Rust and Node.js; see [AGENTS.md](AGENTS.md).
+Image tags: `stable` is the newest release, a version such as `0.3.1` pins one release, and `latest` follows the main branch. Each [release](https://github.com/BTreeMap/Lynx/releases) also carries Linux binaries (amd64, arm64). To build from source you need Rust and Node.js; see [AGENTS.md](AGENTS.md).
 
 ### With PostgreSQL
 

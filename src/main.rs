@@ -727,31 +727,20 @@ async fn run_server() -> Result<()> {
 
     // Spawn signal handler for both SIGINT and SIGTERM
     tokio::spawn(async move {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{signal, SignalKind};
+        use tokio::signal::unix::{signal, SignalKind};
 
-            let mut sigint =
-                signal(SignalKind::interrupt()).expect("Failed to install SIGINT signal handler");
-            let mut sigterm =
-                signal(SignalKind::terminate()).expect("Failed to install SIGTERM signal handler");
+        let mut sigint =
+            signal(SignalKind::interrupt()).expect("Failed to install SIGINT signal handler");
+        let mut sigterm =
+            signal(SignalKind::terminate()).expect("Failed to install SIGTERM signal handler");
 
-            tokio::select! {
-                _ = sigint.recv() => {
-                    info!("Received shutdown signal (SIGINT), initiating graceful shutdown...");
-                }
-                _ = sigterm.recv() => {
-                    info!("Received shutdown signal (SIGTERM), initiating graceful shutdown...");
-                }
+        tokio::select! {
+            _ = sigint.recv() => {
+                info!("Received shutdown signal (SIGINT), initiating graceful shutdown...");
             }
-        }
-
-        #[cfg(not(unix))]
-        {
-            tokio::signal::ctrl_c()
-                .await
-                .expect("Failed to install CTRL+C signal handler");
-            info!("Received shutdown signal (SIGINT), initiating graceful shutdown...");
+            _ = sigterm.recv() => {
+                info!("Received shutdown signal (SIGTERM), initiating graceful shutdown...");
+            }
         }
 
         let _ = shutdown_tx.send(());

@@ -10,7 +10,7 @@ All tests are Rust. Shell appears only to start a container or check the docs; i
 | `*_api_integration`, `analytics_*` | Management API, analytics recording and queries | `cargo test` |
 | `external_harness` | A running Lynx over HTTP, including restart | Ignored; needs a running service |
 | `benchmark_harness` | Load benchmarks | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |
-| `performance_harness` | CPU flamegraphs, Unix only | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |
+| `performance_harness` | CPU flamegraphs | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |
 
 `DATABASE_BACKEND=postgres` with a `DATABASE_URL` runs the storage tests against PostgreSQL. Use an empty database: the tests create fixed short codes, and Lynx refuses to delete rows from `urls`, so a second run on the same database fails with conflicts.
 

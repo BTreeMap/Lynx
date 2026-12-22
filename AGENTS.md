@@ -66,6 +66,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 ## 5. Least code, least runtime
 
+- Runs on Linux only. No code, CI job or binary for another system.
 - First check problem exists, then simplest design. Prefer deleting to adding. One implementation per concern. Abstraction only for second real use.
 - Invalid states unrepresentable; push invariants into types. Errors via `Result`, `?`, `thiserror`; `anyhow` at boundaries. Never swallow.
 - Comments rare: only what code cannot say. No doc comments restating names.
@@ -127,7 +128,7 @@ GeoIP tests download MaxMind files, skip when download fails. Done = commands ab
 | `src/cursor.rs` | Signed pagination cursors |
 | `build.rs` | Code-length table, frontend build |
 | `frontend/src/` | Dashboard |
-| `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (Unix, pprof) |
+| `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (pprof) |
 | `benches/` | Divan microbenchmarks |
 | `.github/skills/` | Submodule of [BTreeMap/SKILLs](https://github.com/BTreeMap/SKILLs); read-only here, `sync-skills.yml` bumps it |
 
