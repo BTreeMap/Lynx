@@ -23,7 +23,7 @@ On this path a redirect takes no lock, writes no shared memory, allocates nothin
 
 ## Misses and invalidation
 
-A code the core does not hold is looked up with `CachedStorage::get_redirect` on the main runtime, which owns the database pool. That lookup goes to a Moka cache shared by all cores (`CACHE_MAX_ENTRIES` links, no expiry), and to the database on a Moka miss. An active or deactivated link is then stored in the core's hot table. An unknown code is cached in Moka but not in the hot table, so a scan of random codes cannot push hot links out.
+A code the core does not hold is looked up with `CachedStorage::get_redirect` on the main runtime, which owns the database pool. That lookup goes to a Moka cache shared by all cores (`CACHE_MAX_ENTRIES` links, no expiry), and to the database on a Moka miss. An active or deactivated link is then stored in the core's hot table. An unknown code is cached in Moka but not in the hot table, so a scan of random codes cannot push hot links out. Lynx never creates a code over 256 bytes and answers a longer one as unknown before asking Moka or the database, so the codes in a full cache of 500,000 entries take at most 128 MB.
 
 When two codes hash to the same slot, the newer one takes it. The displaced link's pending clicks are handed to the click actor first.
 
