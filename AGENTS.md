@@ -4,10 +4,13 @@ Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedd
 
 ## Docs
 
-- README: users and operators, humanized prose, no implementation detail. This file: what next code change needs, caveman. `docs/PERFORMANCE.md`: redirect server, caches, click and analytics paths. `docs/MEASURING.md`: how to measure, what a result proves. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
+- README = front page for users and operators, humanized prose: what app is, pictures, first start, what user cannot undo, limits. No implementation detail. This file: what next code change needs, caveman. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
+- `docs/` = for experienced operator or engineer, register of systems paper: exact terms, each mechanism with its cost and consequence, each number with its conditions, sentences that connect cause and effect. No hype, no history. Same section names in all four apps, in this order, where app has subject: Deployment model, Authentication, Authorization, Storage, Backup and recovery, Upgrades, Limits, Configuration.
+- File names in `docs/` = one vocabulary for Lynx, Serval, Eider and Nuthatch. Lower case, hyphens, noun for subject, then variant: `operations.md` (deploy, access, recovery, configuration), `api.md` (endpoints), `performance.md` (design for speed), `measurement.md` (method), `benchmarks/<date>-<subject>.md` (one record), `screens-light.webp`, `screens-dark.webp` (README pictures). Title = app, then subject. New purpose = one new noun of same kind, added here in all four. Capitals only for names that tools look for: `README.md`, `AGENTS.md`, `LICENSE`.
+- README pictures = two phone screens (390x660 at 2x) side by side, rounded, transparent around, WebP quality 80. Example data only, and names from outside services in their real shape. Shown screen changes = both pictures change, same PR.
 - Docs and comments state current truth only. No history: no "was", "previously", "no longer", no decision dates, no story of how code got here. Git keeps history. Exception: dated snapshots in `docs/benchmarks/` are evidence, append-only while code they measured exists.
 - Line stays only while next change needs it. Settled or stale = delete. Change = edit line in place, never append correction.
-- README must name every route and every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
+- `docs/api.md` names every route, `docs/operations.md` every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
 
 ## Principles
 
@@ -45,7 +48,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 ## 3. Redirect path does no avoidable work
 
-- Redirect port = own HTTP/1 server (`src/redirect/`), not Axum. Shared-nothing: accept task deals connections round-robin to one thread per CPU; each core owns its connections, hot table (`hot.rs`), pending clicks, pending analytics events. Model and accepted HTTP subset in `docs/PERFORMANCE.md`; change path, cache, click or analytics flow = update that file.
+- Redirect port = own HTTP/1 server (`src/redirect/`), not Axum. Shared-nothing: accept task deals connections round-robin to one thread per CPU; each core owns its connections, hot table (`hot.rs`), pending clicks, pending analytics events. Model and accepted HTTP subset in `docs/performance.md`; change path, cache, click or analytics flow = update that file.
 - Hit on core's hot table, per request: no lock, no shared write, no allocation, no task spawn, no await. Only shared read = cache epoch. Keep it so; `benches/redirect_hot_path.rs` shows cost of each step.
 - One read buffer, one write buffer per connection. All complete requests in a read answered with one write.
 - Miss goes to `LinkCache::redirect` on main runtime (Moka, no TTL, capacity `CACHE_MAX_ENTRIES`, database behind). Unknown codes never enter hot table.
@@ -56,8 +59,8 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Clicks: counted in core's slot, handed to click counter every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Never dropped: displaced link hands over before slot reused. Counter queue full = merge into shared `DashMap`, never block.
 - Analytics event built on core from borrowed request headers; GeoIP lookup at flush, not per request.
 - Request with body, unknown method, oversized or malformed head: refuse, close when framing unsure. Never guess where next request starts.
-- No change makes any path slower. Show it by construction (new path does subset of old work: same or fewer system calls, database round trips, allocations, locks, shared writes) or by measurement in ABBA order (`docs/MEASURING.md`). Commit body says which. Crate feature that changes runtime internals (tokio `parking_lot`, allocator) counts as used: keep it unless measurement says drop.
-- Performance claim needs evidence: bench case plus ABBA same-machine runs of server CPU per redirect, analytics on and off, dated file in `docs/benchmarks/`. Method in `docs/MEASURING.md`.
+- No change makes any path slower. Show it by construction (new path does subset of old work: same or fewer system calls, database round trips, allocations, locks, shared writes) or by measurement in ABBA order (`docs/measurement.md`). Commit body says which. Crate feature that changes runtime internals (tokio `parking_lot`, allocator) counts as used: keep it unless measurement says drop.
+- Performance claim needs evidence: bench case plus ABBA same-machine runs of server CPU per redirect, analytics on and off, dated file in `docs/benchmarks/`. Method in `docs/measurement.md`.
 
 ## 4. Least code, least runtime
 
@@ -71,7 +74,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Binary uses mimalloc on every target (`main.rs`), Microsoft's own bindings pinned to a release tag: musl malloc holds one global lock, and all shipped artifacts share one allocator. Tests and benches link the library, so they keep system allocator.
 - Dependencies latest stable, no unused crate or feature. Test-only crate goes in `[dev-dependencies]`, never behind optional feature.
 - Current time = `clock::unix_now()`; no other clock reading code. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
-- Config = env vars only (`config/mod.rs`). New var: README table, same commit.
+- Config = env vars only (`config/mod.rs`). New var: table in `docs/operations.md`, same commit.
 - Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
 
 ## 5. Dashboard state lives in types

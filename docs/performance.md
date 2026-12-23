@@ -1,10 +1,10 @@
-# Performance design
+# Lynx performance
 
-A redirect must cost as little as the hardware allows, and a click must never be lost. This file describes how Lynx does both: the redirect server, the caches, and the paths that move clicks and analytics to the database. How to measure a change is in [MEASURING.md](MEASURING.md).
+Lynx is designed so that a cached redirect costs little more than its system calls. On a virtual machine with 2 vCPUs and 64 keep-alive connections, a redirect takes 5.0 to 5.5 µs of server CPU, of which 0.1 to 0.2 µs is user space ([record](benchmarks/2026-12-20-per-core-redirect-server.md)). This document describes the redirect server, the caches, and the paths that carry clicks and analytics to the database. [measurement.md](measurement.md) describes how to measure a change.
 
 ## Redirect server
 
-The redirect port is served by `src/redirect/`, not by Axum. The server is shared-nothing. One task on the main runtime accepts connections and deals them round-robin to core threads, one per available CPU. A connection lives on its core until it closes. Each core runs a single-threaded Tokio runtime and owns:
+The redirect port has an HTTP server of its own, `src/redirect/`. It is shared-nothing: one task on the main runtime accepts connections and deals them round-robin to core threads, one per available CPU, and a connection stays on its core until it closes. Each core runs a single-threaded Tokio runtime and owns:
 
 - its connections, each with one read buffer and one write buffer that last as long as the connection;
 - a hot table (`hot.rs`) of 65,536 direct-mapped slots holding the links this core has served;
@@ -27,24 +27,24 @@ A code the core does not hold is looked up with `LinkCache::redirect` on the mai
 
 When two codes hash to the same slot, the newer one takes it. The displaced link's pending clicks are handed to the click counter first.
 
-`LinkCache` keeps a cache epoch. Every write that changes a link (deactivate, reactivate, update) removes it from Moka and then increments the epoch. A hot slot remembers the epoch read before its link was fetched and is used only while that epoch is current. So any change to any link empties every core's table, at the cost of one miss per link per core. The order matters: a lookup that sees the new epoch must already miss in Moka and read the new link.
+`LinkCache` keeps a cache epoch. Every write that changes a link (deactivate, reactivate, update) removes it from Moka and then increments the epoch. A hot slot remembers the epoch read before its link was fetched and is used only while that epoch is current. So any change to any link empties every core's table, at the cost of one miss per link per core. The order of these two steps is essential: a lookup that sees the new epoch must already miss in Moka and read the new link.
 
 A database read can finish just before a change and reach Moka just after it. To catch that, `LinkCache` also keeps 65,536 change counters, and every short code hashes to one of them. A change raises its code's counter before it removes the link from Moka. Each entry stores the value its counter had before the database was read, and a lookup refuses an entry that is older than the changes it must see. Links that share a counter reload once when one of them changes. With 20,000 cached links that is one extra reload for every three edits. Fewer counters would save memory but cost redirects: with 1,024 and as many links, twenty edits a second took a fifth of the throughput. The counters take 512 KB, and a redirect from a core's own table never touches them.
 
 ## What the redirect port accepts
 
-`GET` and `HEAD` over HTTP/1.0 and 1.1, with keep-alive and pipelining. A request head may be up to 16 KiB with 64 headers; a larger one gets 431. Other methods get 405. A request with a body (`Transfer-Encoding`, or a `Content-Length` other than 0), an absolute-form target, a code that is not UTF-8, or bytes that are not HTTP get 400. Every refusal that could leave the connection out of step closes it. HTTP/2 is not spoken, so a reverse proxy must reach this port over HTTP/1.x.
+`GET` and `HEAD` over HTTP/1.0 and 1.1, with keep-alive and pipelining. A request gets 431 if it has more than 64 headers, or if more than 16 KiB arrive before its headers end. Other methods get 405. A request with a body (`Transfer-Encoding`, or a `Content-Length` other than 0), an absolute-form target, a code that is not UTF-8, or bytes that are not HTTP get 400. Every refusal that could leave the connection out of step closes it. HTTP/2 is not spoken, so a reverse proxy must reach this port over HTTP/1.x.
 
 ## Clicks
 
-A click moves through four places before it is stored:
+A click passes through four stages:
 
 1. The core's hot slot. Every `ACTOR_FLUSH_INTERVAL_MS`, and when a slot is reused or the server stops, the core sends each link's count to the click counter (`cache/clicks.rs`) with a non-blocking `try_send`.
 2. The counter's own map. If its queue (`ACTOR_BUFFER_SIZE` messages) is full, the count is added straight to the next stage instead, so a burst never blocks a core and never drops a click.
 3. A shared `DashMap`, which the counter fills from its map every `ACTOR_FLUSH_INTERVAL_MS`. Link details and lists in the API add these pending counts to the stored ones, so the dashboard trails a redirect by at most two flush intervals.
 4. The database. Every `CACHE_FLUSH_INTERVAL_SECS` the counter takes the pending counts and writes them as one batch in a background task. A failed batch is added back and retried at the next interval.
 
-On SIGTERM or SIGINT the redirect server stops accepting, every core hands over its counts, and the counter writes everything before the process exits. Only a hard kill loses clicks. The external test suite checks exact click totals across a restart.
+On SIGTERM or SIGINT the redirect server stops accepting, every core hands over its counts, and the counter writes everything before the process exits. A hard kill loses the clicks that are not yet in the database. The external test suite checks exact click totals across a restart.
 
 ## Analytics
 
@@ -56,7 +56,7 @@ Events wait in memory until that flush, one per redirect. At high redirect rates
 
 ## Management API
 
-The management port is an ordinary Axum application. It reads from the database through a pool of `DATABASE_MAX_CONNECTIONS` connections, and a read of one link refreshes that link in the Moka cache. None of it is on the redirect path.
+The management port is an Axum application. It reads from the database through a pool of `DATABASE_MAX_CONNECTIONS` connections, and a read of one link refreshes that link in the Moka cache. None of it is on the redirect path.
 
 ## Limits
 

@@ -1,10 +1,10 @@
-# Measuring performance
+# Lynx performance measurement
 
-This file says how to measure a change to Lynx and how much a result can be trusted. The design being measured is in [PERFORMANCE.md](PERFORMANCE.md).
+This document describes how to measure a change to Lynx, and what a result does and does not show. [performance.md](performance.md) describes the design being measured.
 
 ## What to measure
 
-Measure what the server spends, not what a client sees. Three numbers, in this order:
+The quantity of interest is what the server spends per redirect. Report three numbers, in this order:
 
 1. User-space cost per redirect, from the Divan cases below. This is the part code in `src/redirect/` can change.
 2. Server CPU per request under load: `utime + stime` from `/proc/<pid>/stat` before and after a run, divided by the requests served. This adds the kernel's share, which dominates when each request needs its own `read` and `write`.
@@ -13,7 +13,7 @@ Measure what the server spends, not what a client sees. Three numbers, in this o
 Rules for comparing two builds:
 
 - Same machine, runs in ABBA order (A, B, B, A, repeated), at least eight of each. Whichever build runs first in a pair can look 5 to 10% faster, so plain alternation (A, B, A, B) shows a difference that is not there. On shared CI runners, two runs of one build can differ by 2x.
-- The load generator must cost less than the server, or it is what you measure. A general-purpose HTTP client usually costs more than a cached redirect.
+- The load generator must cost less than the server, or it becomes the bottleneck and the result describes the generator. A general-purpose HTTP client usually costs more than a cached redirect.
 - Run keep-alive with one request in flight, and pipelined with 16 in flight. The first shows the kernel floor, the second the server's own cost.
 - Run with `ANALYTICS_ENABLED=true` and without.
 
