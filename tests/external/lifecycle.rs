@@ -68,9 +68,7 @@ async fn run_shutdown_cycle(
         "new lifecycle URL is not empty"
     );
 
-    // Every successful redirect has synchronously transferred ownership of its
-    // increment to the in-memory counter before the HTTP response is emitted.
-    // Signalling only after this burst makes the post-restart count exact.
+    // Click is counted before its redirect is sent, so count after restart is exact.
     run_redirect_burst(service, &code, REDIRECTS_BEFORE_SIGNAL).await?;
 
     docker(&["kill", "--signal", signal.docker_name(), container]).await?;

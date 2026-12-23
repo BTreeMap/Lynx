@@ -1,6 +1,4 @@
-//! What one cached redirect costs in user space, step by step and whole.
-//! Kernel time (read, write, wake-up) is outside these numbers; measure it
-//! with a load generator as `docs/measurement.md` describes.
+//! User space only, step by step and whole. Kernel time needs load generator, see `docs/measurement.md`.
 
 use std::mem::MaybeUninit;
 
@@ -12,7 +10,7 @@ use lynx::redirect::http::{read_request, redirect_line, write_redirect, Ask, Dat
 
 const CODE: &str = "abc12345";
 const LEAN: &[u8] = b"GET /abc12345 HTTP/1.1\r\nhost: s.example.com\r\n\r\n";
-/// The headers a browser request carries after passing through Cloudflare.
+/// As browser sends through Cloudflare.
 const PROXIED: &[u8] = b"GET /abc12345 HTTP/1.1\r\n\
 host: s.example.com\r\n\
 user-agent: Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0\r\n\

@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# Drift-prevention: checks that docs/api.md documents every API route and
-# docs/operations.md every environment variable defined in the source code.
-#
-# Usage:
-#   bash scripts/check-docs-drift.sh
-#
-# Exit code 0 = all checks pass, 1 = drift detected.
+# `docs/api.md` must name every route, `docs/operations.md` every variable the code reads.
 
 set -euo pipefail
 
@@ -15,11 +9,8 @@ OPERATIONS_DOC="$REPO_ROOT/docs/operations.md"
 DOCS=("$REPO_ROOT/README.md" "$API_DOC" "$OPERATIONS_DOC")
 DRIFT=0
 
-# ── 1. API route coverage ───────────────────────────────────────────
-# Extract route paths from Rust source and verify each appears in docs/api.md.
 echo "=== Checking API route coverage in docs/api.md ==="
 
-# Extract route strings from api/routes.rs
 ROUTE_FILES=(
   "$REPO_ROOT/src/api/routes.rs"
 )
@@ -29,10 +20,9 @@ for rf in "${ROUTE_FILES[@]}"; do
     echo "WARN: Route file not found: $rf"
     continue
   fi
-  # Match .route("/path", ...) and extract the path
   while IFS= read -r route_path; do
     if ! grep -qF "$route_path" "$API_DOC"; then
-      # Try with {param} converted to a grep-compatible regex
+      # `{param}` matches any segment.
       alt_path=$(echo "$route_path" | sed 's|{[^}]*}|[^/]*|g')
       if ! grep -qP "$alt_path" "$API_DOC" 2>/dev/null; then
         echo "DRIFT: Route '$route_path' (from $(basename "$rf")) not found in docs/api.md"
@@ -42,12 +32,8 @@ for rf in "${ROUTE_FILES[@]}"; do
   done < <(grep -oP '\.route\(\s*"\K[^"]+(?=")' "$rf")
 done
 
-# ── 2. Environment variable coverage ────────────────────────────────
-# Check that key env vars read in config/mod.rs and main.rs appear in
-# docs/operations.md.
 echo "=== Checking env var coverage in docs/operations.md ==="
 
-# Collect env var names from config source and main.rs
 ENV_SOURCES=(
   "$REPO_ROOT/src/config/mod.rs"
   "$REPO_ROOT/src/main.rs"
@@ -61,7 +47,6 @@ for src in "${ENV_SOURCES[@]}"; do
   done < <(grep -oP '(std::env::var|listen::from_env)\(\s*"\K[^"]+(?=")' "$src")
 done
 
-# De-duplicate
 UNIQUE_VARS=($(printf '%s\n' "${KNOWN_VARS[@]}" | sort -u))
 
 for var in "${UNIQUE_VARS[@]}"; do
@@ -71,24 +56,20 @@ for var in "${UNIQUE_VARS[@]}"; do
   fi
 done
 
-# ── 3. Redirect status code default ────────────────────────────────
 echo "=== Checking redirect status code documentation ==="
-# The default redirect code is 308 (RedirectMode::default() = Permanent).
-# No document may claim 301 as the default.
+# Default is 308: no document may claim 301.
 if grep -qP '→\s*301\s+Redirect' "${DOCS[@]}"; then
   echo "DRIFT: a document claims default redirect is 301 but code defaults to 308"
   DRIFT=1
 fi
 
-# ── 4. Pagination parameter ────────────────────────────────────────
 echo "=== Checking pagination documentation ==="
-# The list endpoint uses cursor-based pagination, not offset-based.
+# Lists page by cursor, never by offset.
 if grep -qP 'offset=\d+' "${DOCS[@]}"; then
   echo "DRIFT: a document references offset-based pagination but API uses cursor-based"
   DRIFT=1
 fi
 
-# ── Summary ─────────────────────────────────────────────────────────
 if [[ $DRIFT -eq 0 ]]; then
   echo ""
   echo "✅ All documentation drift checks passed."

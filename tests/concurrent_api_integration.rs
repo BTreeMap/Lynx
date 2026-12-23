@@ -1,8 +1,3 @@
-//! Concurrent API integration tests
-//!
-//! These tests verify that the API correctly handles concurrent operations,
-//! particularly for short code creation which is a critical operation.
-
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -21,10 +16,8 @@ mod support;
 
 #[sqlx::test]
 async fn test_concurrent_short_code_creation(db: PgPool) {
-    // Test that concurrent short code creation handles conflicts correctly
     let app = api(&db, config(), None).await;
 
-    // Spawn multiple concurrent requests to create the same short code
     let mut handles = vec![];
 
     for i in 0..10 {
@@ -45,7 +38,6 @@ async fn test_concurrent_short_code_creation(db: PgPool) {
         handles.push((i, handle));
     }
 
-    // Collect results
     let mut success_count = 0;
     let mut conflict_count = 0;
 
@@ -67,17 +59,14 @@ async fn test_concurrent_short_code_creation(db: PgPool) {
         }
     }
 
-    // Exactly one should succeed, others should get conflict
     assert_eq!(success_count, 1, "Exactly one creation should succeed");
     assert_eq!(conflict_count, 9, "All others should get conflict (409)");
 }
 
 #[sqlx::test]
 async fn test_concurrent_different_short_codes(db: PgPool) {
-    // Test that concurrent creation of different short codes all succeed
     let app = api(&db, config(), None).await;
 
-    // Spawn multiple concurrent requests with different short codes
     let mut handles = vec![];
 
     for i in 0..10 {
@@ -98,7 +87,6 @@ async fn test_concurrent_different_short_codes(db: PgPool) {
         handles.push(handle);
     }
 
-    // All should succeed
     let mut success_count = 0;
 
     for handle in handles {

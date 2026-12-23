@@ -1,9 +1,3 @@
-//! Integration tests for analytics API endpoints
-//!
-//! These tests verify that the analytics API endpoints work correctly end-to-end,
-//! including the near real-time analytics feature that combines database and
-//! in-memory data.
-
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
@@ -20,10 +14,8 @@ mod support;
 
 #[sqlx::test]
 async fn test_analytics_api_endpoint_basic(db: PgPool) {
-    // Create a short URL
     link(&db, "test123").await;
 
-    // Insert some analytics data
     let time_bucket = 1698768000;
     let records = vec![
         visit(
@@ -47,10 +39,8 @@ async fn test_analytics_api_endpoint_basic(db: PgPool) {
     ];
     db::visits::add(&db, &records).await.unwrap();
 
-    // Create API router without analytics aggregator
     let app = api(&db, config(), None).await;
 
-    // Test GET /api/analytics/test123
     let response = app
         .oneshot(
             Request::builder()
@@ -75,10 +65,8 @@ async fn test_analytics_api_endpoint_basic(db: PgPool) {
 
 #[sqlx::test]
 async fn test_analytics_aggregate_api_endpoint(db: PgPool) {
-    // Create a short URL
     link(&db, "multi").await;
 
-    // Insert analytics from multiple countries
     let time_bucket = 1698768000;
     let records = vec![
         visit(
@@ -111,10 +99,8 @@ async fn test_analytics_aggregate_api_endpoint(db: PgPool) {
     ];
     db::visits::add(&db, &records).await.unwrap();
 
-    // Create API router without analytics aggregator
     let app = api(&db, config(), None).await;
 
-    // Test GET /api/analytics/multi/aggregate?group_by=country
     let response = app
         .oneshot(
             Request::builder()
@@ -136,26 +122,22 @@ async fn test_analytics_aggregate_api_endpoint(db: PgPool) {
         .unwrap();
     let json: Value = serde_json::from_slice(&body).unwrap();
 
-    assert_eq!(json["total"], 2); // US and GB
+    assert_eq!(json["total"], 2);
 
     let aggregates = json["aggregates"].as_array().unwrap();
     assert_eq!(aggregates.len(), 2);
 
-    // Verify US has 13 visits (10 + 3)
     let us_agg = aggregates.iter().find(|a| a["dimension"] == "US").unwrap();
     assert_eq!(us_agg["visit_count"], 13);
 
-    // Verify GB has 5 visits
     let gb_agg = aggregates.iter().find(|a| a["dimension"] == "GB").unwrap();
     assert_eq!(gb_agg["visit_count"], 5);
 }
 
 #[sqlx::test]
 async fn test_analytics_aggregate_with_aggregator_realtime(db: PgPool) {
-    // Create a short URL
     link(&db, "realtime").await;
 
-    // Insert some data in database
     let time_bucket = 1698768000;
     let records = vec![visit(
         "realtime",
@@ -168,10 +150,8 @@ async fn test_analytics_aggregate_with_aggregator_realtime(db: PgPool) {
     )];
     db::visits::add(&db, &records).await.unwrap();
 
-    // Create aggregator and add some in-memory data
     let aggregator = Arc::new(AnalyticsAggregator::new());
 
-    // Simulate some pending analytics in memory
     use lynx::analytics::{AnalyticsRecord, GeoLocation};
     let record = AnalyticsRecord {
         short_code: "realtime".to_string(),
@@ -188,15 +168,12 @@ async fn test_analytics_aggregate_with_aggregator_realtime(db: PgPool) {
         client_ip: None,
     };
 
-    // Record 5 visits for GB (in memory)
     for _ in 0..5 {
         aggregator.record(record.clone());
     }
 
-    // Create API router WITH analytics aggregator
     let app = api(&db, config(), Some(Arc::clone(&aggregator))).await;
 
-    // Test GET /api/analytics/realtime/aggregate?group_by=country
     let response = app
         .oneshot(
             Request::builder()
@@ -218,29 +195,24 @@ async fn test_analytics_aggregate_with_aggregator_realtime(db: PgPool) {
         .unwrap();
     let json: Value = serde_json::from_slice(&body).unwrap();
 
-    assert_eq!(json["total"], 2); // US (from DB) and GB (from memory)
+    assert_eq!(json["total"], 2);
 
     let aggregates = json["aggregates"].as_array().unwrap();
     assert_eq!(aggregates.len(), 2);
 
-    // Verify US has 10 visits (from database)
     let us_agg = aggregates.iter().find(|a| a["dimension"] == "US").unwrap();
     assert_eq!(us_agg["visit_count"], 10);
 
-    // Verify GB has 5 visits (from in-memory aggregator)
     let gb_agg = aggregates.iter().find(|a| a["dimension"] == "GB").unwrap();
     assert_eq!(gb_agg["visit_count"], 5);
 }
 
 #[sqlx::test]
 async fn test_analytics_aggregate_with_unknown_pending_events(db: PgPool) {
-    // Create a short URL
     link(&db, "pending").await;
 
-    // Create aggregator
     let aggregator = Arc::new(AnalyticsAggregator::new());
 
-    // Record some events that are still in Layer 2 (pending GeoIP lookup)
     use lynx::analytics::AnalyticsEvent;
     use std::net::IpAddr;
 
@@ -253,14 +225,12 @@ async fn test_analytics_aggregate_with_unknown_pending_events(db: PgPool) {
         aggregator.record_event(event);
     }
 
-    // Poll until events are processed into shared buffer (up to 5 seconds).
-    // CI can be noisy, so allow more retries to reduce timing-related flakiness.
+    // Actor hands events over in its own time.
     let mut attempts = 0;
-    let max_attempts = 50; // 50 attempts * 100ms = 5 seconds max
+    let max_attempts = 50;
     loop {
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-        // Check if events have been flushed to shared buffer
         let in_memory = aggregator.get_in_memory_aggregate("pending", AnalyticsGroupBy::Country);
         if !in_memory.is_empty() {
             break;
@@ -272,10 +242,8 @@ async fn test_analytics_aggregate_with_unknown_pending_events(db: PgPool) {
         }
     }
 
-    // Create API router WITH analytics aggregator
     let app = api(&db, config(), Some(Arc::clone(&aggregator))).await;
 
-    // Test GET /api/analytics/pending/aggregate?group_by=country
     let response = app
         .oneshot(
             Request::builder()
@@ -297,23 +265,19 @@ async fn test_analytics_aggregate_with_unknown_pending_events(db: PgPool) {
         .unwrap();
     let json: Value = serde_json::from_slice(&body).unwrap();
 
-    // Should have 1 entry for "Unknown" (pending GeoIP data)
     assert_eq!(json["total"], 1);
 
     let aggregates = json["aggregates"].as_array().unwrap();
     assert_eq!(aggregates.len(), 1);
 
-    // Verify Unknown has 7 visits (pending events)
     assert_eq!(aggregates[0]["dimension"], "Unknown");
     assert_eq!(aggregates[0]["visit_count"], 7);
 }
 
 #[sqlx::test]
 async fn test_analytics_aggregate_with_time_range(db: PgPool) {
-    // Create a short URL
     link(&db, "timed").await;
 
-    // Insert records with different time buckets
     let records = vec![
         visit("timed", 1000, Some("US"), Some("CA"), None, None, 5),
         visit("timed", 2000, Some("GB"), Some("England"), None, None, 3),
@@ -321,10 +285,8 @@ async fn test_analytics_aggregate_with_time_range(db: PgPool) {
     ];
     db::visits::add(&db, &records).await.unwrap();
 
-    // Create API router
     let app = api(&db, config(), None).await;
 
-    // Test with time range that includes only middle record
     let response = app
         .oneshot(
             Request::builder()
@@ -356,10 +318,8 @@ async fn test_analytics_aggregate_with_time_range(db: PgPool) {
 
 #[sqlx::test]
 async fn test_analytics_aggregate_group_by_region(db: PgPool) {
-    // Create a short URL
     link(&db, "regions").await;
 
-    // Insert analytics with different regions
     let time_bucket = 1698768000;
     let records = vec![
         visit(
@@ -392,10 +352,8 @@ async fn test_analytics_aggregate_group_by_region(db: PgPool) {
     ];
     db::visits::add(&db, &records).await.unwrap();
 
-    // Create API router
     let app = api(&db, config(), None).await;
 
-    // Test group by region
     let response = app
         .oneshot(
             Request::builder()
@@ -417,18 +375,16 @@ async fn test_analytics_aggregate_group_by_region(db: PgPool) {
         .unwrap();
     let json: Value = serde_json::from_slice(&body).unwrap();
 
-    assert_eq!(json["total"], 2); // CA, US and NY, US
+    assert_eq!(json["total"], 2);
 
     let aggregates = json["aggregates"].as_array().unwrap();
 
-    // CA should have 9 visits (7 + 2) and be formatted as "CA, US"
     let ca_agg = aggregates
         .iter()
         .find(|a| a["dimension"] == "CA, US")
         .unwrap();
     assert_eq!(ca_agg["visit_count"], 9);
 
-    // NY should have 4 visits and be formatted as "NY, US"
     let ny_agg = aggregates
         .iter()
         .find(|a| a["dimension"] == "NY, US")

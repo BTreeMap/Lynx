@@ -10,9 +10,7 @@ use super::config::ExternalConfig;
 const EVENTUAL_TIMEOUT: Duration = Duration::from_secs(20);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Names generated for one external test run. The time-based namespace keeps
-/// manual reruns against a persistent service disjoint without adding UUID-only
-/// test dependencies or weakening endpoint typing.
+/// Time in names: reruns on same service do not collide.
 pub struct CodeFactory {
     namespace: String,
     next: AtomicU64,

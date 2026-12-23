@@ -1,5 +1,4 @@
-//! What happens to a database whose tables Lynx made without migrations.
-//! `upgrade/before_migrations.sql` is a dump of one.
+//! `upgrade/before_migrations.sql` = dump of database from before migrations.
 
 use lynx::db;
 use sqlx::PgPool;
@@ -15,8 +14,7 @@ async fn upgrade(db: &PgPool) {
     sqlx::migrate!().run(db).await.unwrap();
 }
 
-/// Every column, dropped ones included, and every index, constraint, trigger
-/// and function that is not an extension's.
+/// Dropped columns too, extensions' functions not.
 async fn schema(db: &PgPool) -> Vec<String> {
     sqlx::query_scalar(
         "WITH tables AS (
@@ -153,6 +151,6 @@ async fn it_keeps_every_visit_and_adds_up_the_same_ones(db: PgPool) {
             (text("CA"), text("Ontario"), text("Toronto"), 4, 5),
         ]
     );
-    // Its city and region had been forgotten.
+    // Its city and region are forgotten.
     assert_eq!(stored("off").await, [(text("FI"), None, None, 4, 7)]);
 }

@@ -11,10 +11,9 @@ const TARGET_MAX_EXPECTED_ATTEMPTS: f64 = 4.0;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    // sqlx::migrate! embeds migrations at compile time.
+    // `sqlx::migrate!` embeds them, cargo does not see it.
     println!("cargo:rerun-if-changed=migrations");
 
-    // Generate required successes lookup table
     let lower_tail = (1.0 - SUCCESS_CONFIDENCE).max(f64::EPSILON);
     let success_threshold = 1.0 / TARGET_MAX_EXPECTED_ATTEMPTS;
 
@@ -51,20 +50,17 @@ fn main() {
 
     fs::write(dest_path, content).expect("failed to write required successes lookup table");
 
-    // Build and bundle frontend if it exists
     let frontend_dir = PathBuf::from("frontend");
     if frontend_dir.exists() && frontend_dir.join("package.json").exists() {
         println!("cargo:rerun-if-changed=frontend/src");
         println!("cargo:rerun-if-changed=frontend/package.json");
         println!("cargo:rerun-if-changed=frontend/vite.config.ts");
 
-        // Check if npm is available
         let npm_available = Command::new("npm").arg("--version").output().is_ok();
 
         if npm_available {
             println!("cargo:warning=Building frontend with npm...");
 
-            // Install dependencies
             let install_status = Command::new("npm")
                 .arg("install")
                 .current_dir(&frontend_dir)
@@ -75,7 +71,6 @@ fn main() {
                 panic!("npm install failed");
             }
 
-            // Build frontend
             let build_status = Command::new("npm")
                 .arg("run")
                 .arg("build")
