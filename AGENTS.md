@@ -22,8 +22,8 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 ## 1. Stored links never break
 
 - Live deployments exist. Any schema or stored-format change keeps existing rows valid and readable.
-- `urls` rows never deleted. Triggers `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` refuse DELETE and TRUNCATE. Keep them. Retire link = `is_active` false; redirect answers 410.
-- Schema = `migrations/`, run by `sqlx::migrate!` at every start, CLI included. Schema change = new file. Never edit applied file: sqlx compares checksums, refuses to start. Never drop or rename column holding data without copying it first.
+- `urls` rows never deleted. Triggers `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` refuse DELETE and TRUNCATE. `url_history` rows never change: triggers `url_history_only_grows`, `url_history_stays` refuse UPDATE too. Keep them. Retire link = `is_active` false; redirect answers 410.
+- Schema = `migrations/`, run by `sqlx::migrate!` at every start, CLI included. Schema change = new file and a check in `tests/upgrade.rs`. Never edit applied file: sqlx compares checksums, refuses to start. Never drop or rename column holding data without copying it first.
 - Tables: `urls`, `url_history`, `users`, `visits`. Search uses `pg_trgm` indexes on `urls`.
 - All SQL in `src/db/`, one module per subject, plain functions over pool. Link change goes through `LinkCache` (`src/cache/`), never straight to `db::links`: cache would serve old link. Other reads and writes call `db` directly. CLI = own process, no cache.
 - Destination change = `db::links::update` only; writes old destination to `url_history` first. History only grows. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.

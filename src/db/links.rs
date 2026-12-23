@@ -264,14 +264,24 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn links_cannot_be_deleted(db: PgPool) {
-        link(&db, "kept", "https://example.com", None).await;
+    async fn neither_links_nor_history_can_be_removed(db: PgPool) {
+        link(&db, "kept", "https://example.com/1", None).await;
+        update(&db, "kept", "https://example.com/2", None)
+            .await
+            .unwrap();
 
-        for statement in ["DELETE FROM urls", "TRUNCATE urls"] {
+        for statement in [
+            "DELETE FROM urls",
+            "TRUNCATE urls CASCADE",
+            "DELETE FROM url_history",
+            "UPDATE url_history SET historic_url = ''",
+            "TRUNCATE url_history",
+        ] {
             let refused = sqlx::raw_sql(statement).execute(&db).await.unwrap_err();
             assert!(refused.to_string().contains("not allowed"), "{refused}");
         }
         assert!(get(&db, "kept").await.unwrap().is_some());
+        assert_eq!(history(&db, "kept").await.unwrap().len(), 1);
     }
 
     #[sqlx::test]
