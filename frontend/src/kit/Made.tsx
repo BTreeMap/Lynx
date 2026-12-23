@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { IconButton } from "./Button.tsx";
 
-// What the user just made, with the one thing to do next. The plus brings the empty form back.
+// What user just made, and one thing to do next. Plus brings form back.
 export function Made({ tile, name, sub, again, onAgain, children }: { tile: ReactNode; name: string; sub?: string; again: string; onAgain: () => void; children: ReactNode }) {
     return (
         <section className="paper made" role="status">

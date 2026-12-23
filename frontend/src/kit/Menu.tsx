@@ -2,7 +2,7 @@ import { use, useCallback, useEffect, useRef, useState, type KeyboardEvent, type
 import { Ellipsis, type LucideIcon } from "lucide-react";
 import { CloseMenu } from "./menu.ts";
 
-// Kept free under an open menu, so that a phone's bottom bar never covers it.
+// px free below open menu: phone's bottom bar.
 const BELOW = 80;
 
 const itemsIn = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
@@ -18,7 +18,7 @@ export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
-    // The button takes the focus back, unless that has already moved on.
+    // Focus back to button, unless it moved on.
     const close = useCallback(() => {
         if (root.current?.contains(document.activeElement)) button.current?.focus();
         setOpen(false);
@@ -62,7 +62,7 @@ export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden
     );
 }
 
-// Runs onSelect, or opens href in a new tab, and closes the menu unless told to stay.
+// Runs onSelect or opens href in new tab. Closes menu unless told to stay.
 export function MenuItem({ icon: Icon, href, danger = false, stay = false, onSelect, children }: { icon: LucideIcon; href?: string; danger?: boolean; stay?: boolean; onSelect?: () => void; children: ReactNode }) {
     const close = use(CloseMenu);
     const props = {

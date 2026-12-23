@@ -1,8 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { tone, tones } from "./tone.ts";
 
-// A thing. The tone says which one; an icon says which kind, or else the name's first letter shows.
-// Without an ID it is a plain tile, for a row that names no thing.
+// Thing. Tone: which one. Icon: which kind, else name's first letter. No ID: plain, for row that names no thing.
 export function Tile({ id, name = id ?? "", icon: Icon, large = false, by }: { id?: string; name?: string; icon?: LucideIcon; large?: boolean; by?: string }) {
     return (
         <span className={large ? "tile large" : "tile"} data-tone={id === undefined ? undefined : tone(id)}>
@@ -12,7 +11,7 @@ export function Tile({ id, name = id ?? "", icon: Icon, large = false, by }: { i
     );
 }
 
-// A piece of content, from four tones of its hash or address: same content, same patches.
+// Content, four tones of its hash or address. Same content, same patches.
 export function Patches({ id, by }: { id: string; by?: string }) {
     return (
         <span className="patches">
@@ -24,7 +23,7 @@ export function Patches({ id, by }: { id: string; by?: string }) {
     );
 }
 
-// A person, from two tones of their user ID.
+// Person, two tones of user ID.
 export function Avatar({ id, large = false }: { id: string; large?: boolean }) {
     const [from, to] = tones(id, 2);
     return (

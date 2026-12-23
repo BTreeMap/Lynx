@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-// An app's animal: white shapes on a 32 unit tile, black details, and where its eyes are.
+// App's animal: white shape on 32 unit tile, black details, eyes.
 export interface Face {
     name: string;
     shape: ReactNode;
@@ -11,7 +11,7 @@ export interface Face {
 
 const lid = ([x, y]: readonly [number, number]) => `M${x - 1.75} ${y - 0.3}q1.75 1.9 3.5 0`;
 
-// The app icon with its eyes shut. Inside a Gate, they open when someone is about to come in.
+// App icon, eyes shut. In a Gate they open when someone comes.
 export function Asleep({ face, size }: { face: Face; size: number }) {
     return (
         <svg className="asleep" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
@@ -30,7 +30,7 @@ export function Asleep({ face, size }: { face: Face; size: number }) {
     );
 }
 
-// Nothing to show yet: the animal's shadow, and a few words.
+// Nothing yet: animal's shadow, few words.
 export function Empty({ face, children }: { face: Face; children: string }) {
     return (
         <div className="empty">

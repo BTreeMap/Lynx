@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Asleep, type Face } from "./Animal.tsx";
 
-// A screen with one thing to do, such as signing in.
+// Screen with one thing to do, such as sign in.
 export function Gate({ face, foot, children }: { face: Face; foot?: ReactNode; children?: ReactNode }) {
     return (
         <main className="gate">
