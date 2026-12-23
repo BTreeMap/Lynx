@@ -96,11 +96,25 @@ async fn it_keeps_its_users_and_admins(db: PgPool) {
         .collect();
     assert_eq!(
         people,
-        [(ANN, "oauth"), (ANN, "cloudflare"), (JOE, "cloudflare")]
+        [
+            ("never-signed-in", "oauth"),
+            (ANN, "oauth"),
+            (ANN, "cloudflare"),
+            (JOE, "cloudflare")
+        ]
     );
-    assert_eq!(users[2].created_at, 1_760_000_000);
+    assert_eq!(users[3].created_at, 1_760_000_000);
 
     let admins = db::users::admins(&db).await.unwrap();
-    let ids: Vec<_> = admins.iter().map(|admin| admin.user_id.as_str()).collect();
-    assert_eq!(ids, ["never-signed-in", JOE]);
+    let promoted: Vec<_> = admins
+        .iter()
+        .map(|admin| (admin.user_id.as_str(), admin.promoted_at))
+        .collect();
+    assert_eq!(
+        promoted,
+        [
+            ("never-signed-in", Some(1_762_000_000)),
+            (JOE, Some(1_761_000_000))
+        ]
+    );
 }

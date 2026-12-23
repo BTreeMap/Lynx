@@ -303,13 +303,21 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                 }
             } else {
                 println!("Users (page {}, showing {} results):", page, users.len());
-                println!("{:<40} {:<15} Created At", "User ID", "Auth Method");
-                println!("{}", "-".repeat(80));
+                println!(
+                    "{:<40} {:<15} {:<6} Created At",
+                    "User ID", "Auth Method", "Admin"
+                );
+                println!("{}", "-".repeat(87));
                 for user in users {
                     let created_at = format_time(user.created_at);
+                    let admin = if user.promoted_at.is_some() {
+                        "yes"
+                    } else {
+                        ""
+                    };
                     println!(
-                        "{:<40} {:<15} {}",
-                        user.user_id, user.auth_method, created_at
+                        "{:<40} {:<15} {:<6} {}",
+                        user.user_id, user.auth_method, admin, created_at
                     );
                 }
                 println!();

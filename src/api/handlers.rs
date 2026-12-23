@@ -504,13 +504,13 @@ pub async fn get_user_info(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
 ) -> Json<UserInfo> {
-    let user_id = claims.as_ref().and_then(|c| c.user_id());
-    let is_admin = is_user_admin(&state.db, &claims).await;
-
-    // Upsert user metadata if authenticated
-    if let (Some(ref uid), Some(ref c)) = (&user_id, &claims) {
-        if let Some(auth_method) = c.auth_method() {
-            let _ = db::users::seen(&state.db, uid, &auth_method).await;
+    let user_id = claims.as_ref().and_then(AuthClaims::user_id);
+    let auth_method = claims.as_ref().and_then(AuthClaims::auth_method);
+    let mut is_admin = claims.as_ref().is_some_and(AuthClaims::is_admin);
+    if let (Some(user_id), Some(auth_method)) = (&user_id, &auth_method) {
+        match db::users::seen(&state.db, user_id, auth_method).await {
+            Ok(promoted) => is_admin |= promoted,
+            Err(error) => tracing::warn!(%error, "failed to record a sign-in"),
         }
     }
 

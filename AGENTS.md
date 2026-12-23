@@ -24,7 +24,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Live deployments exist. Any schema or stored-format change keeps existing rows valid and readable.
 - `urls` rows never deleted. Triggers `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` refuse DELETE and TRUNCATE. Keep them. Retire link = `is_active` false; redirect answers 410.
 - Schema = `migrations/`, run by `sqlx::migrate!` at every start, CLI included. Schema change = new file. Never edit applied file: sqlx compares checksums, refuses to start. Never drop or rename column holding data without copying it first.
-- Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`. Search uses `pg_trgm` indexes on `urls`.
+- Tables: `urls`, `url_history`, `users`, `analytics`. Search uses `pg_trgm` indexes on `urls`.
 - All SQL in `src/db/`, one module per subject, plain functions over pool. Link change goes through `LinkCache` (`src/cache/`), never straight to `db::links`: cache would serve old link. Other reads and writes call `db` directly. CLI = own process, no cache.
 - Destination change = `db::links::update` only; writes old destination to `url_history` first. History only grows. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
 - Destination stored only if `models::location_header` accepts it (visible ASCII, tab): create, update handlers check, answer 400. Redirect cache builds `Location` with same function. `db::links` does not check; old rows may hold raw bytes, redirect answers 500 for them.
@@ -37,7 +37,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - `AuthService::authenticate` → `AuthClaims`. `oauth`: Bearer JWT, checked against JWKS, issuer, audience. `cloudflare`: `Cf-Access-Jwt-Assertion`, checked against team certs, audience. `none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`.
 - `AUTH_MODE=none` for tests and trials only. Never weaken a check to make a test pass.
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
-- Admin = claim (`is_admin`, `roles`, `role`) or row in `admin_users` (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin (`visible_owner`).
+- Admin = claim (`is_admin`, `roles`, `role`) or `users.promoted_at` set (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin (`visible_owner`).
 - User id = `sub` claim, only identity anywhere. `/user/info` upserts `users`. Email never stored, never logged, never in query: `users` has no column for it.
 - Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `LYNX_SERVER_SECRET`. Client never builds one.
 - Never log `DATABASE_URL`, tokens, secrets.
