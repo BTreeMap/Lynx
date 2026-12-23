@@ -2,7 +2,7 @@
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `pr-quality-gate.yml` | Pull requests to `main`, or by hand | Format and lint; tests on PostgreSQL 16 and 18; build the amd64 image; external harness against it |
+| `quality-gate.yml` | Pull requests to `main`, or by hand | Format and lint; tests on PostgreSQL 16 and 18; build the amd64 image; external harness against it |
 | `docker-publish.yml` | Push to `main`, and daily at 04:00 and 16:00 UTC | Build the amd64 and arm64 images and publish them to GHCR |
 | `integration-tests.yml` | After `docker-publish.yml`, or by hand | External harness against the published image |
 | `performance-benchmark.yml` | After `docker-publish.yml`, or by hand | Load benchmarks and flamegraphs; see [docs/measurement.md](../../docs/measurement.md) |
@@ -32,7 +32,7 @@ The release binaries for Linux are built on the runners' glibc and link it dynam
 
 Rust jobs use `Swatinem/rust-cache@v2` with separate keys: `debug` for tests, `profiling` for load benchmarks, `profiling-flamegraph` for the frame-pointer build, and `release-<target>` for each release target. No cache holds `${CARGO_HOME}/bin`, because CI installs no Cargo tools.
 
-Jobs that compile Rust on the runner build the dashboard with the `build-frontend` action, which runs `npm ci` and `npm run verify` (build, lint, test). The Dockerfile runs the same command in its own stage, so nothing is published, imaged or benchmarked without a checked dashboard. The action caches npm's download store, keyed on the lockfile, OS, architecture and Node 26; `node_modules` and build output are never cached.
+Jobs that compile Rust on the runner build the dashboard with the `frontend` action, which runs `npm ci` and `npm run verify` (build, lint, test). The Dockerfile runs the same command in its own stage, so nothing is published, imaged or benchmarked without a checked dashboard. The action caches npm's download store, keyed on the lockfile, OS, architecture and Node 26; `node_modules` and build output are never cached.
 
 Docker builds keep a BuildKit cache per architecture.
 

@@ -29,7 +29,7 @@ jobs:
           submodules: recursive
 
       - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
+        uses: ./.github/actions/frontend
         with:
           save_cache: ${{ github.event_name == 'release' && github.event.action == 'published' }}
 

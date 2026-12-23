@@ -100,7 +100,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Chart asks for hours and counts them by user's own days: server's `day` group is UTC. Aggregate `Unknown` in time group = clicks whose lookup is pending, so today.
 - What can be done with link = `useLinkActions`, one menu for row and page. Deactivate always asks. Reactivate, restore never ask: each undoes itself.
 - Error text from server shown as is (`extractErrorMessage`), so write API messages for user. Cause of 500 goes to log, not to user.
-- `public/favicon.svg` = only icon source. `src/face.tsx` holds same shapes; rasters from `scripts/icons.sh` (rsvg-convert, ImageMagick, run by hand). Keep all four icon links in `index.html`; `tests/publicAssets.test.ts` checks both.
+- `public/favicon.svg` = only icon source. `src/face.tsx` holds same shapes; rasters from `scripts/icons.sh` (rsvg-convert, ImageMagick, run by hand). Keep all four icon links in `index.html`; `tests/public-assets.test.ts` checks both.
 - Standalone dev: `npm run dev` (port 5173) proxies `/api` to `localhost:8080`. `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env` name other servers.
 
 ## Commands
@@ -122,7 +122,7 @@ LYNX_E2E_CONTAINER=lynx LYNX_E2E_CONCURRENCY=100 \
   cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
 ```
 
-GeoIP tests download MaxMind files, skip when download fails. `#[sqlx::test]` gives test a migrated database of its own (`DATABASE_URL` user must be allowed to create databases). CI runs PostgreSQL 16 and 18. Done = commands above pass, test added for changed behavior. CI gate: `pr-quality-gate.yml`, on pull requests to `main` or by manual dispatch.
+GeoIP tests download MaxMind files, skip when download fails. `#[sqlx::test]` gives test a migrated database of its own (`DATABASE_URL` user must be allowed to create databases). CI runs PostgreSQL 16 and 18. Done = commands above pass, test added for changed behavior. CI gate: `quality-gate.yml`, on pull requests to `main` or by manual dispatch.
 
 ## Layout
 
