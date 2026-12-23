@@ -24,8 +24,8 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 - Live deployments exist. Any schema or stored-format change keeps existing rows valid and readable.
 - `urls` rows never deleted. Trigger `prevent_urls_delete` (SQLite) / `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` (PostgreSQL) refuses DELETE and TRUNCATE. Keep them. Retire link = `is_active` false; redirect answers 410.
-- No migration files. Each backend's `init()` (`src/storage/sqlite.rs`, `src/storage/postgres.rs`) creates schema at every boot: must stay idempotent (`IF NOT EXISTS`, guarded `ALTER`). New column = default or backfill. Never drop or rename column holding data without copying it first.
-- Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`; SQLite adds FTS5 tables `urls_fts_code`, `urls_fts_url` kept in step by triggers. `init()` = authoritative column list.
+- PostgreSQL schema = `migrations/`, run by `sqlx::migrate!` at every start, CLI included. Schema change = new file. Never edit applied file: sqlx compares checksums, refuses to start. SQLite schema = `init()` in `src/storage/sqlite.rs`, runs at every start, must stay idempotent. Never drop or rename column holding data without copying it first.
+- Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`; SQLite adds FTS5 tables `urls_fts_code`, `urls_fts_url` kept in step by triggers.
 - Destination change = `update_url` only; writes old destination to `url_history` first. History only grows. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
 - Destination stored only if `models::location_header` accepts it (visible ASCII, tab): create, update handlers check, answer 400. Redirect cache builds `Location` with same function. Storage layer does not check; old rows may hold raw bytes, redirect answers 500 for them.
 - Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` bytes, never over `models::MAX_SHORT_CODE_BYTES` (config clamps). `CachedStorage` answers longer code as unknown before cache and database: cache counts entries, public port picks keys, so key size must stay bounded. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
@@ -126,6 +126,7 @@ GeoIP tests download MaxMind files, skip when download fails. Done = commands ab
 | `src/auth/` | Token validation: OIDC, Cloudflare Access, none |
 | `src/api/` | Management routes, handlers, analytics API, embedded dashboard |
 | `src/redirect/` | Redirect server: per-core connection loop, hot table, HTTP subset |
+| `migrations/` | PostgreSQL schema |
 | `src/storage/` | `Storage` trait, SQLite, PostgreSQL, cache and click actor |
 | `src/analytics/` | Client IP extraction, GeoIP, aggregator |
 | `src/cursor.rs` | Signed pagination cursors |

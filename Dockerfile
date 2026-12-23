@@ -16,6 +16,7 @@ RUN rustup target add "$(uname -m)-unknown-linux-musl"
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY benches ./benches
+COPY migrations ./migrations
 COPY --from=frontend /app/frontend/dist ./frontend/dist
 # The runtime image holds a static binary, the CA roots and an empty data directory.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

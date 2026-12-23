@@ -67,7 +67,7 @@ volumes:
   postgres:
 ```
 
-Lynx creates the tables it needs when it starts. It is tested against PostgreSQL 18. Search is faster with the `pg_trgm` extension, which Lynx enables when its database role is allowed to.
+Lynx creates its tables when it starts, and a new release brings them up to date the same way. It is tested against PostgreSQL 18. It needs the `pg_trgm` extension for search, which comes with the PostgreSQL image and which Lynx enables itself.
 
 ## Before you go public
 
