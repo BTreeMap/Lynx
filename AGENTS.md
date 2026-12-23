@@ -83,7 +83,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Parse untrusted input once at boundary (`parseServerConfig`, `decodeShortCodeFromApi`).
 - Tests: `x.test.ts` beside `x.ts`, node environment, pure modules only. New union variant, refused transition, parser rejection each get a case.
 - Platform APIs must be Baseline widely available. Never patch built-in prototypes.
-- Look and small controls = `frontend/src/kit/`, same files as in Serval and Eider (its tests differ: vitest here). Read its `README.md` before any screen work. Change there = same change in all three. App's own CSS (`src/index.css`) stays tiny: new class only when kit has none. No Tailwind, no web font, no chart library, no second icon set. Import through `#kit/` (`imports` in `package.json`).
+- Look and small controls = `frontend/src/kit/`, same files as in Serval, Eider and Nuthatch (its tests differ: vitest here). Read its `README.md` before any screen work. Change there = same change in all four. App's own CSS (`src/index.css`) stays tiny: new class only when kit has none. No Tailwind, no web font, no chart library, no second icon set. Import through `#kit/` (`imports` in `package.json`).
 - History mark = `Patches` from whole destination URL: same destination, same mark. Editor shows on it, and by `UserId` after date, only when someone else. Restore shows only where destination differs from live one.
 - Light and dark follow device. No switch.
 - Search and filters live in address (`filters.ts`), so Back, reload and bookmark keep them. Link page gets that address in router state for its back arrow.

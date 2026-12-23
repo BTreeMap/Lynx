@@ -13,8 +13,8 @@ function flip(menu: HTMLDivElement | null) {
     if (bottom > innerHeight - BELOW && top > height) menu.dataset.up = "";
 }
 
-// The button that does many things. Its actions open below it, or above it near the end of the page.
-export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden />, ring = false, head, children }: { label?: string; trigger?: ReactNode; ring?: boolean; head?: ReactNode; children: ReactNode }) {
+// Button that does many things. Opens below, or above near page end. `onOpen` can read ahead.
+export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden />, ring = false, head, onOpen, children }: { label?: string; trigger?: ReactNode; ring?: boolean; head?: ReactNode; onOpen?: () => void; children: ReactNode }) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
@@ -36,6 +36,10 @@ export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden
         };
     }, [open, close]);
 
+    const toggle = () => {
+        if (!open) onOpen?.();
+        setOpen(!open);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
         if (!open) return;
         if (e.key === "Escape") return close();
@@ -49,7 +53,7 @@ export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden
 
     return (
         <div ref={root} className="menu-root" onKeyDown={onKeyDown}>
-            <button ref={button} type="button" className={ring ? "button icon ring" : "button icon"} title={label} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <button ref={button} type="button" className={ring ? "button icon ring" : "button icon"} title={label} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
                 {trigger}
             </button>
             {open && (

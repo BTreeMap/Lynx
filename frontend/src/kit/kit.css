@@ -408,6 +408,22 @@
         &:not(:last-child)::before { content: ""; position: absolute; top: 41px; bottom: -5px; left: 13px; width: 2px; border-radius: 1px; background: var(--line); }
     }
 
+    /* Part of unknown height. Waits one line high, nothing drawn below. Parts below load meanwhile. Nothing jumps. */
+    .unroll {
+        --first: 1lh;
+
+        &:has(> .paper) { --first: calc(1lh + 40px); }
+        &.waited > * { animation: unroll 0.42s cubic-bezier(0.3, 0.7, 0.2, 1); }
+        &.waited > .paper { --round: 17px; }
+        &.waited:has(> .paper) { animation: cast 0.42s; }
+    }
+    :is(.unroll[aria-busy="true"], main > :has(.unroll[aria-busy="true"])) ~ * { display: none !important; }
+    :is(.waited, main > :has(.waited)) ~ * { animation: follow 0.3s 0.16s var(--ease) both; }
+    ul { transition: opacity 0.2s; }
+    ul[aria-busy="true"] { opacity: 0.45; transition-delay: 0.2s; }
+    /* Only thing that moves while page waits. */
+    .caret { display: block; width: 8px; height: 16px; margin-block: calc((1lh - 16px) / 2); border-radius: 2px; background: var(--edge); animation: wait 0.7s 0.15s ease-in-out infinite alternate both; }
+
     .note { display: flex; gap: 12px; overflow-wrap: anywhere; }
     .ok { color: var(--ok); }
     .warn { color: var(--warn); }
@@ -430,11 +446,13 @@
         > .name { display: flex; flex-direction: column; align-items: center; gap: 18px; }
         h1 { font-size: 2.125rem; line-height: 2.5rem; }
         > .button.main { width: 200px; height: 44px; border-radius: 11px; }
+        > .note { max-width: 320px; text-align: left; }
         > .foot { position: absolute; right: 0; bottom: calc(32px + env(safe-area-inset-bottom)); left: 0; display: flex; justify-content: center; }
     }
 
     /* Animal sleeps, wakes when someone comes. */
     .shut, .awake { transition: opacity 0.2s var(--ease); }
+    .asleep { border-radius: 21.875%; } /* tile cuts what reaches beyond */
     .asleep .awake, .gate:has(.main:is(:hover, :focus-visible)) .shut { opacity: 0; }
     .gate:has(.main:is(:hover, :focus-visible)) .awake { opacity: 1; }
 
@@ -456,4 +474,19 @@
 }
 @keyframes spin {
     to { transform: rotate(1turn); }
+}
+@keyframes wait {
+    from { opacity: 0; }
+}
+/* All placed from first frame. Only visible part grows. */
+@keyframes unroll {
+    from { clip-path: inset(-1px -1px calc(100% - var(--first)) round var(--round, 0)); }
+    to { clip-path: inset(-1px round var(--round, 0)); }
+}
+/* Clip eats paper's shadow, so wrapper casts it. */
+@keyframes cast {
+    from, to { filter: drop-shadow(0 1px 1px var(--shade)) drop-shadow(0 4px 4px var(--shade)) drop-shadow(0 12px 12px var(--shade)); }
+}
+@keyframes follow {
+    from { opacity: 0; translate: 0 -12px; }
 }
