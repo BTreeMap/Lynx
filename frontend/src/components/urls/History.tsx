@@ -8,14 +8,14 @@ import { useAuth } from '../../hooks/useAuth';
 import { withoutHttps } from '../../utils/url';
 import type { Destination } from './destinations';
 
-/** Every place the link has led to. A restore can be undone the same way, so it never asks. */
+/** Every place the link has led to. A restore can be undone the same way, so it never asks. Where the link leads now there is none. */
 export const History = ({ destinations, busy, onRestore }: { destinations: readonly Destination[]; busy: boolean; onRestore: (url: string) => void }) => {
     const user = currentUser(useAuth().state);
     return (
         <section className="group">
             <h2>History</h2>
             <ol>
-                {destinations.map(({ key, url, by, at }, i) => (
+                {destinations.map(({ key, url, by, at }) => (
                     <li key={key} className="time">
                         <Patches id={url} by={by && by !== user?.user_id ? by : undefined} />
                         <div className="grow">
@@ -25,7 +25,7 @@ export const History = ({ destinations, busy, onRestore }: { destinations: reado
                                 {by && by !== user?.user_id && <> by <UserId id={by} /></>}
                             </p>
                         </div>
-                        {i > 0 && (
+                        {url !== destinations[0].url && (
                             <span className="ends">
                                 <IconButton label={`Restore ${withoutHttps(url)}`} icon={Undo2} disabled={busy} onClick={() => onRestore(url)} />
                             </span>
