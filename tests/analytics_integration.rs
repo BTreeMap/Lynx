@@ -4,8 +4,8 @@
 //! when available. Tests will be skipped if databases cannot be downloaded (e.g., in
 //! restricted CI environments).
 
-use lynx::analytics::{AnalyticsAggregator, AnalyticsGroupBy, AnalyticsRollup, GeoIpService};
-use lynx::storage::{PostgresStorage, Storage};
+use lynx::analytics::{AnalyticsAggregator, AnalyticsGroupBy, GeoIpService};
+use lynx::db::{self, visits::Period};
 use sqlx::PgPool;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -114,14 +114,11 @@ async fn test_geoip_lookups() {
 }
 
 #[sqlx::test]
-async fn test_storage_integration(pool: PgPool) {
+async fn test_looked_up_visits_are_stored(db: PgPool) {
     let Some((city, asn)) = get_dbs().await else {
         println!("SKIPPED: GeoIP databases not available");
         return;
     };
-
-    // Setup storage
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     // Setup GeoIP
     let geoip = Arc::new(
@@ -154,18 +151,10 @@ async fn test_storage_integration(pool: PgPool) {
     println!("Aggregator has {} entries", agg.len());
     assert!(!agg.is_empty());
 
-    // Drain and save to storage
-    let entries = agg.drain();
-    let records: Vec<_> = entries
-        .into_iter()
-        .map(|(k, v)| AnalyticsRollup::from_aggregate(k, v))
-        .collect();
-
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &agg.drain()).await.unwrap();
 
     // Query back
-    let analytics = storage
-        .get_analytics("test123", None, None, 100)
+    let analytics = db::visits::recent(&db, "test123", Period::default(), 100)
         .await
         .unwrap();
     println!("Retrieved {} analytics entries", analytics.len());
@@ -183,10 +172,15 @@ async fn test_storage_integration(pool: PgPool) {
     assert!(has_us);
 
     // Test aggregation by country
-    let agg_country = storage
-        .get_analytics_aggregate("test123", None, None, AnalyticsGroupBy::Country, 10)
-        .await
-        .unwrap();
+    let agg_country = db::visits::summed(
+        &db,
+        "test123",
+        Period::default(),
+        AnalyticsGroupBy::Country,
+        10,
+    )
+    .await
+    .unwrap();
     println!("Country aggregates: {:?}", agg_country);
     assert!(!agg_country.is_empty());
 
@@ -205,13 +199,11 @@ async fn test_storage_integration(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_auto_flush(pool: PgPool) {
+async fn test_auto_flush(db: PgPool) {
     let Some((city, asn)) = get_dbs().await else {
         println!("SKIPPED: GeoIP databases not available");
         return;
     };
-
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     let geoip = Arc::new(
         GeoIpService::new(Some(city.to_str().unwrap()), Some(asn.to_str().unwrap())).unwrap(),
@@ -220,19 +212,10 @@ async fn test_auto_flush(pool: PgPool) {
     let agg = Arc::new(AnalyticsAggregator::new());
 
     // Start auto-flush with 2 second interval
-    let storage_clone = Arc::clone(&storage);
-    let _handle = agg.start_flush_task_with_storage(2, move |entries| {
-        let s = Arc::clone(&storage_clone);
-        Box::pin(async move {
-            if entries.is_empty() {
-                return Ok(());
-            }
-            let recs: Vec<_> = entries
-                .into_iter()
-                .map(|(k, v)| AnalyticsRollup::from_aggregate(k, v))
-                .collect();
-            s.upsert_analytics_batch(recs).await
-        })
+    let saver = db.clone();
+    let _handle = agg.start_flush_task_with_storage(2, move |visits| {
+        let db = saver.clone();
+        Box::pin(async move { Ok(db::visits::add(&db, &visits).await?) })
     });
 
     // Record analytics
@@ -255,7 +238,9 @@ async fn test_auto_flush(pool: PgPool) {
     let mut total = 0;
     for i in 0..3 {
         let code = format!("auto{}", i);
-        let analytics = storage.get_analytics(&code, None, None, 100).await.unwrap();
+        let analytics = db::visits::recent(&db, &code, Period::default(), 100)
+            .await
+            .unwrap();
         if !analytics.is_empty() {
             let count: i64 = analytics.iter().map(|a| a.visit_count).sum();
             println!("{}: {} visits", code, count);
@@ -266,13 +251,11 @@ async fn test_auto_flush(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_aggregation_dimensions(pool: PgPool) {
+async fn test_aggregation_dimensions(db: PgPool) {
     let Some((city, asn)) = get_dbs().await else {
         println!("SKIPPED: GeoIP databases not available");
         return;
     };
-
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     let geoip = Arc::new(
         GeoIpService::new(Some(city.to_str().unwrap()), Some(asn.to_str().unwrap())).unwrap(),
@@ -322,13 +305,7 @@ async fn test_aggregation_dimensions(pool: PgPool) {
         expected_country_count, expected_asn_count, total_visits
     );
 
-    // Flush to storage
-    let entries = agg.drain();
-    let records: Vec<_> = entries
-        .into_iter()
-        .map(|(k, v)| AnalyticsRollup::from_aggregate(k, v))
-        .collect();
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &agg.drain()).await.unwrap();
 
     // Test different dimensions with appropriate expected values
     // The aggregate query filters out entries with NULL values for the dimension
@@ -339,8 +316,7 @@ async fn test_aggregation_dimensions(pool: PgPool) {
     ];
 
     for (dim, expected) in dimensions {
-        let agg_result = storage
-            .get_analytics_aggregate("multi", None, None, dim, 10)
+        let agg_result = db::visits::summed(&db, "multi", Period::default(), dim, 10)
             .await
             .unwrap();
         println!("Aggregated by {:?}: {:?}", dim, agg_result);

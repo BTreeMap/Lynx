@@ -7,16 +7,19 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 use std::sync::Arc;
 
 use crate::analytics::{AnalyticsAggregate, AnalyticsAggregator, AnalyticsEntry, AnalyticsGroupBy};
 
 use super::code_param::decode_code_path_param;
-use crate::storage::Storage;
+use crate::cache::LinkCache;
+use crate::db::visits::{self, Period};
 
 /// State for analytics handlers
 pub struct AnalyticsState {
-    pub storage: Arc<dyn Storage>,
+    pub db: PgPool,
+    pub links: Arc<LinkCache>,
     pub aggregator: Option<Arc<AnalyticsAggregator>>,
 }
 
@@ -34,6 +37,15 @@ pub struct AnalyticsQueryParams {
     /// Limit results (default: 100, max: 1000)
     #[serde(default = "default_limit")]
     pub limit: i64,
+}
+
+impl AnalyticsQueryParams {
+    fn period(&self) -> Period {
+        Period {
+            start: self.start_time,
+            end: self.end_time,
+        }
+    }
 }
 
 fn default_limit() -> i64 {
@@ -68,16 +80,12 @@ pub async fn get_analytics(
     let limit = params.limit.clamp(1, 1000);
 
     // Get click count first
-    let clicks = match state.storage.get_authoritative(&short_code).await {
+    let clicks = match state.links.get(&short_code).await {
         Ok(Some(url)) => url.clicks,
         _ => 0,
     };
 
-    match state
-        .storage
-        .get_analytics(&short_code, params.start_time, params.end_time, limit)
-        .await
-    {
+    match visits::recent(&state.db, &short_code, params.period(), limit).await {
         Ok(entries) => {
             let total = entries.len();
             Json(AnalyticsResponse {
@@ -113,17 +121,8 @@ pub async fn get_analytics_aggregate(
     let group_by = params.group_by.unwrap_or(AnalyticsGroupBy::Country);
 
     // Get aggregates from database
-    let db_aggregates = match state
-        .storage
-        .get_analytics_aggregate(
-            &short_code,
-            params.start_time,
-            params.end_time,
-            group_by,
-            limit,
-        )
-        .await
-    {
+    let stored = visits::summed(&state.db, &short_code, params.period(), group_by, limit).await;
+    let db_aggregates = match stored {
         Ok(agg) => agg,
         Err(e) => {
             tracing::error!("Failed to get analytics aggregate: {}", e);
@@ -175,7 +174,7 @@ pub async fn get_analytics_aggregate(
     };
 
     // Get click count
-    let clicks = match state.storage.get_authoritative(&short_code).await {
+    let clicks = match state.links.get(&short_code).await {
         Ok(Some(url)) => url.clicks,
         _ => 0,
     };

@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use axum::Router;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use lynx::analytics::AnalyticsAggregator;
+use lynx::analytics::{AnalyticsAggregator, AnalyticsKey, AnalyticsValue};
 use lynx::auth::AuthService;
+use lynx::cache::LinkCache;
 use lynx::config::{
     AnalyticsConfig, AuthConfig, AuthMode, CacheConfig, Config, DatabaseConfig, FrontendConfig,
     PaginationConfig, RedirectMode,
 };
-use lynx::storage::Storage;
+use lynx::db;
+use sqlx::PgPool;
 
 pub fn config() -> Config {
     Config {
@@ -44,13 +46,45 @@ pub fn config() -> Config {
 }
 
 pub async fn api(
-    storage: &Arc<dyn Storage>,
+    db: &PgPool,
     config: Config,
     aggregator: Option<Arc<AnalyticsAggregator>>,
 ) -> Router {
     let auth = AuthService::new(config.auth.clone()).await.unwrap();
-    let (storage, auth, config) = (Arc::clone(storage), Arc::new(auth), Arc::new(config));
-    lynx::api::create_api_router(storage, auth, config, aggregator)
+    let links = LinkCache::new(db.clone(), &config.cache);
+    lynx::api::create_api_router(
+        db.clone(),
+        Arc::new(links),
+        Arc::new(auth),
+        Arc::new(config),
+        aggregator,
+    )
+}
+
+pub async fn link(db: &PgPool, code: &str) {
+    let created = db::links::create(db, code, "https://example.com", Some("owner")).await;
+    assert!(created.unwrap().is_some(), "{code} is taken");
+}
+
+pub fn visit(
+    short_code: &str,
+    time_bucket: i64,
+    country_code: Option<&str>,
+    region: Option<&str>,
+    city: Option<&str>,
+    asn: Option<u32>,
+    count: i64,
+) -> (AnalyticsKey, AnalyticsValue) {
+    let key = AnalyticsKey {
+        short_code: short_code.into(),
+        time_bucket,
+        country_code: country_code.map(str::to_owned),
+        region: region.map(str::to_owned),
+        city: city.map(str::to_owned),
+        asn,
+        ip_version: 4,
+    };
+    (key, AnalyticsValue { count })
 }
 
 /// A short code as API paths carry it.

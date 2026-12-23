@@ -8,53 +8,25 @@ use axum::{
     body::Body,
     http::{header, Request, StatusCode},
 };
-use lynx::analytics::{AnalyticsAggregator, AnalyticsGroupBy, AnalyticsRollup, IpVersion};
-use lynx::storage::{PostgresStorage, Storage};
+use lynx::analytics::{AnalyticsAggregator, AnalyticsGroupBy};
+use lynx::db;
 use serde_json::Value;
 use sqlx::PgPool;
 use std::sync::Arc;
-use support::{api, config, encoded};
+use support::{api, config, encoded, link, visit};
 use tower::ServiceExt;
 
 mod support;
 
-/// Build an analytics rollup row for tests. `ip_version` is fixed to IPv4,
-/// which is what every fixture below exercises.
-fn rollup(
-    short_code: &str,
-    time_bucket: i64,
-    country_code: Option<&str>,
-    region: Option<&str>,
-    city: Option<&str>,
-    asn: Option<i64>,
-    visit_count: i64,
-) -> AnalyticsRollup {
-    AnalyticsRollup {
-        short_code: short_code.to_string(),
-        time_bucket,
-        country_code: country_code.map(str::to_string),
-        region: region.map(str::to_string),
-        city: city.map(str::to_string),
-        asn,
-        ip_version: IpVersion::V4,
-        visit_count,
-    }
-}
-
 #[sqlx::test]
-async fn test_analytics_api_endpoint_basic(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-
+async fn test_analytics_api_endpoint_basic(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("test123", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "test123").await;
 
     // Insert some analytics data
     let time_bucket = 1698768000;
     let records = vec![
-        rollup(
+        visit(
             "test123",
             time_bucket,
             Some("US"),
@@ -63,7 +35,7 @@ async fn test_analytics_api_endpoint_basic(pool: PgPool) {
             Some(15169),
             5,
         ),
-        rollup(
+        visit(
             "test123",
             time_bucket,
             Some("GB"),
@@ -73,10 +45,10 @@ async fn test_analytics_api_endpoint_basic(pool: PgPool) {
             3,
         ),
     ];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create API router without analytics aggregator
-    let app = api(&storage, config(), None).await;
+    let app = api(&db, config(), None).await;
 
     // Test GET /api/analytics/test123
     let response = app
@@ -102,19 +74,14 @@ async fn test_analytics_api_endpoint_basic(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_analytics_aggregate_api_endpoint(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-
+async fn test_analytics_aggregate_api_endpoint(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("multi", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "multi").await;
 
     // Insert analytics from multiple countries
     let time_bucket = 1698768000;
     let records = vec![
-        rollup(
+        visit(
             "multi",
             time_bucket,
             Some("US"),
@@ -123,7 +90,7 @@ async fn test_analytics_aggregate_api_endpoint(pool: PgPool) {
             Some(15169),
             10,
         ),
-        rollup(
+        visit(
             "multi",
             time_bucket,
             Some("GB"),
@@ -132,7 +99,7 @@ async fn test_analytics_aggregate_api_endpoint(pool: PgPool) {
             Some(16509),
             5,
         ),
-        rollup(
+        visit(
             "multi",
             time_bucket,
             Some("US"),
@@ -142,10 +109,10 @@ async fn test_analytics_aggregate_api_endpoint(pool: PgPool) {
             3,
         ),
     ];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create API router without analytics aggregator
-    let app = api(&storage, config(), None).await;
+    let app = api(&db, config(), None).await;
 
     // Test GET /api/analytics/multi/aggregate?group_by=country
     let response = app
@@ -184,18 +151,13 @@ async fn test_analytics_aggregate_api_endpoint(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_analytics_aggregate_with_aggregator_realtime(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-
+async fn test_analytics_aggregate_with_aggregator_realtime(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("realtime", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "realtime").await;
 
     // Insert some data in database
     let time_bucket = 1698768000;
-    let records = vec![rollup(
+    let records = vec![visit(
         "realtime",
         time_bucket,
         Some("US"),
@@ -204,7 +166,7 @@ async fn test_analytics_aggregate_with_aggregator_realtime(pool: PgPool) {
         Some(15169),
         10,
     )];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create aggregator and add some in-memory data
     let aggregator = Arc::new(AnalyticsAggregator::new());
@@ -232,7 +194,7 @@ async fn test_analytics_aggregate_with_aggregator_realtime(pool: PgPool) {
     }
 
     // Create API router WITH analytics aggregator
-    let app = api(&storage, config(), Some(Arc::clone(&aggregator))).await;
+    let app = api(&db, config(), Some(Arc::clone(&aggregator))).await;
 
     // Test GET /api/analytics/realtime/aggregate?group_by=country
     let response = app
@@ -271,14 +233,9 @@ async fn test_analytics_aggregate_with_aggregator_realtime(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_analytics_aggregate_with_unknown_pending_events(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-
+async fn test_analytics_aggregate_with_unknown_pending_events(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("pending", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "pending").await;
 
     // Create aggregator
     let aggregator = Arc::new(AnalyticsAggregator::new());
@@ -316,7 +273,7 @@ async fn test_analytics_aggregate_with_unknown_pending_events(pool: PgPool) {
     }
 
     // Create API router WITH analytics aggregator
-    let app = api(&storage, config(), Some(Arc::clone(&aggregator))).await;
+    let app = api(&db, config(), Some(Arc::clone(&aggregator))).await;
 
     // Test GET /api/analytics/pending/aggregate?group_by=country
     let response = app
@@ -352,25 +309,20 @@ async fn test_analytics_aggregate_with_unknown_pending_events(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_analytics_aggregate_with_time_range(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-
+async fn test_analytics_aggregate_with_time_range(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("timed", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "timed").await;
 
     // Insert records with different time buckets
     let records = vec![
-        rollup("timed", 1000, Some("US"), Some("CA"), None, None, 5),
-        rollup("timed", 2000, Some("GB"), Some("England"), None, None, 3),
-        rollup("timed", 3000, Some("US"), Some("NY"), None, None, 7),
+        visit("timed", 1000, Some("US"), Some("CA"), None, None, 5),
+        visit("timed", 2000, Some("GB"), Some("England"), None, None, 3),
+        visit("timed", 3000, Some("US"), Some("NY"), None, None, 7),
     ];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create API router
-    let app = api(&storage, config(), None).await;
+    let app = api(&db, config(), None).await;
 
     // Test with time range that includes only middle record
     let response = app
@@ -403,19 +355,14 @@ async fn test_analytics_aggregate_with_time_range(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_analytics_aggregate_group_by_region(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-
+async fn test_analytics_aggregate_group_by_region(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("regions", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "regions").await;
 
     // Insert analytics with different regions
     let time_bucket = 1698768000;
     let records = vec![
-        rollup(
+        visit(
             "regions",
             time_bucket,
             Some("US"),
@@ -424,7 +371,7 @@ async fn test_analytics_aggregate_group_by_region(pool: PgPool) {
             None,
             7,
         ),
-        rollup(
+        visit(
             "regions",
             time_bucket,
             Some("US"),
@@ -433,7 +380,7 @@ async fn test_analytics_aggregate_group_by_region(pool: PgPool) {
             None,
             4,
         ),
-        rollup(
+        visit(
             "regions",
             time_bucket,
             Some("US"),
@@ -443,10 +390,10 @@ async fn test_analytics_aggregate_group_by_region(pool: PgPool) {
             2,
         ),
     ];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create API router
-    let app = api(&storage, config(), None).await;
+    let app = api(&db, config(), None).await;
 
     // Test group by region
     let response = app

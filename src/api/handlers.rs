@@ -5,22 +5,25 @@ use axum::{
     Extension, Json,
 };
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 use std::sync::Arc;
 
-use anyhow::anyhow;
 use rand::distr::{Alphanumeric, Distribution};
 
 use crate::api::code_param::decode_code_path_param;
 use crate::api::finish::finish;
 use crate::auth::AuthClaims;
+use crate::cache::LinkCache;
 use crate::config::Config;
+use crate::db;
+use crate::db::links::{Filter, Owner};
 use crate::models::{
     location_header, CreateUrlRequest, ShortenedUrl, UpdateUrlRequest, UrlHistoryEntry,
 };
-use crate::storage::{SearchParams, Storage, StorageError};
 
 pub struct AppState {
-    pub storage: Arc<dyn Storage>,
+    pub db: PgPool,
+    pub links: Arc<LinkCache>,
     pub config: Arc<Config>,
 }
 
@@ -77,13 +80,13 @@ pub struct SuccessResponse {
 #[derive(Serialize)]
 pub struct ShortenedUrlResponse {
     #[serde(flatten)]
-    pub inner: Arc<ShortenedUrl>,
+    pub inner: ShortenedUrl,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redirect_base_url: Option<String>,
 }
 
 impl ShortenedUrlResponse {
-    fn with_base(url: Arc<ShortenedUrl>, base: Option<&str>) -> Self {
+    fn with_base(url: ShortenedUrl, base: Option<&str>) -> Self {
         Self {
             inner: url,
             redirect_base_url: base.map(|value| value.to_owned()),
@@ -114,7 +117,7 @@ fn default_limit() -> i64 {
 /// Helper to check if user is admin (combines JWT claims and manual promotion)
 /// JWT claims take precedence - if JWT says admin, they're admin regardless of manual table
 /// Manual promotion only applies when JWT doesn't grant admin status
-async fn is_user_admin(storage: &dyn Storage, claims: &Option<AuthClaims>) -> bool {
+async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
     if let Some(c) = claims {
         // First check JWT claims - these take precedence
         if c.is_admin() {
@@ -123,8 +126,8 @@ async fn is_user_admin(storage: &dyn Storage, claims: &Option<AuthClaims>) -> bo
 
         // Only check manual promotion if JWT doesn't grant admin
         if let (Some(user_id), Some(auth_method)) = (c.user_id(), c.auth_method()) {
-            if let Ok(manual_admin) = storage.is_manual_admin(&user_id, &auth_method).await {
-                return manual_admin;
+            if let Ok(promoted) = db::users::is_admin(db, &user_id, &auth_method).await {
+                return promoted;
             }
         }
     }
@@ -163,12 +166,13 @@ fn require_servable(destination: &str) -> Result<(), ApiError> {
     }
 }
 
+/// `None` if every code it tried was taken.
 async fn create_with_random_code(
-    storage: &dyn Storage,
+    links: &LinkCache,
     original_url: &str,
     created_by: Option<&str>,
     max_length: usize,
-) -> Result<Arc<ShortenedUrl>, StorageError> {
+) -> sqlx::Result<Option<ShortenedUrl>> {
     for length in MIN_SHORT_CODE_LENGTH..=max_length {
         let mut attempts = 0usize;
         let mut failures = 0usize;
@@ -177,29 +181,22 @@ async fn create_with_random_code(
             let candidate = random_code(length);
             attempts += 1;
 
-            match storage
-                .create_with_code(&candidate, original_url, created_by)
-                .await
-            {
-                Ok(url) => return Ok(url),
-                Err(StorageError::Conflict) => {
-                    failures += 1;
-                    if attempts >= MIN_PROBES_BEFORE_ESCALATION {
-                        let successes = attempts - failures;
-                        let required = REQUIRED_SUCCESSES[attempts - 1];
-                        if required == u8::MAX || successes < required as usize {
-                            break;
-                        }
-                    }
+            let created = links.create(&candidate, original_url, created_by).await?;
+            if created.is_some() {
+                return Ok(created);
+            }
+            failures += 1;
+            if attempts >= MIN_PROBES_BEFORE_ESCALATION {
+                let successes = attempts - failures;
+                let required = REQUIRED_SUCCESSES[attempts - 1];
+                if required == u8::MAX || successes < required as usize {
+                    break;
                 }
-                Err(StorageError::Other(e)) => return Err(StorageError::Other(e)),
             }
         }
     }
 
-    Err(StorageError::Other(anyhow!(
-        "Failed to generate unique short code"
-    )))
+    Ok(None)
 }
 
 /// Create a new shortened URL
@@ -229,50 +226,31 @@ pub async fn create_url(
             )));
         }
 
-        let storage = Arc::clone(&state.storage);
-        let created = finish(async move {
-            storage
-                .create_with_code(&custom, &url, created_by.as_deref())
-                .await
-        });
-        match created.await {
-            Ok(url) => Ok((
-                StatusCode::CREATED,
-                Json(ShortenedUrlResponse::with_base(url, base)),
-            )),
-            Err(StorageError::Conflict) => {
-                Err(ApiError::Conflict("Short code already exists".to_string()))
-            }
-            Err(StorageError::Other(e)) => Err(ApiError::Internal(format!(
-                "Failed to create URL with custom code: {}",
-                e
-            ))),
-        }
+        let links = Arc::clone(&state.links);
+        finish(async move { links.create(&custom, &url, created_by.as_deref()).await })
+            .await
+            .map_err(|e| {
+                ApiError::Internal(format!("Failed to create URL with custom code: {}", e))
+            })?
+            .ok_or_else(|| ApiError::Conflict("Short code already exists".to_string()))?
     } else {
-        match create_with_random_code(
-            state.storage.as_ref(),
+        create_with_random_code(
+            &state.links,
             &url,
             created_by.as_deref(),
             max_short_code_length,
         )
         .await
-        {
-            Ok(url) => Ok((
-                StatusCode::CREATED,
-                Json(ShortenedUrlResponse::with_base(url, base)),
-            )),
-            Err(e) => match e {
-                StorageError::Conflict => Err(ApiError::Internal(
-                    "Failed to generate unique short code after multiple attempts".to_string(),
-                )),
-                StorageError::Other(err) => {
-                    Err(ApiError::Internal(format!("Failed to create URL: {}", err)))
-                }
-            },
-        }
+        .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
+        .ok_or_else(|| {
+            ApiError::Internal("Failed to create URL: Failed to generate unique short code".into())
+        })?
     };
 
-    created
+    Ok((
+        StatusCode::CREATED,
+        Json(ShortenedUrlResponse::with_base(created, base)),
+    ))
 }
 
 /// Get a shortened URL by code
@@ -282,7 +260,7 @@ pub async fn get_url(
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
-    match state.storage.get_authoritative(&code).await {
+    match state.links.get(&code).await {
         Ok(Some(url)) => Ok(Json(ShortenedUrlResponse::with_base(
             url,
             Some(state.config.redirect_base_url.as_str()),
@@ -300,15 +278,15 @@ pub async fn deactivate_url(
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
     // Check if user is admin
-    let is_admin = is_user_admin(state.storage.as_ref(), &claims).await;
+    let is_admin = is_user_admin(&state.db, &claims).await;
     if !is_admin {
         return Err(ApiError::Forbidden(
             "Only administrators can deactivate URLs".to_string(),
         ));
     }
 
-    let storage = Arc::clone(&state.storage);
-    match finish(async move { storage.deactivate(&code).await }).await {
+    let links = Arc::clone(&state.links);
+    match finish(async move { links.set_active(&code, false).await }).await {
         Ok(true) => Ok(Json(SuccessResponse {
             message: "URL deactivated successfully".to_string(),
         })),
@@ -328,15 +306,15 @@ pub async fn reactivate_url(
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
     // Check if user is admin
-    let is_admin = is_user_admin(state.storage.as_ref(), &claims).await;
+    let is_admin = is_user_admin(&state.db, &claims).await;
     if !is_admin {
         return Err(ApiError::Forbidden(
             "Only administrators can reactivate URLs".to_string(),
         ));
     }
 
-    let storage = Arc::clone(&state.storage);
-    match finish(async move { storage.reactivate(&code).await }).await {
+    let links = Arc::clone(&state.links);
+    match finish(async move { links.set_active(&code, true).await }).await {
         Ok(true) => Ok(Json(SuccessResponse {
             message: "URL reactivated successfully".to_string(),
         })),
@@ -351,11 +329,12 @@ pub async fn reactivate_url(
 /// Ensure the caller may mutate the given URL: they must be the owner or an admin.
 /// Returns the existing URL on success so callers can reuse it without a second fetch.
 async fn authorize_url_mutation(
-    storage: &dyn Storage,
+    db: &PgPool,
+    links: &LinkCache,
     claims: &Option<AuthClaims>,
     code: &str,
-) -> Result<Arc<ShortenedUrl>, ApiError> {
-    let url = match storage.get_authoritative(code).await {
+) -> Result<ShortenedUrl, ApiError> {
+    let url = match links.get(code).await {
         Ok(Some(url)) => url,
         Ok(None) => {
             return Err(ApiError::NotFound("URL not found".to_string()));
@@ -365,7 +344,7 @@ async fn authorize_url_mutation(
         }
     };
 
-    if is_user_admin(storage, claims).await {
+    if is_user_admin(db, claims).await {
         return Ok(url);
     }
 
@@ -397,17 +376,13 @@ pub async fn update_url(
     }
     require_servable(new_url)?;
 
-    authorize_url_mutation(state.storage.as_ref(), &claims, &code).await?;
+    authorize_url_mutation(&state.db, &state.links, &claims, &code).await?;
 
     let updated_by = claims.as_ref().and_then(|c| c.user_id());
 
-    let storage = Arc::clone(&state.storage);
+    let links = Arc::clone(&state.links);
     let new_url = new_url.to_owned();
-    let updated = finish(async move {
-        storage
-            .update_url(&code, &new_url, updated_by.as_deref())
-            .await
-    });
+    let updated = finish(async move { links.update(&code, &new_url, updated_by.as_deref()).await });
     match updated.await {
         Ok(Some(url)) => Ok(Json(ShortenedUrlResponse::with_base(
             url,
@@ -426,9 +401,9 @@ pub async fn get_url_history(
 ) -> Result<Json<Vec<UrlHistoryEntry>>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
-    authorize_url_mutation(state.storage.as_ref(), &claims, &code).await?;
+    authorize_url_mutation(&state.db, &state.links, &claims, &code).await?;
 
-    match state.storage.get_url_history(&code).await {
+    match db::links::history(&state.db, &code).await {
         Ok(history) => Ok(Json(history)),
         Err(e) => Err(ApiError::Internal(format!(
             "Failed to load URL history: {}",
@@ -443,59 +418,72 @@ pub async fn list_urls(
     Extension(claims): Extension<Option<AuthClaims>>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<PaginatedUrlsResponse>, ApiError> {
-    let is_admin = is_user_admin(state.storage.as_ref(), &claims).await;
-    let user_id = claims.as_ref().and_then(|c| c.user_id());
-
-    // Decode cursor if provided
-    let cursor = if let Some(cursor_str) = query.cursor {
-        let cursor_data = crate::cursor::verify_cursor(&cursor_str)
-            .map_err(|e| ApiError::BadRequest(format!("Invalid cursor: {}", e)))?;
-        Some((cursor_data.created_at, cursor_data.id))
-    } else {
-        None
+    let filter = Filter {
+        owner: visible_owner(&state.db, &claims, None).await?,
+        after: query.cursor.as_deref().map(position).transpose()?,
+        ..Filter::default()
     };
+    let (urls, next_cursor) = page(&state, &filter, query.limit)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to list URLs: {}", e)))?;
+    Ok(Json(PaginatedUrlsResponse {
+        urls,
+        has_more: next_cursor.is_some(),
+        next_cursor,
+    }))
+}
 
-    // Fetch limit+1 to determine if there are more pages
-    let urls = state
-        .storage
-        .list_with_cursor(query.limit + 1, cursor, is_admin, user_id.as_deref())
-        .await;
-
-    match urls {
-        Ok(mut urls) => {
-            let base = Some(state.config.redirect_base_url.as_str());
-
-            // Check if there are more pages
-            let has_more = urls.len() > query.limit as usize;
-            if has_more {
-                urls.pop(); // Remove the extra item
-            }
-
-            // Generate next cursor if there are more pages
-            let next_cursor = if has_more && !urls.is_empty() {
-                let last = urls.last().unwrap();
-                let cursor_data = CursorData {
-                    created_at: last.created_at,
-                    id: last.id,
-                };
-                create_cursor(&cursor_data).ok()
-            } else {
-                None
-            };
-
-            let response = PaginatedUrlsResponse {
-                urls: urls
-                    .into_iter()
-                    .map(|url| ShortenedUrlResponse::with_base(url, base))
-                    .collect(),
-                next_cursor,
-                has_more,
-            };
-
-            Ok(Json(response))
-        }
-        Err(e) => Err(ApiError::Internal(format!("Failed to list URLs: {}", e))),
+/// Whose links the caller asked for: admins may ask for anyone's, everyone
+/// else gets their own.
+async fn visible_owner(
+    db: &PgPool,
+    claims: &Option<AuthClaims>,
+    created_by: Option<String>,
+) -> Result<Owner, ApiError> {
+    if is_user_admin(db, claims).await {
+        return Ok(match created_by {
+            None => Owner::Anyone,
+            Some(id) if id == "__null__" => Owner::Nobody,
+            Some(id) => Owner::User(id),
+        });
     }
+    claims
+        .as_ref()
+        .and_then(AuthClaims::user_id)
+        .map(Owner::User)
+        .ok_or_else(|| ApiError::Forbidden("Your sign-in token carries no user id".to_string()))
+}
+
+/// Where a page starts, from the cursor the previous page returned.
+fn position(cursor: &str) -> Result<(i64, i64), ApiError> {
+    let CursorData { created_at, id } = verify_cursor(cursor)
+        .map_err(|e| ApiError::BadRequest(format!("Invalid cursor: {}", e)))?;
+    Ok((created_at, id))
+}
+
+/// One page, and the cursor of the next one if there is more.
+async fn page(
+    state: &AppState,
+    filter: &Filter,
+    limit: i64,
+) -> anyhow::Result<(Vec<ShortenedUrlResponse>, Option<String>)> {
+    let limit = limit.max(0);
+    let mut urls = state.links.find(filter, limit.saturating_add(1)).await?;
+    let has_more = urls.len() as i64 > limit;
+    urls.truncate(limit as usize);
+    let next_cursor = match urls.last() {
+        Some(last) if has_more => Some(create_cursor(&CursorData {
+            created_at: last.created_at,
+            id: last.id,
+        })?),
+        _ => None,
+    };
+    let base = Some(state.config.redirect_base_url.as_str());
+    let urls = urls
+        .into_iter()
+        .map(|url| ShortenedUrlResponse::with_base(url, base))
+        .collect();
+    Ok((urls, next_cursor))
 }
 
 /// Health check endpoint
@@ -517,16 +505,13 @@ pub async fn get_user_info(
     Extension(claims): Extension<Option<AuthClaims>>,
 ) -> Json<UserInfo> {
     let user_id = claims.as_ref().and_then(|c| c.user_id());
-    let is_admin = is_user_admin(state.storage.as_ref(), &claims).await;
+    let is_admin = is_user_admin(&state.db, &claims).await;
 
     // Upsert user metadata if authenticated
     if let (Some(ref uid), Some(ref c)) = (&user_id, &claims) {
         if let Some(auth_method) = c.auth_method() {
             let email = c.email();
-            let _ = state
-                .storage
-                .upsert_user(uid, email.as_deref(), &auth_method)
-                .await;
+            let _ = db::users::seen(&state.db, uid, &auth_method, email.as_deref()).await;
         }
     }
 
@@ -604,17 +589,16 @@ mod tests {
 #[cfg(test)]
 mod authorization_tests {
     use super::*;
-    use crate::storage::PostgresStorage;
+    use crate::config::CacheConfig;
     use serde_json::json;
-    use sqlx::PgPool;
 
-    async fn storage_with_owned_url(pool: PgPool, owner: &str) -> Arc<dyn Storage> {
-        let storage = PostgresStorage::from(pool);
-        storage
-            .create_with_code("authz", "https://example.com", Some(owner))
+    async fn owned_link(db: &PgPool, owner: &str) -> LinkCache {
+        let links = LinkCache::new(db.clone(), &CacheConfig::default());
+        links
+            .create("authz", "https://example.com", Some(owner))
             .await
             .unwrap();
-        Arc::new(storage)
+        links
     }
 
     fn claims(sub: &str, is_admin: bool) -> Option<AuthClaims> {
@@ -626,46 +610,70 @@ mod authorization_tests {
     }
 
     #[sqlx::test]
-    async fn owner_may_mutate_their_url(pool: PgPool) {
-        let storage = storage_with_owned_url(pool, "owner-1").await;
-        let result =
-            authorize_url_mutation(storage.as_ref(), &claims("owner-1", false), "authz").await;
+    async fn owner_may_mutate_their_url(db: PgPool) {
+        let links = owned_link(&db, "owner-1").await;
+        let result = authorize_url_mutation(&db, &links, &claims("owner-1", false), "authz").await;
         assert!(result.is_ok());
     }
 
     #[sqlx::test]
-    async fn admin_may_mutate_any_url(pool: PgPool) {
-        let storage = storage_with_owned_url(pool, "owner-1").await;
+    async fn admin_may_mutate_any_url(db: PgPool) {
+        let links = owned_link(&db, "owner-1").await;
         let result =
-            authorize_url_mutation(storage.as_ref(), &claims("someone-else", true), "authz").await;
+            authorize_url_mutation(&db, &links, &claims("someone-else", true), "authz").await;
         assert!(result.is_ok());
     }
 
     #[sqlx::test]
-    async fn non_owner_non_admin_is_forbidden(pool: PgPool) {
-        let storage = storage_with_owned_url(pool, "owner-1").await;
-        let err = authorize_url_mutation(storage.as_ref(), &claims("intruder", false), "authz")
+    async fn non_owner_non_admin_is_forbidden(db: PgPool) {
+        let links = owned_link(&db, "owner-1").await;
+        let err = authorize_url_mutation(&db, &links, &claims("intruder", false), "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
     }
 
     #[sqlx::test]
-    async fn unauthenticated_caller_is_forbidden(pool: PgPool) {
-        let storage = storage_with_owned_url(pool, "owner-1").await;
-        let err = authorize_url_mutation(storage.as_ref(), &None, "authz")
+    async fn unauthenticated_caller_is_forbidden(db: PgPool) {
+        let links = owned_link(&db, "owner-1").await;
+        let err = authorize_url_mutation(&db, &links, &None, "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
     }
 
     #[sqlx::test]
-    async fn missing_url_is_not_found(pool: PgPool) {
-        let storage = storage_with_owned_url(pool, "owner-1").await;
-        let err = authorize_url_mutation(storage.as_ref(), &claims("owner-1", false), "ghost")
+    async fn missing_url_is_not_found(db: PgPool) {
+        let links = owned_link(&db, "owner-1").await;
+        let err = authorize_url_mutation(&db, &links, &claims("owner-1", false), "ghost")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::NOT_FOUND);
+    }
+    #[sqlx::test]
+    async fn only_an_admin_may_ask_for_other_peoples_links(db: PgPool) {
+        let ask = |claims, created_by: Option<&str>| {
+            let (db, created_by) = (db.clone(), created_by.map(str::to_owned));
+            async move { visible_owner(&db, &claims, created_by).await }
+        };
+
+        let own = ask(claims("ann", false), Some("joe")).await.unwrap();
+        assert!(matches!(own, Owner::User(id) if id == "ann"));
+        let other = ask(claims("root", true), Some("joe")).await.unwrap();
+        assert!(matches!(other, Owner::User(id) if id == "joe"));
+        let all = ask(claims("root", true), None).await.unwrap();
+        assert!(matches!(all, Owner::Anyone));
+
+        db::users::promote(&db, "ann", "oauth").await.unwrap();
+        let nobody = ask(claims("ann", false), Some("__null__")).await.unwrap();
+        assert!(matches!(nobody, Owner::Nobody));
+    }
+
+    #[sqlx::test]
+    async fn a_token_without_an_id_sees_no_links(db: PgPool) {
+        let nameless = AuthClaims(Arc::new(json!({ "auth_method": "oauth" })));
+        let refused = visible_owner(&db, &Some(nameless), None).await.unwrap_err();
+        assert_eq!(refused.status_code(), StatusCode::FORBIDDEN);
     }
 }
 
@@ -719,54 +727,20 @@ pub async fn search_urls(
     // Clamp limit to valid range
     let limit = query.limit.clamp(1, 200) as i64;
 
-    // Parse cursor if provided
-    let cursor = if let Some(cursor_str) = query.cursor {
-        let cursor_data = verify_cursor(&cursor_str)
-            .map_err(|e| ApiError::BadRequest(format!("Invalid cursor: {}", e)))?;
-        Some((cursor_data.created_at, cursor_data.id))
-    } else {
-        None
-    };
-
-    // Check if user is admin
-    let is_admin = is_user_admin(state.storage.as_ref(), &claims).await;
-    let user_id = claims.as_ref().and_then(|c| c.user_id());
-
-    // Build search params
-    let params = SearchParams {
-        q: q.to_string(),
-        created_by: query.created_by,
+    let filter = Filter {
+        owner: visible_owner(&state.db, &claims, query.created_by).await?,
+        text: Some(q.to_string()),
         created_from: query.created_from,
         created_to: query.created_to,
-        is_active: query.is_active,
-        limit,
-        cursor,
+        active: query.is_active,
+        after: query.cursor.as_deref().map(position).transpose()?,
     };
-
-    // Execute search
-    let result = state
-        .storage
-        .search(&params, is_admin, user_id.as_deref())
+    let (items, next_cursor) = page(&state, &filter, limit)
         .await
         .map_err(|e| ApiError::Internal(format!("Search failed: {}", e)))?;
-
-    // Build response
-    let base = Some(state.config.redirect_base_url.as_str());
-
-    let next_cursor = if let Some((created_at, id)) = result.next_cursor {
-        let cursor_data = CursorData { created_at, id };
-        create_cursor(&cursor_data).ok()
-    } else {
-        None
-    };
-
     Ok(Json(SearchResponse {
-        items: result
-            .items
-            .into_iter()
-            .map(|url| ShortenedUrlResponse::with_base(url, base))
-            .collect(),
+        items,
+        has_more: next_cursor.is_some(),
         next_cursor,
-        has_more: result.has_more,
     }))
 }

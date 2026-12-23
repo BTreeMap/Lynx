@@ -1,6 +1,6 @@
 use std::hash::{BuildHasher, RandomState};
 
-use crate::storage::RedirectTarget;
+use crate::cache::RedirectTarget;
 
 /// Slots per core; a power of two.
 const SLOTS: usize = 1 << 16;
@@ -105,7 +105,7 @@ mod tests {
     use crate::models::ShortenedUrl;
 
     fn link(code: &str) -> RedirectTarget {
-        RedirectTarget::from(ShortenedUrl {
+        RedirectTarget::from(&ShortenedUrl {
             id: 0,
             short_code: code.to_owned(),
             original_url: format!("https://example.com/{code}"),

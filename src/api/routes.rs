@@ -3,12 +3,13 @@ use axum::{
     routing::{get, patch, post, put},
     Router,
 };
+use sqlx::PgPool;
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::auth::{auth_middleware, AuthService};
+use crate::cache::LinkCache;
 use crate::config::Config;
-use crate::storage::Storage;
 
 use super::analytics::{get_analytics, get_analytics_aggregate, AnalyticsState};
 use super::handlers::{
@@ -18,14 +19,16 @@ use super::handlers::{
 use super::static_files::serve_static;
 
 pub fn create_api_router(
-    storage: Arc<dyn Storage>,
+    db: PgPool,
+    links: Arc<LinkCache>,
     auth_service: Arc<AuthService>,
     config: Arc<Config>,
     analytics_aggregator: Option<Arc<crate::analytics::AnalyticsAggregator>>,
 ) -> Router {
     let frontend_config = config.frontend.clone();
     let state = Arc::new(AppState {
-        storage: Arc::clone(&storage),
+        db: db.clone(),
+        links: Arc::clone(&links),
         config,
     });
 
@@ -54,7 +57,8 @@ pub fn create_api_router(
 
     // Analytics routes (also protected)
     let analytics_state = Arc::new(AnalyticsState {
-        storage: Arc::clone(&storage),
+        db,
+        links,
         aggregator: analytics_aggregator,
     });
     let auth_service_clone2 = Arc::clone(&auth_service);

@@ -7,7 +7,7 @@
 //! to keep the hot path (request handling) as fast as possible.
 //!
 //! Uses actor pattern with mpsc channel to avoid lock contention on hot keys,
-//! similar to the ClickCounterActor in storage/cached.rs.
+//! similar to the click counter in cache/clicks.rs.
 
 use dashmap::DashMap;
 use std::collections::HashMap;

@@ -5,10 +5,10 @@
 use std::mem::MaybeUninit;
 
 use divan::{black_box, Bencher};
+use lynx::cache::RedirectTarget;
 use lynx::models::ShortenedUrl;
 use lynx::redirect::hot::HotLinks;
 use lynx::redirect::http::{read_request, redirect_line, write_redirect, Ask, Date, MAX_HEADERS};
-use lynx::storage::RedirectTarget;
 
 const CODE: &str = "abc12345";
 const LEAN: &[u8] = b"GET /abc12345 HTTP/1.1\r\nhost: s.example.com\r\n\r\n";
@@ -33,7 +33,7 @@ fn main() {
 }
 
 fn target() -> RedirectTarget {
-    RedirectTarget::from(ShortenedUrl {
+    RedirectTarget::from(&ShortenedUrl {
         id: 1,
         short_code: CODE.to_owned(),
         original_url: "https://example.com/some/long/path/1?x=1".to_owned(),

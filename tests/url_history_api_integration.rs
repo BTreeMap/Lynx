@@ -13,19 +13,12 @@ use axum::{
     http::{header, Request, StatusCode},
     Router,
 };
-use lynx::storage::{PostgresStorage, Storage};
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use std::sync::Arc;
 use support::{api, config, encoded};
 use tower::ServiceExt;
 
 mod support;
-
-async fn build_app(pool: PgPool) -> Router {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-    api(&storage, config(), None).await
-}
 
 /// Send a JSON request and return the status plus the parsed JSON body.
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -65,8 +58,8 @@ async fn create_url(app: &Router, code: &str, url: &str) {
 }
 
 #[sqlx::test]
-async fn test_update_records_history_and_changes_destination(pool: PgPool) {
-    let app = build_app(pool).await;
+async fn test_update_records_history_and_changes_destination(db: PgPool) {
+    let app = api(&db, config(), None).await;
     create_url(&app, "hist", "https://v1.example.com").await;
 
     let encoded = encoded("hist");
@@ -101,8 +94,8 @@ async fn test_update_records_history_and_changes_destination(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_history_is_ordered_newest_first(pool: PgPool) {
-    let app = build_app(pool).await;
+async fn test_history_is_ordered_newest_first(db: PgPool) {
+    let app = api(&db, config(), None).await;
     create_url(&app, "multi", "https://v1.example.com").await;
     let encoded = encoded("multi");
 
@@ -126,8 +119,8 @@ async fn test_history_is_ordered_newest_first(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_update_missing_code_returns_404(pool: PgPool) {
-    let app = build_app(pool).await;
+async fn test_update_missing_code_returns_404(db: PgPool) {
+    let app = api(&db, config(), None).await;
     let encoded = encoded("nope");
     let (status, _) = send(
         &app,
@@ -140,8 +133,8 @@ async fn test_update_missing_code_returns_404(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_update_empty_url_returns_400(pool: PgPool) {
-    let app = build_app(pool).await;
+async fn test_update_empty_url_returns_400(db: PgPool) {
+    let app = api(&db, config(), None).await;
     create_url(&app, "empty", "https://v1.example.com").await;
     let encoded = encoded("empty");
     let (status, _) = send(
@@ -159,8 +152,8 @@ const UNSERVABLE: &str = "https://example.com/caf\u{e9}";
 const ENCODED: &str = "https://example.com/caf%C3%A9";
 
 #[sqlx::test]
-async fn test_create_refuses_a_destination_http_cannot_carry(pool: PgPool) {
-    let app = build_app(pool).await;
+async fn test_create_refuses_a_destination_http_cannot_carry(db: PgPool) {
+    let app = api(&db, config(), None).await;
     let bodies = [
         json!({ "url": UNSERVABLE, "custom_code": "raw" }),
         json!({ "url": UNSERVABLE }),
@@ -178,8 +171,8 @@ async fn test_create_refuses_a_destination_http_cannot_carry(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_update_refuses_a_destination_http_cannot_carry(pool: PgPool) {
-    let app = build_app(pool).await;
+async fn test_update_refuses_a_destination_http_cannot_carry(db: PgPool) {
+    let app = api(&db, config(), None).await;
     create_url(&app, "keep", ENCODED).await;
     let encoded = encoded("keep");
 

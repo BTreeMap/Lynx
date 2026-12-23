@@ -3,6 +3,7 @@
 
 #[path = "performance_harness/profiling.rs"]
 mod profiling;
+mod support;
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,12 +16,9 @@ use axum::Router;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use lynx::api::create_api_router;
 use lynx::auth::AuthService;
-use lynx::config::{
-    AnalyticsConfig, AuthConfig, AuthMode, CacheConfig, Config, DatabaseConfig, FrontendConfig,
-    PaginationConfig, RedirectMode,
-};
+use lynx::cache::LinkCache;
+use lynx::config::{CacheConfig, Config};
 use lynx::redirect::{RedirectOptions, RedirectServer};
-use lynx::storage::{CachedStorage, PostgresStorage, Storage};
 use reqwest::redirect::Policy;
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -35,7 +33,7 @@ struct Harness {
     api_base: String,
     redirect_base: String,
     client: reqwest::Client,
-    cached_storage: Arc<CachedStorage>,
+    links: Arc<LinkCache>,
     api_server: JoinHandle<()>,
     redirect_server: Option<RedirectServer>,
 }
@@ -44,26 +42,22 @@ impl Harness {
     async fn start() -> Result<Self> {
         let database_url = std::env::var("DATABASE_URL")
             .context("DATABASE_URL is required by the PostgreSQL performance harness")?;
-        let base_storage: Arc<dyn Storage> = Arc::new(
-            PostgresStorage::new(&database_url, 50)
-                .await
-                .context("connect performance harness to PostgreSQL")?,
-        );
-        base_storage
-            .init()
+        let db = lynx::db::connect(&database_url, 50)
             .await
-            .context("initialize performance harness schema")?;
+            .context("connect performance harness to PostgreSQL")?;
 
-        let cached_storage = Arc::new(CachedStorage::new(base_storage, 500_000, 5, 1_000_000, 100));
-        let storage: Arc<dyn Storage> = Arc::clone(&cached_storage) as Arc<dyn Storage>;
-        let config = Arc::new(harness_config(database_url));
+        let config = Config {
+            cache: CacheConfig::default(),
+            ..support::config()
+        };
+        let links = Arc::new(LinkCache::new(db.clone(), &config.cache));
         let auth = Arc::new(
             AuthService::new(config.auth.clone())
                 .await
                 .context("create performance harness auth service")?,
         );
 
-        let api = create_api_router(Arc::clone(&storage), auth, config, None);
+        let api = create_api_router(db, Arc::clone(&links), auth, Arc::new(config), None);
         let (api_base, api_server) = serve(api).await?;
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -71,7 +65,7 @@ impl Harness {
         let redirect_base = format!("http://{}", listener.local_addr()?);
         let redirect_server = RedirectServer::start(
             listener,
-            Arc::clone(&cached_storage),
+            Arc::clone(&links),
             RedirectOptions {
                 status: StatusCode::PERMANENT_REDIRECT,
                 analytics: None,
@@ -90,7 +84,7 @@ impl Harness {
             api_base,
             redirect_base,
             client,
-            cached_storage,
+            links,
             api_server,
             redirect_server: Some(redirect_server),
         })
@@ -258,36 +252,6 @@ async fn serve(router: Router) -> Result<(String, JoinHandle<()>)> {
     Ok((format!("http://{address}"), server))
 }
 
-fn harness_config(database_url: String) -> Config {
-    Config {
-        database: DatabaseConfig {
-            url: database_url,
-            max_connections: 50,
-        },
-        api_addr: ([127, 0, 0, 1], 0).into(),
-        redirect_addr: ([127, 0, 0, 1], 0).into(),
-        redirect_base_url: "http://127.0.0.1".into(),
-        auth: AuthConfig {
-            mode: AuthMode::None,
-            oauth: None,
-            cloudflare: None,
-        },
-        frontend: FrontendConfig { static_dir: None },
-        cache: CacheConfig {
-            max_entries: 500_000,
-            flush_interval_secs: 5,
-            actor_buffer_size: 1_000_000,
-            actor_flush_interval_ms: 100,
-        },
-        pagination: PaginationConfig {
-            cursor_hmac_secret: None,
-        },
-        short_code_max_length: 50,
-        analytics: AnalyticsConfig::default(),
-        redirect_status: RedirectMode::Permanent,
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 12)]
 #[ignore = "CPU profiling harness; run in the dedicated performance workflow"]
 async fn representative_hot_path_flamegraphs() -> Result<()> {
@@ -339,7 +303,7 @@ async fn representative_hot_path_flamegraphs() -> Result<()> {
     if let Some(server) = harness.redirect_server.take() {
         server.shutdown().await;
     }
-    harness.cached_storage.shutdown().await;
+    harness.links.shutdown().await;
 
     Ok(())
 }

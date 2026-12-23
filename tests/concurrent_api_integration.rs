@@ -7,21 +7,22 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use lynx::storage::{PostgresStorage, Storage};
+use lynx::cache::LinkCache;
+use lynx::config::CacheConfig;
 use rand::RngExt;
 use serde_json::Value;
 use sqlx::PgPool;
 use std::sync::Arc;
-use support::{api, config, encoded};
+use std::time::Duration;
+use support::{api, config, encoded, link};
 use tower::ServiceExt;
 
 mod support;
 
 #[sqlx::test]
-async fn test_concurrent_short_code_creation(pool: PgPool) {
+async fn test_concurrent_short_code_creation(db: PgPool) {
     // Test that concurrent short code creation handles conflicts correctly
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-    let app = api(&storage, config(), None).await;
+    let app = api(&db, config(), None).await;
 
     // Spawn multiple concurrent requests to create the same short code
     let mut handles = vec![];
@@ -72,10 +73,9 @@ async fn test_concurrent_short_code_creation(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_concurrent_different_short_codes(pool: PgPool) {
+async fn test_concurrent_different_short_codes(db: PgPool) {
     // Test that concurrent creation of different short codes all succeed
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-    let app = api(&storage, config(), None).await;
+    let app = api(&db, config(), None).await;
 
     // Spawn multiple concurrent requests with different short codes
     let mut handles = vec![];
@@ -119,11 +119,10 @@ async fn test_concurrent_different_short_codes(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_short_code_max_length_enforced(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
+async fn test_short_code_max_length_enforced(db: PgPool) {
     let mut config = config();
     config.short_code_max_length = 5;
-    let app = api(&storage, config, None).await;
+    let app = api(&db, config, None).await;
 
     let response = app
         .clone()
@@ -167,138 +166,32 @@ async fn test_short_code_max_length_enforced(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_concurrent_url_lookups(pool: PgPool) {
-    // Test that concurrent lookups of the same URL work correctly
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
+async fn test_concurrent_deactivate_and_lookup(db: PgPool) {
+    link(&db, "race").await;
+    let links = Arc::new(LinkCache::new(db, &CacheConfig::default()));
 
-    // Create a test URL first
-    storage
-        .create_with_code("lookup_test", "https://example.com", None)
-        .await
-        .unwrap();
-
-    // Spawn many concurrent lookup requests
-    let mut handles = vec![];
-
-    for _ in 0..50 {
-        let storage_clone = storage.clone();
-        let handle = tokio::spawn(async move { storage_clone.get("lookup_test").await });
-        handles.push(handle);
-    }
-
-    // All should succeed and return the same URL
-    let mut success_count = 0;
-
-    for handle in handles {
-        if let Ok(Ok(Some(url))) = handle.await {
-            success_count += 1;
-            assert_eq!(url.short_code, "lookup_test");
-        }
-    }
-
-    assert_eq!(success_count, 50, "All 50 lookups should succeed");
-}
-
-#[sqlx::test]
-async fn test_concurrent_click_increments(pool: PgPool) {
-    // Test that concurrent click increments are correctly counted
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-
-    // Create a test URL
-    storage
-        .create_with_code("click_test", "https://example.com", None)
-        .await
-        .unwrap();
-
-    // Spawn many concurrent increment requests
-    let mut handles = vec![];
-
-    for _ in 0..100 {
-        let storage_clone = storage.clone();
-        let handle = tokio::spawn(async move { storage_clone.increment_click("click_test").await });
-        handles.push(handle);
-    }
-
-    // Wait for all to complete
-    for handle in handles {
-        handle.await.unwrap().unwrap();
-    }
-
-    // Verify the count is correct
-    let url = storage
-        .get_authoritative("click_test")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(url.clicks, 100, "Should have exactly 100 clicks");
-}
-
-#[sqlx::test]
-async fn test_concurrent_deactivate_and_lookup(pool: PgPool) {
-    // Test race condition between deactivation and lookups.
-    // The important guarantees are:
-    // 1) concurrent lookups do not fail while state changes are happening
-    // 2) deactivation is applied and visible afterwards
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-
-    // Create a test URL
-    storage
-        .create_with_code("race_test", "https://example.com", None)
-        .await
-        .unwrap();
-
-    let storage_clone = storage.clone();
-
-    // Spawn a deactivation task
-    let deactivate_handle = tokio::spawn(async move {
-        tokio::time::sleep(tokio::time::Duration::from_millis(1)).await;
-        storage_clone.deactivate("race_test").await
-    });
-
-    // Spawn multiple lookup tasks
-    let mut lookup_handles = vec![];
-    let mut rng = rand::rng();
+    let mut lookups = tokio::task::JoinSet::new();
     for _ in 0..1000 {
-        let storage_clone = storage.clone();
-        let sleep_duration = tokio::time::Duration::from_micros(rng.random_range(0..250));
-        let handle = tokio::spawn(async move {
-            tokio::time::sleep(sleep_duration).await;
-            storage_clone.get_authoritative("race_test").await
+        let links = Arc::clone(&links);
+        let wait = Duration::from_micros(rand::rng().random_range(0..2_000));
+        lookups.spawn(async move {
+            tokio::time::sleep(wait).await;
+            links.redirect("race").await
         });
-        lookup_handles.push(handle);
     }
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert!(links.set_active("race", false).await.unwrap());
 
-    // Wait for deactivation
-    deactivate_handle.await.unwrap().unwrap();
-
-    // Check lookups - depending on scheduler timing, lookups may all run before
-    // or after deactivation. The test should only require correctness, not a
-    // specific interleaving.
-    let mut successful_lookups = 0;
-    for handle in lookup_handles {
-        if let Ok(Ok(Some(_))) = handle.await {
-            successful_lookups += 1;
-        }
+    for found in lookups.join_all().await {
+        assert!(found.unwrap().is_some());
     }
-
-    assert_eq!(
-        successful_lookups, 1000,
-        "All concurrent lookups should complete successfully"
-    );
-
-    // Final state should be inactive
-    let final_url = storage
-        .get_authoritative("race_test")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!final_url.is_active, "Final state should be inactive");
+    let last = links.redirect("race").await.unwrap().unwrap();
+    assert!(!last.is_active());
 }
 
 #[sqlx::test]
-async fn test_get_nonexistent_url_returns_not_found(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-    let app = api(&storage, config(), None).await;
+async fn test_get_nonexistent_url_returns_not_found(db: PgPool) {
+    let app = api(&db, config(), None).await;
 
     let encoded_code = encoded("missing-code");
     let response = app
@@ -316,9 +209,8 @@ async fn test_get_nonexistent_url_returns_not_found(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn test_duplicate_short_code_returns_conflict(pool: PgPool) {
-    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
-    let app = api(&storage, config(), None).await;
+async fn test_duplicate_short_code_returns_conflict(db: PgPool) {
+    let app = api(&db, config(), None).await;
 
     let create_body = r#"{"url":"https://example.com/first","custom_code":"dup-code"}"#;
 

@@ -107,6 +107,17 @@ pub struct PaginationConfig {
     pub cursor_hmac_secret: Option<String>,
 }
 
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            max_entries: Self::default_max_entries(),
+            flush_interval_secs: Self::default_flush_interval_secs(),
+            actor_buffer_size: Self::default_actor_buffer_size(),
+            actor_flush_interval_ms: Self::default_actor_flush_interval_ms(),
+        }
+    }
+}
+
 impl CacheConfig {
     const fn default_max_entries() -> u64 {
         500_000

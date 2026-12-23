@@ -4,8 +4,7 @@ All tests are Rust. Shell appears only to start a container or check the docs; i
 
 | Target | What it covers | How it runs |
 |---|---|---|
-| Unit tests in `src/` | Parsing, cursors, auth, cache tables, storage | `cargo test` |
-| `storage_integration_test` | Storage behavior and delete protection | `cargo test` |
+| Unit tests in `src/` | Parsing, cursors, auth, queries, the link cache and click counter | `cargo test` |
 | `redirect_integration` | The redirect server over real sockets: status codes, HTTP framing, pipelining, refusals, click counts, invalidation | `cargo test` |
 | `*_api_integration`, `analytics_*` | Management API, analytics recording and queries | `cargo test` |
 | `external_harness` | A running Lynx over HTTP, including restart | Ignored; needs a running service |

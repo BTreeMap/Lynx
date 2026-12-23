@@ -18,22 +18,6 @@ pub struct AnalyticsEntry {
     pub updated_at: i64,
 }
 
-/// Request for querying analytics
-#[derive(Debug, Clone, Deserialize)]
-pub struct AnalyticsQuery {
-    /// Filter by short code
-    pub short_code: Option<String>,
-
-    /// Start time (Unix timestamp)
-    pub start_time: Option<i64>,
-
-    /// End time (Unix timestamp)
-    pub end_time: Option<i64>,
-
-    /// Group by field
-    pub group_by: Option<AnalyticsGroupBy>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnalyticsGroupBy {

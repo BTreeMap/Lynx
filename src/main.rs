@@ -1,11 +1,15 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use sqlx::PgPool;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use tracing::info;
 
 use lynx::auth::AuthService;
+use lynx::cache::LinkCache;
 use lynx::config::{AuthMode, Config};
-use lynx::storage::{CachedStorage, PostgresStorage, Storage};
+use lynx::db::{self, users::SeenUser};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -166,22 +170,20 @@ async fn main() -> Result<()> {
     run_server().await
 }
 
-async fn open_storage(config: &Config) -> Result<PostgresStorage> {
-    let storage =
-        PostgresStorage::new(&config.database.url, config.database.max_connections).await?;
-    storage.init().await?;
-    Ok(storage)
+async fn open_database(config: &Config) -> Result<PgPool> {
+    let database = &config.database;
+    Ok(db::connect(&database.url, database.max_connections).await?)
 }
 
 async fn handle_admin_command(command: AdminCommands) -> Result<()> {
-    let storage = open_storage(&Config::from_env()?).await?;
+    let db = open_database(&Config::from_env()?).await?;
 
     match command {
         AdminCommands::Promote {
             user_id,
             auth_method,
         } => {
-            storage.promote_to_admin(&user_id, &auth_method).await?;
+            db::users::promote(&db, &user_id, &auth_method).await?;
             println!(
                 "✓ Promoted user '{}' with auth method '{}' to admin",
                 user_id, auth_method
@@ -191,7 +193,7 @@ async fn handle_admin_command(command: AdminCommands) -> Result<()> {
             user_id,
             auth_method,
         } => {
-            let demoted = storage.demote_from_admin(&user_id, &auth_method).await?;
+            let demoted = db::users::demote(&db, &user_id, &auth_method).await?;
             if demoted {
                 println!(
                     "✓ Demoted user '{}' with auth method '{}' from admin",
@@ -205,15 +207,16 @@ async fn handle_admin_command(command: AdminCommands) -> Result<()> {
             }
         }
         AdminCommands::List => {
-            let admins = storage.list_manual_admins().await?;
+            let admins = db::users::admins(&db).await?;
             if admins.is_empty() {
                 println!("No manually promoted admins found.");
             } else {
                 println!("Manually promoted admins:");
                 println!("{:<40} {:<15} Email", "User ID", "Auth Method");
                 println!("{}", "-".repeat(80));
-                for (user_id, auth_method, email) in admins {
-                    println!("{:<40} {:<15} {}", user_id, auth_method, email);
+                for user in admins {
+                    let email = user.email.as_deref().unwrap_or("N/A");
+                    println!("{:<40} {:<15} {}", user.user_id, user.auth_method, email);
                 }
             }
         }
@@ -223,7 +226,7 @@ async fn handle_admin_command(command: AdminCommands) -> Result<()> {
 }
 
 async fn handle_patch_command(command: PatchCommands) -> Result<()> {
-    let storage = open_storage(&Config::from_env()?).await?;
+    let db = open_database(&Config::from_env()?).await?;
 
     match command {
         PatchCommands::Link {
@@ -231,7 +234,7 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
             short_code,
         } => {
             // First verify the short code exists
-            let url = storage.get_authoritative(&short_code).await?;
+            let url = db::links::get(&db, &short_code).await?;
             if url.is_none() {
                 println!("✗ Short code '{}' not found", short_code);
                 return Ok(());
@@ -241,7 +244,7 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
             println!("Current created_by: {:?}", url.created_by);
 
             // Perform the patch
-            let updated = storage.patch_created_by(&short_code, &user_id).await?;
+            let updated = db::links::give(&db, &short_code, &user_id).await?;
             if updated {
                 println!(
                     "✓ Updated created_by for short code '{}' to '{}'",
@@ -260,7 +263,7 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
             println!("Checking for malformed entries...");
 
             // Count malformed entries before patching
-            let count = storage.patch_all_malformed_created_by(&user_id).await?;
+            let count = db::links::give_unowned(&db, &user_id).await?;
 
             if count > 0 {
                 println!(
@@ -277,7 +280,7 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
 }
 
 async fn handle_user_command(command: UserCommands) -> Result<()> {
-    let storage = open_storage(&Config::from_env()?).await?;
+    let db = open_database(&Config::from_env()?).await?;
 
     match command {
         UserCommands::List { limit, page } => {
@@ -291,7 +294,7 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
             }
 
             let offset = (page - 1) * limit;
-            let users = storage.list_all_users(limit, offset).await?;
+            let users = db::users::page(&db, limit, offset).await?;
 
             if users.is_empty() {
                 if page == 1 {
@@ -306,11 +309,13 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                     "User ID", "Auth Method", "Email"
                 );
                 println!("{}", "-".repeat(127));
-                for (user_id, auth_method, email, created_at) in users {
-                    let datetime = format_time(created_at);
+                for SeenUser { user, created_at } in users {
                     println!(
                         "{:<40} {:<15} {:<40} {}",
-                        user_id, auth_method, email, datetime
+                        user.user_id,
+                        user.auth_method,
+                        user.email.as_deref().unwrap_or("N/A"),
+                        format_time(created_at)
                     );
                 }
                 println!();
@@ -318,15 +323,16 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
             }
         }
         UserCommands::ListAdmins => {
-            let admins = storage.list_manual_admins().await?;
+            let admins = db::users::admins(&db).await?;
             if admins.is_empty() {
                 println!("No manually promoted admins found.");
             } else {
                 println!("Manually promoted admins:");
                 println!("{:<40} {:<15} Email", "User ID", "Auth Method");
                 println!("{}", "-".repeat(80));
-                for (user_id, auth_method, email) in admins {
-                    println!("{:<40} {:<15} {}", user_id, auth_method, email);
+                for user in admins {
+                    let email = user.email.as_deref().unwrap_or("N/A");
+                    println!("{:<40} {:<15} {}", user.user_id, user.auth_method, email);
                 }
             }
         }
@@ -345,7 +351,7 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
             }
 
             let offset = (page - 1) * limit;
-            let links = storage.list_user_links(&user_id, limit, offset).await?;
+            let links = db::links::page_of(&db, &user_id, limit, offset).await?;
 
             if links.is_empty() {
                 if page == 1 {
@@ -392,7 +398,7 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
             println!("   Note: Cached links will remain active until instance restart.");
             println!();
 
-            let count = storage.bulk_deactivate_user_links(&user_id).await?;
+            let count = db::links::set_all_active(&db, &user_id, false).await?;
 
             if count > 0 {
                 println!("✓ Deactivated {} link(s) for user '{}'", count, user_id);
@@ -408,7 +414,7 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
             println!("   Note: Links will become active in cache after instance restart.");
             println!();
 
-            let count = storage.bulk_reactivate_user_links(&user_id).await?;
+            let count = db::links::set_all_active(&db, &user_id, true).await?;
 
             if count > 0 {
                 println!("✓ Reactivated {} link(s) for user '{}'", count, user_id);
@@ -422,7 +428,7 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
 }
 
 async fn handle_analytics_command(command: AnalyticsCommands) -> Result<()> {
-    let storage = open_storage(&Config::from_env()?).await?;
+    let db = open_database(&Config::from_env()?).await?;
 
     match command {
         AnalyticsCommands::Prune {
@@ -436,7 +442,7 @@ async fn handle_analytics_command(command: AnalyticsCommands) -> Result<()> {
             println!("   Dimensions to drop: {:?}", drop);
             println!();
 
-            let (deleted, inserted) = storage.prune_analytics(retention_days, &drop).await?;
+            let (deleted, inserted) = db::visits::prune(&db, retention_days, &drop).await?;
 
             println!(
                 "✓ Pruned analytics: {} old entries deleted, {} aggregated entries created",
@@ -457,13 +463,12 @@ async fn run_server() -> Result<()> {
     lynx::cursor::init_cursor_hmac_key(config.pagination.cursor_hmac_secret.as_deref());
     info!("Cursor pagination HMAC key initialized");
 
-    let base_storage: Arc<dyn Storage> = Arc::new(open_storage(&config).await?);
+    let db = open_database(&config).await?;
     info!(
         max_connections = config.database.max_connections,
         "Database ready"
     );
 
-    // Wrap with cached storage for performance
     info!(
         "Initializing cache with max {} entries, {} second DB flush interval, {} ms actor flush interval, and {} actor buffer size",
         config.cache.max_entries,
@@ -471,14 +476,7 @@ async fn run_server() -> Result<()> {
         config.cache.actor_flush_interval_ms,
         config.cache.actor_buffer_size
     );
-    let cached_storage = Arc::new(CachedStorage::new(
-        base_storage,
-        config.cache.max_entries,
-        config.cache.flush_interval_secs,
-        config.cache.actor_buffer_size,
-        config.cache.actor_flush_interval_ms,
-    ));
-    let storage: Arc<dyn Storage> = Arc::clone(&cached_storage) as Arc<dyn Storage>;
+    let links = Arc::new(LinkCache::new(db.clone(), &config.cache));
 
     // Initialize auth service
     let auth_config = config.auth.clone();
@@ -519,7 +517,7 @@ async fn run_server() -> Result<()> {
     // Initialize analytics if enabled
     let mut analytics_flush_handle = None;
     let analytics_aggregator = if config.analytics.enabled {
-        use lynx::analytics::{AnalyticsAggregator, AnalyticsRollup, GeoIpService};
+        use lynx::analytics::{AnalyticsAggregator, AnalyticsKey, AnalyticsValue, GeoIpService};
 
         info!("📊 Analytics enabled");
 
@@ -547,58 +545,17 @@ async fn run_server() -> Result<()> {
 
         let aggregator = Arc::new(AnalyticsAggregator::new());
 
-        // Start optimized flush task with GeoIP service (if available)
-        let storage_clone = Arc::clone(&storage);
-        let flush_handle = if let Some(ref geoip_svc) = geoip {
-            // OPTIMIZED PATH: Use deferred GeoIP lookups
-            let geoip_clone = Arc::clone(geoip_svc);
-            aggregator.start_flush_task_with_geoip(
-                config.analytics.flush_interval_secs,
-                geoip_clone,
-                move |entries| {
-                    let storage = Arc::clone(&storage_clone);
-                    Box::pin(async move {
-                        if entries.is_empty() {
-                            return Ok(());
-                        }
-
-                        // Convert entries to storage format
-                        let records: Vec<AnalyticsRollup> = entries
-                            .into_iter()
-                            .map(|(key, value)| AnalyticsRollup::from_aggregate(key, value))
-                            .collect();
-
-                        // Batch insert to storage
-                        storage.upsert_analytics_batch(records).await?;
-                        tracing::debug!("Successfully flushed analytics to storage");
-                        Ok(())
-                    })
-                },
-            )
-        } else {
-            // FALLBACK: No GeoIP service available, use basic flush task
-            aggregator.start_flush_task_with_storage(
-                config.analytics.flush_interval_secs,
-                move |entries| {
-                    let storage = Arc::clone(&storage_clone);
-                    Box::pin(async move {
-                        if entries.is_empty() {
-                            return Ok(());
-                        }
-
-                        // Convert entries to storage format
-                        let records: Vec<AnalyticsRollup> = entries
-                            .into_iter()
-                            .map(|(key, value)| AnalyticsRollup::from_aggregate(key, value))
-                            .collect();
-
-                        // Batch insert to storage
-                        storage.upsert_analytics_batch(records).await?;
-                        tracing::debug!("Successfully flushed analytics to storage");
-                        Ok(())
-                    })
-                },
-            )
+        let save = {
+            let db = db.clone();
+            move |visits: Vec<(AnalyticsKey, AnalyticsValue)>| -> Pin<Box<dyn Future<Output = Result<()>> + Send>> {
+                let db = db.clone();
+                Box::pin(async move { Ok(db::visits::add(&db, &visits).await?) })
+            }
+        };
+        let flush_every = config.analytics.flush_interval_secs;
+        let flush_handle = match geoip {
+            Some(geoip) => aggregator.start_flush_task_with_geoip(flush_every, geoip, save),
+            None => aggregator.start_flush_task_with_storage(flush_every, save),
         };
         analytics_flush_handle = Some(flush_handle);
 
@@ -626,7 +583,8 @@ async fn run_server() -> Result<()> {
     };
 
     let api_router = lynx::api::create_api_router(
-        Arc::clone(&storage),
+        db,
+        Arc::clone(&links),
         auth_service,
         Arc::clone(&config),
         analytics_aggregator.clone(),
@@ -692,7 +650,7 @@ async fn run_server() -> Result<()> {
 
     let redirect_server = lynx::redirect::RedirectServer::start(
         redirect_listener,
-        Arc::clone(&cached_storage),
+        Arc::clone(&links),
         lynx::redirect::RedirectOptions {
             status: redirect_status,
             analytics: analytics_aggregator
@@ -716,7 +674,7 @@ async fn run_server() -> Result<()> {
             tracing::error!(%error, "analytics flush task panicked during shutdown");
         }
     }
-    cached_storage.shutdown().await;
+    links.shutdown().await;
     info!("Shutdown complete");
 
     result?;
