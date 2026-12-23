@@ -2,7 +2,7 @@ import { use, useCallback, useEffect, useRef, useState, type KeyboardEvent, type
 import { Ellipsis, type LucideIcon } from "lucide-react";
 import { CloseMenu } from "./menu.ts";
 
-// px free below open menu: phone's bottom bar.
+// px kept free below open menu: phone's bottom bar.
 const BELOW = 80;
 
 const itemsIn = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
@@ -13,12 +13,11 @@ function flip(menu: HTMLDivElement | null) {
     if (bottom > innerHeight - BELOW && top > height) menu.dataset.up = "";
 }
 
-// Button that does many things. Opens below, or above near page end. `onOpen` can read ahead.
+// Opens above near page end. `onOpen` can read ahead.
 export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden />, ring = false, head, onOpen, children }: { label?: string; trigger?: ReactNode; ring?: boolean; head?: ReactNode; onOpen?: () => void; children: ReactNode }) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
-    // Focus back to button, unless it moved on.
     const close = useCallback(() => {
         if (root.current?.contains(document.activeElement)) button.current?.focus();
         setOpen(false);
@@ -66,7 +65,6 @@ export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden
     );
 }
 
-// Runs onSelect or opens href in new tab. Closes menu unless told to stay.
 export function MenuItem({ icon: Icon, href, danger = false, stay = false, onSelect, children }: { icon: LucideIcon; href?: string; danger?: boolean; stay?: boolean; onSelect?: () => void; children: ReactNode }) {
     const close = use(CloseMenu);
     const props = {

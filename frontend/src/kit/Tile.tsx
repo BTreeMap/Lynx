@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { tone, tones } from "./tone.ts";
 
-// Thing. Tone: which one. Icon: which kind, else name's first letter. No ID: plain, for row that names no thing.
+// Thing. Tone: which one. Icon: which kind, else name's first letter. No ID: no tone.
 export function Tile({ id, name = id ?? "", icon: Icon, large = false, by }: { id?: string; name?: string; icon?: LucideIcon; large?: boolean; by?: string }) {
     return (
         <span className={large ? "tile large" : "tile"} data-tone={id === undefined ? undefined : tone(id)}>

@@ -4,7 +4,6 @@ import { Check, CircleAlert } from "lucide-react";
 // Screen reader: bad interrupts, good waits, advice waits to be found.
 const ROLE = { ok: "status", warn: "note", bad: "alert" } as const;
 
-// Say what happened, then what to do.
 export function Note({ tone = "bad", id, children }: { tone?: keyof typeof ROLE; id?: string; children: ReactNode }) {
     const Icon = tone === "ok" ? Check : CircleAlert;
     return (

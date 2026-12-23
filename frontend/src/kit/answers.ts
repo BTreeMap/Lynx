@@ -1,9 +1,9 @@
 import * as time from "./times.ts";
 
-// Something server knows. Same key, same answer.
+// Same key, same answer.
 export interface Source<T> {
     readonly key: string;
-    // Fails with message for people.
+    // Rejects with text for user.
     read(signal: AbortSignal): Promise<T>;
     // Keeps from old answer what new one leaves out, such as pages read since.
     join?(before: T, now: T): T;
@@ -11,7 +11,7 @@ export interface Source<T> {
     readonly lasting?: boolean;
 }
 
-// Old value: fine to look at, not to edit. Form asks for `Fresh<T>`.
+// Old value is to look at, not to edit: form asks for `Fresh<T>`.
 export type Fresh<T> = { readonly tag: "fresh"; readonly value: T; readonly error?: undefined };
 export type Answer<T> =
     | { readonly tag: "waiting"; readonly value?: undefined; readonly error?: undefined }
@@ -21,7 +21,7 @@ export type Answer<T> =
 
 export const WAITING: Answer<never> = { tag: "waiting" };
 
-// Values kept, in this tab's memory only.
+// Values, in this tab's memory only.
 const KEPT = 100;
 // Asked this many ms before screen opens: still new. Reading ahead needs it.
 const RECENT = 3000;
@@ -30,7 +30,7 @@ const RECENT = 3000;
 let last = 0;
 const now = () => (last = Math.max(Date.now(), last + 0.001));
 
-// One value. times.ts decides, this does.
+// times.ts decides, this acts.
 class Cell<T> {
     times = time.BLANK;
     value?: T;
@@ -66,7 +66,7 @@ class Cell<T> {
         for (const redraw of [...this.screens]) redraw();
     }
 
-    // For screen opening now. Live question counts, however old: asking again on slow line only adds wait.
+    // Live question counts, however old: asking again on slow line only adds wait.
     sinceNow({ lasting }: Source<T>) {
         if (lasting) return -Infinity;
         return Math.min(now() - RECENT, time.isLive(this.times) ? this.times.live - 1 : Infinity);
@@ -77,7 +77,7 @@ class Cell<T> {
     }
 }
 
-// Sign-out drops whole map. Late answer lands where nobody looks.
+// Sign-out drops whole map: late answer lands where nobody looks.
 let cells = new Map<string, Cell<unknown>>();
 
 export function forgetAll(): void {
@@ -107,7 +107,7 @@ export function ahead(...sources: readonly Source<unknown>[]): void {
     }
 }
 
-// Answer as promise. Joins read under way.
+// Joins read under way.
 export async function get<T>(source: Source<T>): Promise<T> {
     const cell = cellOf<T>(source.key);
     const since = cell.sinceNow(source);
