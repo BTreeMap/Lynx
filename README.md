@@ -31,40 +31,44 @@ You need Docker.
 
 ```bash
 curl -O https://raw.githubusercontent.com/BTreeMap/Lynx/main/docker-compose.yml
+echo "LYNX_SERVER_SECRET=$(openssl rand -hex 32)" > .env
 docker compose up -d
 ```
 
 Open `http://localhost:8080` and paste a link. Your short link is `http://localhost:3000/` followed by its code.
 
-This first run has no sign-in, so the dashboard answers only on your own machine.
+There is no sign-in yet, so Lynx answers only on your own machine.
 
-## Before you share links
+## On your own domain
 
-Put these into a file named `.env` next to the compose file, then run `docker compose up -d` again.
+Put a reverse proxy or a tunnel with HTTPS in front of both ports, and let it reach port 3000 over HTTP/1.1. Then complete `.env` and run `docker compose up -d` again.
 
 ```bash
-REDIRECT_BASE_URL=https://go.example.com    # how your short links begin
-REDIRECT_STATUS_CODE=307                    # browsers ask again on every visit
-LYNX_SERVER_SECRET=<output of openssl rand -hex 32>
+# From the first start.
+LYNX_SERVER_SECRET=<64 hex digits>
 
-AUTH_MODE=oauth                             # or cloudflare
-OAUTH_ISSUER_URL=https://auth.example.com/realms/lynx
-OAUTH_CLIENT_ID=lynx
-OAUTH_REDIRECT_URI=https://lynx.example.com/auth/callback
+# Public address of port 3000. Your short links begin with it.
+REDIRECT_BASE_URL=https://go.example.com
+REDIRECT_STATUS_CODE=307
+
+# Sign-in to the dashboard on port 8080.
+AUTH_MODE=cloudflare
+CLOUDFLARE_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
+CLOUDFLARE_AUDIENCE=<Application Audience (AUD) tag>
 ```
 
 The status code decides what happens after you change a link. With the default, 308, a browser may remember the old destination for good, so people who followed the link before can miss the change. With 307 they always get the current one.
 
-Lynx speaks plain HTTP. Put a reverse proxy or a tunnel with HTTPS in front of both ports, and let it reach port 3000 over HTTP/1.1. Run one Lynx per database: a second one would keep sending people to old destinations.
+Run one Lynx per database: a second one would keep sending people to old destinations.
 
 Once you have signed in, make yourself an admin:
 
 ```bash
 docker compose exec lynx /lynx user list
-docker compose exec lynx /lynx admin promote <user-id> oauth
+docker compose exec lynx /lynx admin promote <user-id> cloudflare
 ```
 
-The [operations guide](docs/operations.md) covers Cloudflare Access, clicks by place, the other commands and every setting.
+The [operations guide](docs/operations.md) covers OpenID Connect, clicks by place, the other commands and every setting.
 
 ## Backups and upgrades
 

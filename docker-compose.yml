@@ -1,6 +1,24 @@
 services:
+  lynx:
+    image: ghcr.io/btreemap/lynx:${LYNX_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://lynx:lynx@postgres:5432/lynx
+      LYNX_SERVER_SECRET: ${LYNX_SERVER_SECRET:?set it in .env to the output of openssl rand -hex 32}
+    ports:
+      - 127.0.0.1:8080:8080 # dashboard and API
+      - 127.0.0.1:3000:3000 # short links, public
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
   postgres:
-    image: postgres:18-alpine3.23
+    image: postgres:18-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: lynx
       POSTGRES_PASSWORD: lynx
@@ -8,27 +26,10 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U lynx -d lynx"]
+      # -h: socket answers while database is still being set up
+      test: pg_isready -h localhost -U lynx
       interval: 5s
-      timeout: 5s
-      retries: 10
-
-  lynx:
-    image: ghcr.io/btreemap/lynx:${LYNX_IMAGE_TAG:-latest}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      DATABASE_URL: postgresql://lynx:lynx@postgres:5432/lynx
-    ports:
-      - "127.0.0.1:8080:8080"
-      - "3000:3000"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+      start_period: 1m
 
 volumes:
   pgdata:

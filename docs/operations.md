@@ -11,7 +11,7 @@ Lynx keeps links in memory and invalidates them when they change, so a redirect 
 - Lynx does not scale out. A second process on the same database would keep redirecting to old destinations after a change made through the first, so run one process per database.
 - CLI commands run in a process of their own, and the running server does not notice when one of them switches links on or off. Restart the server after such a command.
 
-Only the redirect port has to be public. Neither listener terminates TLS, so each needs a reverse proxy or a tunnel in front of it. The redirect port implements HTTP/1.0 and 1.1 but not HTTP/2, and it leaves it to the proxy to time out idle connections.
+Only the redirect port has to be public. Neither listener terminates TLS, so each needs a reverse proxy or a tunnel in front of it. The compose file publishes both ports on `127.0.0.1` only, for a proxy on the same host. The redirect port implements HTTP/1.0 and 1.1 but not HTTP/2, and it leaves it to the proxy to time out idle connections.
 
 `GET /` on the redirect port and `GET /api/health` on the management port are health checks.
 
@@ -134,11 +134,13 @@ On a PostgreSQL server that you run yourself, the role that Lynx uses must own t
 
 ## Upgrades
 
+`docker compose pull` and `docker compose up -d` install the newest image of the main branch, or the release named by `LYNX_IMAGE_TAG`.
+
 Lynx applies its schema migrations when it starts and records them in the database. An older image refuses to start on a database that a newer one has migrated, so take a backup before an upgrade: restoring it is the only way back.
 
 ## Configuration
 
-Lynx reads environment variables, and a `.env` file in its working directory if there is one.
+The compose file sets `DATABASE_URL` and passes every other variable in `.env` to Lynx. `docker compose up -d` applies a change. Without Docker, Lynx reads environment variables, and a `.env` file in its working directory if there is one.
 
 | Variable | Default | Meaning |
 |---|---|---|

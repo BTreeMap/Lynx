@@ -13,6 +13,8 @@ Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedd
 - Docs and comments state current truth only. No history: no "was", "previously", "no longer", no decision dates, no story of how code got here. Git keeps history. Exception: dated snapshots in `docs/benchmarks/` are evidence, append-only while code they measured exists.
 - Line stays only while next change needs it. Settled or stale = delete. Change = edit line in place, never append correction.
 - `docs/api.md` names every route, `docs/operations.md` every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
+- Setup = `docker-compose.yml` and `.env`, same shape in Lynx, Serval, Eider and Nuthatch. Compose file needs no edit for a setting: it sets `DATABASE_URL`, stops with a reason when required variable is missing, passes all of `.env`. README shows one finished `.env`: secret, address, sign-in, each group with one line of comment above, never beside: `docker run --env-file` takes that for value. No `.env.example`: second copy goes stale.
+- New or changed environment variable: update `src/config/mod.rs` and table in `docs/operations.md` together. Into README only if every deployment needs it.
 
 ## Principles
 
@@ -99,7 +101,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - What can be done with link = `useLinkActions`, one menu for row and page. Deactivate always asks. Reactivate, restore never ask: each undoes itself.
 - Error text from server shown as is (`extractErrorMessage`), so write API messages for user. Cause of 500 goes to log, not to user.
 - `public/favicon.svg` = only icon source. `src/face.tsx` holds same shapes; rasters from `scripts/icons.sh` (rsvg-convert, ImageMagick, run by hand). Keep all four icon links in `index.html`; `tests/publicAssets.test.ts` checks both.
-- Standalone dev: `npm run dev` (port 5173), `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env`.
+- Standalone dev: `npm run dev` (port 5173) proxies `/api` to `localhost:8080`. `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env` name other servers.
 
 ## Commands
 
