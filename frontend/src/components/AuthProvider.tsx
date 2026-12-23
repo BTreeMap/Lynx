@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useReducer } from 'react';
 import type { ReactNode } from 'react';
+import { isAxiosError } from 'axios';
 import { apiClient } from '../api';
 import {
     authReducer,
-    FALLBACK_SERVER_CONFIG,
     INITIALIZING,
     oauthClient,
     parseServerConfig,
     pendingCredential,
+    UNREACHABLE_SERVER,
 } from '../auth/model';
 import { beginAuthorizationFlow, completeAuthorizationFlow, selectBearerToken } from '../auth/oidc';
 import { clearToken, readToken, writeToken } from '../auth/tokenStore';
 import { AuthContext, type AuthContextValue } from '../contexts/AuthContext';
+
+const NO_CLIENT = 'This server has no OAuth settings. Ask the person who runs it to add them.';
 
 /**
  * Interprets the authentication machine against the network and browser storage.
@@ -39,16 +42,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             (error: unknown) => {
                 if (controller.signal.aborted) return;
                 console.error('Failed to fetch auth mode:', error);
-                // Boot into the restrictive default rather than staying on the splash
-                // screen: an unreachable probe must not become a hung app.
-                dispatch({
-                    type: 'configured',
-                    config: FALLBACK_SERVER_CONFIG,
-                    token: readToken(),
-                });
+                dispatch({ type: 'configured', config: UNREACHABLE_SERVER, token: null });
             },
         );
         return () => controller.abort();
+    }, []);
+
+    const signOut = useCallback(() => {
+        clearToken();
+        dispatch({ type: 'signedOut' });
     }, []);
 
     /*
@@ -75,25 +77,22 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             (error: unknown) => {
                 if (controller.signal.aborted) return;
                 console.error('Failed to fetch user info:', error);
-                // The credential stands even when the identity behind it cannot be read:
+                // The server no longer takes this token, so only a new sign-in helps.
+                if (isAxiosError(error) && error.response?.status === 401) signOut();
+                // Otherwise the credential stands even when the identity cannot be read:
                 // the API authorises every request on its own, so a failed probe degrades
                 // the header and the admin affordances, not access itself.
                 dispatch({ type: 'identified', user: null });
             },
         );
         return () => controller.abort();
-    }, [credentialKey]);
+    }, [credentialKey, signOut]);
 
     const client = oauthClient(state);
 
-    const signOut = useCallback(() => {
-        clearToken();
-        dispatch({ type: 'signedOut' });
-    }, []);
-
     const beginOAuthSignIn = useCallback(async () => {
         if (!client) {
-            throw new Error('OAuth is not configured on this instance.');
+            throw new Error(NO_CLIENT);
         }
         await beginAuthorizationFlow(client);
     }, [client]);
@@ -101,7 +100,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const completeOAuthSignIn = useCallback(
         async (code: string, oauthState: string) => {
             if (!client) {
-                throw new Error('OAuth is not configured on this instance.');
+                throw new Error(NO_CLIENT);
             }
             const tokenResponse = await completeAuthorizationFlow({
                 code,

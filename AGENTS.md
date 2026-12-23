@@ -76,16 +76,22 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 ## 5. Dashboard state lives in types
 
-- Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`, `components/urls/linkCollection.ts`, `urlActions.ts`, `destinationEditor.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of derivable state.
+- Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`; `components/urls/` `linkCollection.ts`, `filters.ts`, `destinations.ts`; `components/analytics/` `days.ts`, `dimensions.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of derivable state.
 - Exclusive states = `readonly` discriminated union, matched exhaustively, closed with `assertNever`. No bag of booleans.
 - Reads via `useRemoteQuery` → `RemoteData<T>`; aborts on key change. No hand-rolled loading flags.
 - HTTP only through `apiClient` (`src/api.ts`): base URL, bearer token, code encoding, typing. Never `fetch`/`axios` in components. Wire types in `src/types.ts`. Token only via `auth/tokenStore.ts`.
 - Parse untrusted input once at boundary (`parseServerConfig`, `decodeShortCodeFromApi`).
 - Tests: `x.test.ts` beside `x.ts`, node environment, pure modules only. New union variant, refused transition, parser rejection each get a case.
 - Platform APIs must be Baseline widely available. Never patch built-in prototypes.
-- Tailwind v4, CSS-first, tokens in `src/index.css`. Use semantic tokens (`bg-surface`, `text-fg`, `border-border`), not raw palette; light and dark both must work (`.dark` on `<html>`). Compose `components/ui/` primitives; merge classes with `cn()`.
-- Charts: Recharts, analytics route lazy-loaded, colors as `var(--chart-N)`.
-- Icon geometry in `components/layout/Logo.tsx` and `public/favicon.svg`; rasters from `python3 scripts/render-icons.py public` (needs Pillow, run by hand). Keep all four icon links in `index.html`; `tests/publicAssets.test.ts` checks.
+- Look and small controls = `frontend/src/kit/`, same files as in Serval and Eider (its tests differ: vitest here). Read its `README.md` before any screen work. Change there = same change in all three. App's own CSS (`src/index.css`) stays tiny: new class only when kit has none. No Tailwind, no web font, no chart library, no second icon set. Import through `#kit/` (`imports` in `package.json`).
+- Light and dark follow device. No switch.
+- Search and filters live in address (`filters.ts`), so Back, reload and bookmark keep them. Link page gets that address in router state for its back arrow.
+- User shows as email for self, first 8 characters of id for others. Full id always copyable (`UserId`, menus): admin acts on other people's links by it.
+- History entry says who replaced destination. `destinationsOf` turns it into who chose it.
+- Chart asks for hours and counts them by user's own days: server's `day` group is UTC. Aggregate `Unknown` in time group = clicks whose lookup is pending, so today.
+- What can be done with link = `useLinkActions`, one menu for row and page. Deactivate always asks. Reactivate, restore never ask: each undoes itself.
+- Error text from server shown as is (`extractErrorMessage`), so write API messages for user: what failed, then what to do. Cause of 500 goes to log, not to user.
+- `public/favicon.svg` = only icon source. `src/face.tsx` holds same shapes; rasters from `scripts/icons.sh` (rsvg-convert, ImageMagick, run by hand). Keep all four icon links in `index.html`; `tests/publicAssets.test.ts` checks both.
 - Standalone dev: `npm run dev` (port 5173), `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env`.
 
 ## Commands
@@ -124,6 +130,7 @@ GeoIP tests download MaxMind files, skip when download fails. `#[sqlx::test]` gi
 | `src/analytics/` | Client IP extraction, GeoIP, aggregator |
 | `src/cursor.rs` | Signed pagination cursors |
 | `build.rs` | Code-length table, frontend build |
+| `frontend/src/kit/` | Look shared with Serval and Eider |
 | `frontend/src/` | Dashboard |
 | `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (pprof) |
 | `benches/` | Divan microbenchmarks |

@@ -1,24 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ShortenedUrl } from '../../types';
 import { extractErrorMessage } from '../../utils/errorHandling';
-import { ALL_LINKS } from './linkCollection';
+import { NO_FILTERS } from './filters';
 import { fetchLinkPage } from './useLinkCollection';
 
 /**
  * Export every link the caller can see as JSON.
  *
- * Deliberately independent of what the dashboard is currently showing: an export is of
- * the whole collection, not of the current search or of however far the user happened
- * to have paged. Pages are drained as fast as the server answers — unlike "Load all",
- * this is a single user-initiated download rather than a background fill, and there is
- * nothing on screen for it to pace against.
+ * An export is of the whole collection, not of the current search or of however far the
+ * user happened to have paged.
  */
 const collectAllLinks = async (signal: AbortSignal): Promise<readonly ShortenedUrl[]> => {
     const pages: ShortenedUrl[] = [];
     let cursor: string | null = null;
 
     do {
-        const page = await fetchLinkPage(ALL_LINKS, cursor, signal);
+        const page = await fetchLinkPage(NO_FILTERS, cursor, signal);
         pages.push(...page.items);
         cursor = page.nextCursor;
     } while (cursor !== null && !signal.aborted);
@@ -72,7 +69,7 @@ export const useLinkExport = (): LinkExport => {
             })
             .catch((cause: unknown) => {
                 if (controller.signal.aborted) return;
-                setError(extractErrorMessage(cause, 'Failed to export URLs'));
+                setError(extractErrorMessage(cause, 'Lynx could not export your links. Try again.'));
             })
             .finally(() => {
                 controllerRef.current = null;
