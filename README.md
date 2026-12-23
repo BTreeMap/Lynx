@@ -71,7 +71,7 @@ CLOUDFLARE_AUDIENCE=<Application Audience (AUD) tag>
 
 Create a self-hosted Access application for the hostname that serves port 8080, and copy its AUD tag from the application's settings. Cloudflare signs each request it lets through, and Lynx verifies that signature, so a request that reaches the port without passing through Access is refused.
 
-Lynx knows a person by the `sub` claim alone. It never stores an email address. If your database still holds some, Lynx erases them when it starts; backups you made before keep them.
+Lynx knows a person by the `sub` claim alone. The dashboard shows you the email address in your token, and Lynx never stores it. If your database still holds some, Lynx erases them when it starts; backups you made before keep them.
 
 ### Admins
 

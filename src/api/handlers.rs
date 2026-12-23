@@ -508,6 +508,8 @@ pub async fn health_check() -> Json<SuccessResponse> {
 #[derive(Serialize)]
 pub struct UserInfo {
     pub user_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub is_admin: bool,
 }
 
@@ -526,7 +528,11 @@ pub async fn get_user_info(
         }
     }
 
-    Json(UserInfo { user_id, is_admin })
+    Json(UserInfo {
+        user_id,
+        email: claims.as_ref().and_then(AuthClaims::email),
+        is_admin,
+    })
 }
 
 #[derive(Serialize)]
