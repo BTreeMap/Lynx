@@ -64,7 +64,6 @@ pub struct Config {
     pub redirect_addr: SocketAddr,
     pub redirect_base_url: String,
     pub auth: AuthConfig,
-    pub frontend: FrontendConfig,
     pub cache: CacheConfig,
     pub pagination: PaginationConfig,
     #[serde(default = "Config::default_short_code_max_length")]
@@ -172,12 +171,6 @@ pub struct CloudflareConfig {
     pub audience: String,
     #[serde(default = "CloudflareConfig::default_cache_ttl_secs")]
     pub certs_cache_ttl_secs: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FrontendConfig {
-    /// None: embedded page.
-    pub static_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -384,8 +377,6 @@ impl Config {
             None
         };
 
-        let frontend_static_dir = std::env::var("FRONTEND_STATIC_DIR").ok();
-
         let cursor_hmac_secret = std::env::var("LYNX_SERVER_SECRET")
             .ok()
             .filter(|secret| !secret.is_empty());
@@ -472,9 +463,6 @@ impl Config {
                 mode: auth_mode,
                 oauth,
                 cloudflare,
-            },
-            frontend: FrontendConfig {
-                static_dir: frontend_static_dir,
             },
             cache: CacheConfig {
                 max_entries: cache_max_entries,

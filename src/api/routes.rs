@@ -5,7 +5,6 @@ use axum::{
 };
 use sqlx::PgPool;
 use std::sync::Arc;
-use tower_http::cors::{Any, CorsLayer};
 
 use crate::auth::{auth_middleware, AuthService};
 use crate::cache::LinkCache;
@@ -25,18 +24,12 @@ pub fn create_api_router(
     config: Arc<Config>,
     analytics_aggregator: Option<Arc<crate::analytics::AnalyticsAggregator>>,
 ) -> Router {
-    let frontend_config = config.frontend.clone();
     let state = Arc::new(AppState {
         db: db.clone(),
         links: Arc::clone(&links),
         config,
         crowded: false.into(),
     });
-
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
 
     let auth_service_clone1 = Arc::clone(&auth_service);
     let protected_routes = Router::new()
@@ -75,11 +68,9 @@ pub fn create_api_router(
         .route("/auth/mode", get(get_auth_mode))
         .merge(protected_routes)
         .merge(analytics_routes)
-        .with_state(Arc::clone(&state))
-        .layer(cors);
+        .with_state(Arc::clone(&state));
 
-    let static_dir = frontend_config.static_dir.clone();
     Router::new()
         .nest("/api", api_routes)
-        .fallback(move |uri| serve_static(uri, static_dir.clone()))
+        .fallback(serve_static)
 }

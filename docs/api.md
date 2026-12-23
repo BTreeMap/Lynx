@@ -6,7 +6,7 @@ The management port (8080) offers a JSON API to create, change and measure links
 
 Every endpoint except `/api/health` and `/api/auth/mode` needs the credential of the configured `AUTH_MODE`. With `oauth`, send the token as `Authorization: Bearer <token>`.
 
-The API allows calls from any origin (`Access-Control-Allow-Origin: *`) and relies on the credential for protection. With `AUTH_MODE=none` there is no credential, so any web page that is open in a browser that can reach the port can call the API.
+The API sends no CORS headers, so only pages from its own origin, such as the dashboard, can call it from a browser. Other clients are not restricted.
 
 Requests and responses are JSON, and times are Unix seconds. An error has the form `{"error": "<message>"}`, except that a body Lynx cannot decode is refused with a message in plain text.
 

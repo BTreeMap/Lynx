@@ -179,4 +179,4 @@ The compose file sets `DATABASE_URL` and passes every other variable in `.env` t
 | `CACHE_FLUSH_INTERVAL_SECS` | `5` | Interval between writes of clicks |
 | `ACTOR_BUFFER_SIZE` | `1000000` | Capacity of the click queue, in messages |
 | `ACTOR_FLUSH_INTERVAL_MS` | `100` | Interval at which cores hand over clicks. The counts in the API trail by up to twice this |
-| `FRONTEND_STATIC_DIR` | none | Serve the dashboard from this directory instead of the embedded one |
+| `RUST_LOG` | `info` | Log filter |

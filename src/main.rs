@@ -568,12 +568,6 @@ async fn run_server() -> Result<()> {
     let redirect_status: axum::http::StatusCode = config.redirect_status.into();
     info!("🔀 Redirect status code: {}", redirect_status.as_u16());
 
-    if let Some(ref static_dir) = config.frontend.static_dir {
-        info!("🎨 Serving frontend from directory: {}", static_dir);
-    } else {
-        info!("🎨 Serving embedded frontend");
-    }
-
     let api_addr = config.api_addr;
     let api_listener = tokio::net::TcpListener::bind(api_addr)
         .await
