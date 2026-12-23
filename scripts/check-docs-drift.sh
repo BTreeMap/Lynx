@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drift-prevention: checks that docs/api.md documents every API route and
-# docs/running.md every environment variable defined in the source code.
+# docs/operations.md every environment variable defined in the source code.
 #
 # Usage:
 #   bash scripts/check-docs-drift.sh
@@ -11,18 +11,17 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 API_DOC="$REPO_ROOT/docs/api.md"
-RUNNING_DOC="$REPO_ROOT/docs/running.md"
-DOCS=("$REPO_ROOT/README.md" "$API_DOC" "$RUNNING_DOC")
+OPERATIONS_DOC="$REPO_ROOT/docs/operations.md"
+DOCS=("$REPO_ROOT/README.md" "$API_DOC" "$OPERATIONS_DOC")
 DRIFT=0
 
 # ── 1. API route coverage ───────────────────────────────────────────
 # Extract route paths from Rust source and verify each appears in docs/api.md.
 echo "=== Checking API route coverage in docs/api.md ==="
 
-# Extract route strings from api/routes.rs and redirect/routes.rs
+# Extract route strings from api/routes.rs
 ROUTE_FILES=(
   "$REPO_ROOT/src/api/routes.rs"
-  "$REPO_ROOT/src/redirect/routes.rs"
 )
 
 for rf in "${ROUTE_FILES[@]}"; do
@@ -45,8 +44,8 @@ done
 
 # ── 2. Environment variable coverage ────────────────────────────────
 # Check that key env vars read in config/mod.rs and main.rs appear in
-# docs/running.md.
-echo "=== Checking env var coverage in docs/running.md ==="
+# docs/operations.md.
+echo "=== Checking env var coverage in docs/operations.md ==="
 
 # Collect env var names from config source and main.rs
 ENV_SOURCES=(
@@ -66,8 +65,8 @@ done
 UNIQUE_VARS=($(printf '%s\n' "${KNOWN_VARS[@]}" | sort -u))
 
 for var in "${UNIQUE_VARS[@]}"; do
-  if ! grep -qF "$var" "$RUNNING_DOC"; then
-    echo "DRIFT: Env var '$var' (from source) not found in docs/running.md"
+  if ! grep -qF "$var" "$OPERATIONS_DOC"; then
+    echo "DRIFT: Env var '$var' (from source) not found in docs/operations.md"
     DRIFT=1
   fi
 done

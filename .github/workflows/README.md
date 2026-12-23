@@ -5,7 +5,7 @@
 | `pr-quality-gate.yml` | Pull requests to `main`, or by hand | Format and lint; tests on PostgreSQL 16 and 18; build the amd64 image; external harness against it |
 | `docker-publish.yml` | Push to `main`, and daily at 04:00 and 16:00 UTC | Build the amd64 and arm64 images and publish them to GHCR |
 | `integration-tests.yml` | After `docker-publish.yml`, or by hand | External harness against the published image |
-| `performance-benchmark.yml` | After `docker-publish.yml`, or by hand | Load benchmarks and flamegraphs; see [docs/MEASURING.md](../../docs/MEASURING.md) |
+| `performance-benchmark.yml` | After `docker-publish.yml`, or by hand | Load benchmarks and flamegraphs; see [docs/measurement.md](../../docs/measurement.md) |
 | `build-binaries.yml` | Push to `main` | Build Linux binaries (amd64, arm64), kept as artifacts for 30 days |
 | `release.yml` | A published GitHub release | Attach the same binaries to the release; publish release images |
 | `sync-skills.yml` | Daily at 04:23 and 16:23 UTC, or by hand | Commit the newest BTreeMap/SKILLs revision to the `.github/skills` submodule on `main` |

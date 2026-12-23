@@ -9,8 +9,8 @@ All tests are Rust. Shell appears only to start a container or check the docs; i
 | `*_api_integration`, `analytics_*` | Management API, analytics recording and queries | `cargo test` |
 | `upgrade` | A database from before migrations: same schema as a new one afterwards, and nothing lost | `cargo test` |
 | `external_harness` | A running Lynx over HTTP, including restart | Ignored; needs a running service |
-| `benchmark_harness` | Load benchmarks | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |
-| `performance_harness` | CPU flamegraphs | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |
+| `benchmark_harness` | Load benchmarks | Ignored; see [docs/measurement.md](../docs/measurement.md) |
+| `performance_harness` | CPU flamegraphs | Ignored; see [docs/measurement.md](../docs/measurement.md) |
 
 The tests need PostgreSQL 16 or later. `DATABASE_URL` names any database whose user may create others: each test that stores something gets a migrated database of its own, which is dropped when the test passes and kept when it fails.
 
@@ -53,4 +53,4 @@ cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
 
 - The PR quality gate runs the unit and integration tests on PostgreSQL 16 and 18, builds the image, and runs the external harness against it, with analytics on, a read-only file system and no capabilities.
 - After each image is published to GHCR, the integration workflow runs the external harness against that image.
-- The performance workflow runs the load benchmarks and flamegraphs; see [docs/MEASURING.md](../docs/MEASURING.md).
+- The performance workflow runs the load benchmarks and flamegraphs; see [docs/measurement.md](../docs/measurement.md).

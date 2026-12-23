@@ -6,8 +6,8 @@ A self-hosted URL shortener. You can change where a link goes after you have sha
 
 <p>
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/dark.webp">
-  <img src="docs/light.webp" width="820" alt="Two screens of the dashboard: a list of short links with their clicks, and one link with a chart of clicks and the countries they came from">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screens-dark.webp">
+  <img src="docs/screens-light.webp" width="820" alt="Two screens of the dashboard: a list of short links with their clicks, and one link with a chart of clicks and the countries they came from">
 </picture>
 </p>
 
@@ -64,11 +64,11 @@ docker compose exec lynx /lynx user list
 docker compose exec lynx /lynx admin promote <user-id> oauth
 ```
 
-[Running Lynx](docs/running.md) covers Cloudflare Access, clicks by place, the other commands and every setting.
+The [operations guide](docs/operations.md) covers Cloudflare Access, clicks by place, the other commands and every setting.
 
 ## Backups and upgrades
 
-Back up the PostgreSQL database. Everything Lynx knows is in it. [Running Lynx](docs/running.md#backups) has the commands.
+Back up the PostgreSQL database. Everything Lynx knows is in it. The [operations guide](docs/operations.md#backup-and-recovery) has the commands.
 
 To upgrade, run `docker compose pull` and `docker compose up -d`. Lynx updates its tables when it starts. The compose file runs `latest`, the newest version on the main branch and the one this page describes. To stay on a [release](https://github.com/BTreeMap/Lynx/releases), set `LYNX_IMAGE_TAG` in `.env` and follow the README of that release, because its settings may differ.
 
@@ -76,6 +76,6 @@ Clicks are written every few seconds. `docker stop` lets Lynx write the last one
 
 ## Contributing
 
-[AGENTS.md](AGENTS.md) has the build commands and the rules every change follows. [docs/PERFORMANCE.md](docs/PERFORMANCE.md) explains how a redirect stays cheap.
+[AGENTS.md](AGENTS.md) has the build commands and the rules every change follows. [docs/performance.md](docs/performance.md) explains the design of the redirect path.
 
 MIT licensed. Lynx has three siblings: [Serval](https://github.com/BTreeMap/Serval) serves text from stable URLs, [Eider](https://github.com/BTreeMap/Eider) keeps a list of your DuckDuckGo aliases, and [Nuthatch](https://github.com/BTreeMap/Nuthatch) is a server for the Bitwarden apps.
