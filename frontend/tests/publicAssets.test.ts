@@ -93,3 +93,14 @@ describe('index.html', () => {
         }
     });
 });
+
+it('the drawn face is the icon', () => {
+    const face = readFileSync(fileURLToPath(new URL('../src/face.tsx', import.meta.url)), 'utf8');
+    const icon = read('favicon.svg');
+    const paths = [...face.matchAll(/ d="([^"]+)"/g)].map(([, d]) => d);
+    const eyes = [...face.matchAll(/\[([\d.]+), ([\d.]+)\]/g)];
+    expect(paths.length).toBeGreaterThan(0);
+    expect(eyes).toHaveLength(2);
+    for (const d of paths) expect(icon).toContain(`d="${d}"`);
+    for (const [, x, y] of eyes) expect(icon).toContain(`cx="${x}" cy="${y}"`);
+});

@@ -45,6 +45,8 @@ export interface UrlHistoryEntry {
 
 export interface UserInfo {
     readonly user_id: string | null;
+    /** Read from the sign-in each time, for display only. The ID is what identifies a user. */
+    readonly email?: string;
     readonly is_admin: boolean;
 }
 

@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Button } from '#kit/Button.tsx';
+import { Gate } from '#kit/Gate.tsx';
+import { Note } from '#kit/Note.tsx';
 import { authMode } from '../auth/model';
-import { assertNever } from '../lib/assertNever';
+import { lynx } from '../face';
 import { useAuth } from '../hooks/useAuth';
-import { Logo } from './layout/Logo';
-import { Spinner } from './ui/Spinner';
+import { assertNever } from '../lib/assertNever';
 
 /**
  * What the identity provider sent back, parsed out of the query string before anything
@@ -32,7 +34,7 @@ type ExchangePhase =
     | { readonly tag: 'exchanging' }
     | { readonly tag: 'failed'; readonly message: string };
 
-const OAuthCallback: React.FC = () => {
+export const OAuthCallback = () => {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
     const { state: auth, completeOAuthSignIn } = useAuth();
@@ -64,7 +66,7 @@ const OAuthCallback: React.FC = () => {
                 setPhase({
                     tag: 'failed',
                     message:
-                        error instanceof Error ? error.message : 'Failed to complete OAuth login.',
+                        error instanceof Error ? error.message : 'The sign-in did not finish. Try again.',
                 });
             },
         );
@@ -82,7 +84,7 @@ const OAuthCallback: React.FC = () => {
             case 'denied':
                 return callback.message;
             case 'malformed':
-                return 'Missing OAuth callback parameters.';
+                return 'The identity provider sent back an incomplete answer. Sign in again.';
             case 'granted':
                 return phase.tag === 'failed' ? phase.message : null;
             default:
@@ -91,21 +93,11 @@ const OAuthCallback: React.FC = () => {
     })();
 
     return (
-        <div className="flex min-h-screen flex-col items-center justify-center gap-6 px-6 text-center">
-            <Logo asLink={false} />
-            {failure ? (
-                <div className="max-w-md space-y-3">
-                    <h1 className="text-xl font-semibold text-fg">Sign-in failed</h1>
-                    <p className="text-sm text-danger">{failure}</p>
-                </div>
-            ) : (
-                <div className="flex items-center gap-2 text-sm text-fg-muted">
-                    <Spinner />
-                    Completing sign-in…
-                </div>
-            )}
-        </div>
+        <Gate face={lynx}>
+            <Button kind="main" busy={failure === null} onClick={() => navigate('/', { replace: true })}>
+                {failure === null ? 'Signing in' : 'Try again'}
+            </Button>
+            {failure !== null && <Note>{failure}</Note>}
+        </Gate>
     );
 };
-
-export default OAuthCallback;

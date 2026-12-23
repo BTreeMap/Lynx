@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config'
 
 // Separate from `vite.config.ts` on purpose: the suite covers the framework-free
 // domain modules — reducers, parsers, selectors, codecs — so it needs neither the
-// React plugin nor the Tailwind plugin, and no DOM. Anything that requires a
+// React plugin nor a DOM. Anything that requires a
 // renderer belongs in a config that supplies one, not in this one by default.
 export default defineConfig({
   test: {

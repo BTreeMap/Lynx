@@ -1,85 +1,63 @@
 import { describe, expect, it } from 'vitest';
-import { DIMENSION_LABELS, DIMENSIONS, formatDimensionValue, toDimensionSlices } from './dimensions';
+import type { AnalyticsEntry } from '../../types';
+import { nameOf, placeOf, toGroups } from './dimensions';
 
-describe('dimension options', () => {
-    it('labels every offered dimension', () => {
-        for (const option of DIMENSIONS) {
-            expect(DIMENSION_LABELS[option.value]).toBe(option.label);
-        }
+const country = (code: string) => new Intl.DisplayNames(undefined, { type: 'region' }).of(code);
+
+describe('nameOf', () => {
+    it('names the country of a place', () => {
+        expect(nameOf('CA', 'country')).toBe(country('CA'));
+        expect(nameOf('Ontario, CA', 'region')).toBe(`Ontario, ${country('CA')}`);
+        expect(nameOf('Portland, Oregon, US', 'city')).toBe(`Portland, Oregon, ${country('US')}`);
+    });
+
+    it('says the name of a city and its region once', () => {
+        expect(nameOf('Berlin, Berlin, DE', 'city')).toBe(`Berlin, ${country('DE')}`);
+    });
+
+    it('says "Unknown" once', () => {
+        expect(nameOf('', 'country')).toBe('Unknown');
+        expect(nameOf('Unknown, Unknown, CA', 'city')).toBe(`Unknown, ${country('CA')}`);
+        expect(nameOf('Portland, Unknown, US', 'city')).toBe(`Portland, ${country('US')}`);
+        expect(nameOf('Unknown, Unknown, Unknown', 'city')).toBe('Unknown');
+    });
+
+    it('marks a network as one, and what the server dropped', () => {
+        expect(nameOf('577', 'asn')).toBe('AS577');
+        expect(nameOf('Unknown', 'asn')).toBe('Unknown');
+        expect(nameOf('<dropped>', 'asn')).toBe('Not kept');
     });
 });
 
-describe('formatDimensionValue', () => {
-    it('renders an absent value as Unknown', () => {
-        expect(formatDimensionValue('', 'country')).toBe('Unknown');
-        expect(formatDimensionValue('', 'asn')).toBe('Unknown');
-    });
-
-    it('passes a categorical value through', () => {
-        expect(formatDimensionValue('CA', 'country')).toBe('CA');
-    });
-
-    it('falls back to the raw value when a time bucket will not parse', () => {
-        expect(formatDimensionValue('not-a-timestamp', 'hour')).toBe('not-a-timestamp');
-        expect(formatDimensionValue('', 'day')).toBe('Unknown');
-    });
-
-    it('formats a time bucket as a date', () => {
-        // Locale-dependent, so this asserts only that a bucket is interpreted as seconds
-        // and reformatted rather than shown as a raw epoch.
-        const formatted = formatDimensionValue('1700000000', 'day');
-        expect(formatted).not.toBe('1700000000');
-        expect(formatted).toMatch(/2023/);
-    });
+it('placeOf names the smallest place it knows', () => {
+    const entry = { city: 'Toronto', region: 'Ontario', country_code: 'CA' } as AnalyticsEntry;
+    expect(placeOf(entry)).toBe(`Toronto, ${country('CA')}`);
+    expect(placeOf({ ...entry, city: '<dropped>' })).toBe(`Ontario, ${country('CA')}`);
+    expect(placeOf({ ...entry, city: null, region: null, country_code: null })).toBe('Unknown');
 });
 
-describe('toDimensionSlices', () => {
-    it('appends the unaccounted remainder', () => {
-        const slices = toDimensionSlices([{ dimension: 'CA', visit_count: 30 }], 100, 'country');
-        expect(slices).toEqual([
-            { key: '0:CA', label: 'CA', visits: 30, isOther: false, share: 30 },
-            { key: 'other', label: 'Other', visits: 70, isOther: true, share: 70 },
+describe('toGroups', () => {
+    const groups = (counts: readonly (readonly [string, number])[], total: number) =>
+        toGroups(counts.map(([dimension, visit_count]) => ({ dimension, visit_count })), total, 'asn');
+
+    it('adds what the largest groups leave out', () => {
+        expect(groups([['1', 40], ['2', 10]], 60)).toEqual([
+            { key: '=1', name: 'AS1', clicks: 40, length: 1 },
+            { key: '=2', name: 'AS2', clicks: 10, length: 0.25 },
+            { key: 'other', name: 'Other', clicks: 10, length: 0.25 },
         ]);
     });
 
-    it('omits the remainder when the groups account for every click', () => {
-        expect(toDimensionSlices([{ dimension: 'CA', visit_count: 100 }], 100, 'country')).toHaveLength(1);
+    it('measures against the rest when that is the largest', () => {
+        expect(groups([['1', 10]], 50).map(({ length }) => length)).toEqual([0.25, 1]);
     });
 
-    it('omits the remainder when the totals disagree in the other direction', () => {
-        // A negative difference would mean the groups and the total came from different
-        // responses; inventing a negative slice would corrupt the chart.
-        expect(toDimensionSlices([{ dimension: 'CA', visit_count: 120 }], 100, 'country')).toHaveLength(1);
+    it('adds nothing when the groups hold every click, or more', () => {
+        expect(groups([['1', 5]], 5)).toHaveLength(1);
+        expect(groups([['1', 5]], 3)).toHaveLength(1);
     });
 
-    it('reports no shares when the total is unknown', () => {
-        expect(toDimensionSlices([{ dimension: 'CA', visit_count: 3 }], 0, 'country')).toEqual([
-            { key: '0:CA', label: 'CA', visits: 3, isOther: false, share: 0 },
-        ]);
-    });
-
-    it('does not mistake a dimension named "Other" for the remainder', () => {
-        // The remainder used to be recognised by its label, so a real value of that name —
-        // a country in some datasets, and the ASN fallback — was styled as the remainder.
-        const slices = toDimensionSlices([{ dimension: 'Other', visit_count: 100 }], 100, 'country');
-        expect(slices).toHaveLength(1);
-        expect(slices[0].isOther).toBe(false);
-    });
-
-    it('gives colliding labels distinct keys', () => {
-        const slices = toDimensionSlices(
-            [
-                { dimension: '', visit_count: 1 },
-                { dimension: '', visit_count: 1 },
-            ],
-            0,
-            'city',
-        );
-        expect(slices.map((slice) => slice.label)).toEqual(['Unknown', 'Unknown']);
-        expect(new Set(slices.map((slice) => slice.key)).size).toBe(2);
-    });
-
-    it('returns nothing for an empty result', () => {
-        expect(toDimensionSlices([], 50, 'country')).toEqual([]);
+    it('has none without a group', () => {
+        expect(groups([], 50)).toEqual([]);
     });
 });
