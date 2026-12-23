@@ -107,6 +107,17 @@ pub struct PaginationConfig {
     pub cursor_hmac_secret: Option<String>,
 }
 
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            max_entries: Self::default_max_entries(),
+            flush_interval_secs: Self::default_flush_interval_secs(),
+            actor_buffer_size: Self::default_actor_buffer_size(),
+            actor_flush_interval_ms: Self::default_actor_flush_interval_ms(),
+        }
+    }
+}
+
 impl CacheConfig {
     const fn default_max_entries() -> u64 {
         500_000
@@ -127,7 +138,6 @@ impl CacheConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
-    pub backend: DatabaseBackend,
     pub url: String,
     #[serde(default = "DatabaseConfig::default_max_connections")]
     pub max_connections: u32,
@@ -137,13 +147,6 @@ impl DatabaseConfig {
     const fn default_max_connections() -> u32 {
         30
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DatabaseBackend {
-    Sqlite,
-    Postgres,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,16 +285,7 @@ impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         dotenvy::dotenv().ok();
 
-        let backend_str =
-            std::env::var("DATABASE_BACKEND").unwrap_or_else(|_| "sqlite".to_string());
-
-        let backend = match backend_str.to_lowercase().as_str() {
-            "postgres" | "postgresql" => DatabaseBackend::Postgres,
-            _ => DatabaseBackend::Sqlite,
-        };
-
-        let database_url =
-            std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://./lynx.db".to_string());
+        let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL must be set")?;
 
         let database_max_connections = std::env::var("DATABASE_MAX_CONNECTIONS")
             .ok()
@@ -413,7 +407,9 @@ impl Config {
 
         let frontend_static_dir = std::env::var("FRONTEND_STATIC_DIR").ok();
 
-        let cursor_hmac_secret = std::env::var("LYNX_SERVER_SECRET").ok();
+        let cursor_hmac_secret = std::env::var("LYNX_SERVER_SECRET")
+            .ok()
+            .filter(|secret| !secret.is_empty());
 
         let short_code_max_length = std::env::var("SHORT_CODE_MAX_LENGTH")
             .ok()
@@ -490,7 +486,6 @@ impl Config {
 
         Ok(Config {
             database: DatabaseConfig {
-                backend,
                 url: database_url,
                 max_connections: database_max_connections,
             },

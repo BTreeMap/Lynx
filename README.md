@@ -2,7 +2,7 @@
 
 A self-hosted URL shortener. The public follows links on one port, and you manage them on another, behind OpenID Connect or Cloudflare Access.
 
-A short link has two kinds of users. Anyone on the internet may follow it, while only a few people create and edit links. Lynx runs a separate HTTP server for each, so the redirect port can sit on a public domain while the management port stays on a private network or behind single sign-on. It is one binary with the dashboard built in, and it stores links in SQLite or PostgreSQL.
+A short link has two kinds of users. Anyone on the internet may follow it, while only a few people create and edit links. Lynx runs a separate HTTP server for each, so the redirect port can sit on a public domain while the management port stays on a private network or behind single sign-on. It is one binary with the dashboard built in, and it stores links in PostgreSQL.
 
 ## What you get
 
@@ -17,57 +17,17 @@ A short link has two kinds of users. Anyone on the internet may follow it, while
 ## Run it
 
 ```bash
-docker run -d --name lynx \
-  -p 8080:8080 -p 3000:3000 \
-  -v lynx:/home/lynx \
-  -e REDIRECT_BASE_URL=http://localhost:3000 \
-  ghcr.io/btreemap/lynx:stable
+curl -O https://raw.githubusercontent.com/BTreeMap/Lynx/main/docker-compose.yml
+docker compose up -d
 ```
 
-Open `http://localhost:8080`, create a link, and follow it at `http://localhost:3000/<code>`. Links are saved in a SQLite file in the `lynx` volume.
+Open `http://localhost:8080`, create a link, and follow it at `http://localhost:3000/<code>`. The [compose file](docker-compose.yml) starts Lynx and a PostgreSQL that keeps the links in a volume.
 
-This first run has no sign-in. Lynx starts with `AUTH_MODE=none`, where every request is treated as an admin. Choose a [sign-in mode](#sign-in) before anyone else can reach port 8080.
+This first run has no sign-in. Lynx starts with `AUTH_MODE=none`, where every request is treated as an admin, so the compose file opens port 8080 to your own machine only. Choose a [sign-in mode](#sign-in) before anyone else can reach it. [Settings](#configuration) go into a `.env` file next to the compose file.
 
-Image tags: `stable` is the newest release, a version such as `0.3.1` pins one release, and `latest` follows the main branch. Each [release](https://github.com/BTreeMap/Lynx/releases) also carries Linux binaries (amd64, arm64). To build from source you need Rust and Node.js; see [AGENTS.md](AGENTS.md).
+Lynx creates its tables when it starts, and a new release brings them up to date the same way. It is tested against PostgreSQL 16 and 18. If you bring your own database, its user must own it, because Lynx enables the `pg_trgm` extension for search.
 
-### With PostgreSQL
-
-```yaml
-services:
-  postgres:
-    image: postgres:18-alpine3.23
-    environment:
-      POSTGRES_USER: lynx
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: lynx
-    volumes:
-      - postgres:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U lynx"]
-      interval: 5s
-
-  lynx:
-    image: ghcr.io/btreemap/lynx:stable
-    ports:
-      - "8080:8080"
-      - "3000:3000"
-    environment:
-      DATABASE_BACKEND: postgres
-      DATABASE_URL: postgresql://lynx:${POSTGRES_PASSWORD}@postgres:5432/lynx
-      REDIRECT_BASE_URL: https://go.example.com
-      LYNX_SERVER_SECRET: ${LYNX_SERVER_SECRET}
-      AUTH_MODE: cloudflare
-      CLOUDFLARE_TEAM_DOMAIN: https://your-team.cloudflareaccess.com
-      CLOUDFLARE_AUDIENCE: ${CLOUDFLARE_AUDIENCE}
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-volumes:
-  postgres:
-```
-
-Lynx creates the tables it needs when it starts. It is tested against PostgreSQL 18. Search is faster with the `pg_trgm` extension, which Lynx enables when its database role is allowed to.
+Image tags: `latest` follows the main branch, `stable` is the newest release, and a version such as `0.3.1` pins one release. Each [release](https://github.com/BTreeMap/Lynx/releases) also carries Linux binaries (amd64, arm64). To build from source you need Rust and Node.js; see [AGENTS.md](AGENTS.md).
 
 ## Before you go public
 
@@ -111,6 +71,8 @@ CLOUDFLARE_AUDIENCE=<Application Audience (AUD) tag>
 
 Create a self-hosted Access application for the hostname that serves port 8080, and copy its AUD tag from the application's settings. Cloudflare signs each request it lets through, and Lynx verifies that signature, so a request that reaches the port without passing through Access is refused.
 
+Lynx knows a person by the `sub` claim alone. It never stores an email address. If your database still holds some, Lynx erases them when it starts; backups you made before keep them.
+
 ### Admins
 
 Admins see every link and are the only ones who can deactivate or reactivate one. Everyone else works with the links they created.
@@ -118,10 +80,10 @@ Admins see every link and are the only ones who can deactivate or reactivate one
 A person is an admin if their token says so (`"is_admin": true`, or `admin` in a `roles` or `role` claim) or if you promote them:
 
 ```bash
-docker exec lynx /lynx user list                       # ids of everyone who has signed in
-docker exec lynx /lynx admin promote <user-id> oauth   # or: cloudflare
-docker exec lynx /lynx admin demote <user-id> oauth
-docker exec lynx /lynx admin list
+docker compose exec lynx /lynx user list                      # everyone's id, and who is an admin
+docker compose exec lynx /lynx admin promote <user-id> oauth  # or: cloudflare
+docker compose exec lynx /lynx admin demote <user-id> oauth
+docker compose exec lynx /lynx admin list
 ```
 
 Four more commands help with housekeeping:
@@ -151,7 +113,7 @@ Tell Lynx where the visitor's address comes from, or every visit will appear to 
 
 `ANALYTICS_IP_ANONYMIZATION=true` drops the last octet of an IPv4 address, and all but the first 48 bits of an IPv6 address, before the lookup. Locations become coarser.
 
-To shrink old data, merge buckets older than a cutoff and forget some of their detail:
+To shrink old data, forget some of its detail (`city`, `region`, `country_code` or `asn`). Every visit keeps its hour, and rows that then say the same are merged:
 
 ```bash
 lynx analytics prune --retention-days 30 --drop city,region
@@ -159,12 +121,11 @@ lynx analytics prune --retention-days 30 --drop city,region
 
 ## Configuration
 
-Lynx reads environment variables, and a `.env` file in the working directory if there is one. The Docker image changes one default: the database is `sqlite:///home/lynx/lynx.db`.
+Lynx reads environment variables, and a `.env` file in the working directory if there is one.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DATABASE_BACKEND` | `sqlite` | `sqlite` or `postgres` |
-| `DATABASE_URL` | `sqlite://./lynx.db` | Connection string, e.g. `postgresql://user:password@host:5432/lynx` |
+| `DATABASE_URL` | required | PostgreSQL 16 or later, e.g. `postgresql://user:password@host:5432/lynx` |
 | `DATABASE_MAX_CONNECTIONS` | `30` | Connection pool size |
 | `API_ADDR` | `[::]:8080` | Where the dashboard and API listen. `[::]` is every interface, over IPv4 and IPv6; `127.0.0.1:8080` keeps them on this machine |
 | `REDIRECT_ADDR` | `[::]:3000` | Where redirects are served |

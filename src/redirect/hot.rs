@@ -1,6 +1,6 @@
 use std::hash::{BuildHasher, RandomState};
 
-use crate::storage::RedirectTarget;
+use crate::cache::RedirectTarget;
 
 /// Slots per core; a power of two.
 const SLOTS: usize = 1 << 16;
@@ -102,6 +102,19 @@ impl HotLinks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ShortenedUrl;
+
+    fn link(code: &str) -> RedirectTarget {
+        RedirectTarget::from(&ShortenedUrl {
+            id: 0,
+            short_code: code.to_owned(),
+            original_url: format!("https://example.com/{code}"),
+            created_at: 0,
+            created_by: None,
+            clicks: 0,
+            is_active: true,
+        })
+    }
 
     fn pending(hot: &mut HotLinks) -> Vec<(String, u64)> {
         let mut seen = Vec::new();
@@ -112,7 +125,7 @@ mod tests {
     #[test]
     fn a_link_is_held_only_under_the_epoch_it_was_read_in() {
         let mut hot = HotLinks::with_slots(1);
-        hot.put(RedirectTarget::for_test("a"), 7);
+        hot.put(link("a"), 7);
         assert!(hot.get("a", 7).is_some());
         assert!(hot.get("a", 8).is_none());
         assert!(hot.get("b", 7).is_none());
@@ -121,10 +134,10 @@ mod tests {
     #[test]
     fn a_displaced_link_gives_up_its_clicks() {
         let mut hot = HotLinks::with_slots(1);
-        let (index, _) = hot.put(RedirectTarget::for_test("a"), 0);
+        let (index, _) = hot.put(link("a"), 0);
         hot.click(index);
         hot.click(index);
-        let (index, displaced) = hot.put(RedirectTarget::for_test("b"), 0);
+        let (index, displaced) = hot.put(link("b"), 0);
         let (target, clicks) = displaced.expect("a had clicks");
         assert_eq!((target.short_code(), clicks), ("a", 2));
         hot.click(index);
@@ -135,9 +148,9 @@ mod tests {
     #[test]
     fn a_refreshed_link_keeps_its_clicks() {
         let mut hot = HotLinks::with_slots(1);
-        let (index, _) = hot.put(RedirectTarget::for_test("a"), 0);
+        let (index, _) = hot.put(link("a"), 0);
         hot.click(index);
-        let (index, displaced) = hot.put(RedirectTarget::for_test("a"), 1);
+        let (index, displaced) = hot.put(link("a"), 1);
         assert!(displaced.is_none());
         hot.click(index);
         assert_eq!(pending(&mut hot), [("a".to_owned(), 2)]);

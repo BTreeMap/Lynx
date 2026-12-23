@@ -44,50 +44,25 @@ jobs:
       - name: Run clippy
         run: cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments
 
-      - name: Run unit tests
-        run: cargo test
-
-  rust-integration-sqlite:
-    name: Rust Integration Tests (SQLite)
+  rust-tests:
+    name: Rust Tests (PostgreSQL ${{ matrix.postgres }})
     runs-on: ubuntu-24.04
     needs: rust-fast-gate
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Restore trusted debug Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v1-lynx-rust
-          shared-key: debug
-          cache-targets: true
-          cache-bin: false
-          save-if: false
-
-      - name: Run SQLite integration tests
-        run: DATABASE_BACKEND=sqlite cargo test --tests
-        env:
-          RUST_LOG: info
-
-  rust-integration-postgres:
-    name: Rust Integration Tests (PostgreSQL)
-    runs-on: ubuntu-24.04
-    needs: rust-fast-gate
-    permissions:
-      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - postgres: 16
+            image: postgres:16-alpine
+          - postgres: 18
+            image: postgres:18-alpine3.23
     env:
       DATABASE_URL: postgresql://lynx:lynx_password@localhost:5432/lynx
     services:
       postgres:
-        image: postgres:18-alpine3.23
+        image: ${{ matrix.image }}
         env:
           POSTGRES_USER: lynx
           POSTGRES_PASSWORD: lynx_password
@@ -118,8 +93,8 @@ jobs:
           cache-bin: false
           save-if: false
 
-      - name: Run PostgreSQL integration tests
-        run: DATABASE_BACKEND=postgres cargo test --tests
+      - name: Run unit and integration tests
+        run: cargo test
         env:
           RUST_LOG: info
 
@@ -155,71 +130,8 @@ jobs:
           path: /tmp/lynx-pr-image.tar
           retention-days: 1
 
-  e2e-sqlite:
-    name: External Harness (SQLite)
-    runs-on: ubuntu-24.04
-    needs: build-docker-image
-    permissions:
-      contents: read
-    env:
-      DATABASE_URL: sqlite:///home/lynx/lynx.db
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: lynx-pr-image
-          path: /tmp
-
-      - name: Load Docker image
-        run: docker load -i /tmp/lynx-pr-image.tar
-
-      - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Restore trusted debug Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v1-lynx-rust
-          shared-key: debug
-          cache-targets: true
-          cache-bin: false
-          save-if: false
-
-      - name: Start Lynx container
-        run: |
-          docker run --detach --name lynx \
-            --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --volume lynx-data:/home/lynx \
-            --publish 8080:8080 --publish 3000:3000 \
-            --env DATABASE_BACKEND=sqlite --env DATABASE_URL \
-            --env RUST_LOG=info \
-            --env AUTH_MODE=none \
-            --env ANALYTICS_ENABLED=true --env ANALYTICS_FLUSH_INTERVAL_SECS=1 \
-            lynx-pr:${{ github.sha }}
-
-      - name: Run typed external scenarios
-        run: cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
-        env:
-          LYNX_E2E_CONTAINER: lynx
-          LYNX_E2E_CONCURRENCY: '100'
-          LYNX_E2E_EXPECT_ANALYTICS: 'true'
-          RUST_LOG: info
-
-      - name: Collect service logs
-        if: always()
-        run: docker logs lynx || true
-
-      - name: Clean up service
-        if: always()
-        run: docker rm --force lynx || true
-
-  e2e-postgres:
-    name: External Harness (PostgreSQL)
+  e2e:
+    name: External Harness
     runs-on: ubuntu-24.04
     needs: build-docker-image
     permissions:
@@ -271,7 +183,7 @@ jobs:
         run: |
           docker run --detach --name lynx --network host \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --env DATABASE_BACKEND=postgres --env DATABASE_URL \
+            --env DATABASE_URL \
             --env RUST_LOG=info \
             --env AUTH_MODE=none \
             --env ANALYTICS_ENABLED=true --env ANALYTICS_FLUSH_INTERVAL_SECS=1 \

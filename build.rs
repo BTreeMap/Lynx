@@ -11,6 +11,8 @@ const TARGET_MAX_EXPECTED_ATTEMPTS: f64 = 4.0;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // sqlx::migrate! embeds migrations at compile time.
+    println!("cargo:rerun-if-changed=migrations");
 
     // Generate required successes lookup table
     let lower_tail = (1.0 - SUCCESS_CONFIDENCE).max(f64::EPSILON);

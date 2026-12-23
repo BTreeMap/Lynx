@@ -13,80 +13,12 @@ use axum::{
     http::{header, Request, StatusCode},
     Router,
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use lynx::api;
-use lynx::auth::AuthService;
-use lynx::config::*;
-use lynx::storage::{SqliteStorage, Storage};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use sqlx::PgPool;
+use support::{api, config, encoded};
 use tower::ServiceExt;
 
-async fn create_test_storage() -> Arc<dyn Storage> {
-    let storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    storage.init().await.unwrap();
-    Arc::new(storage)
-}
-
-fn create_test_config() -> Arc<Config> {
-    Arc::new(Config {
-        database: DatabaseConfig {
-            backend: DatabaseBackend::Sqlite,
-            url: "sqlite::memory:".to_string(),
-            max_connections: 5,
-        },
-        api_addr: ([127, 0, 0, 1], 8080).into(),
-        redirect_addr: ([127, 0, 0, 1], 3000).into(),
-        redirect_base_url: "http://localhost:3000".to_string(),
-        auth: AuthConfig {
-            mode: AuthMode::None,
-            oauth: None,
-            cloudflare: None,
-        },
-        frontend: FrontendConfig { static_dir: None },
-        cache: CacheConfig {
-            max_entries: 10000,
-            flush_interval_secs: 5,
-            actor_buffer_size: 100000,
-            actor_flush_interval_ms: 100,
-        },
-        pagination: PaginationConfig {
-            cursor_hmac_secret: None,
-        },
-        short_code_max_length: 50,
-        analytics: AnalyticsConfig {
-            enabled: false,
-            geoip_city_db_path: None,
-            geoip_asn_db_path: None,
-            ip_anonymization: false,
-            trusted_proxy_mode: TrustedProxyMode::None,
-            trusted_proxies: vec![],
-            num_trusted_proxies: None,
-            flush_interval_secs: 30,
-        },
-        redirect_status: RedirectMode::default(),
-    })
-}
-
-async fn create_test_auth_service() -> Arc<AuthService> {
-    let config = AuthConfig {
-        mode: AuthMode::None,
-        oauth: None,
-        cloudflare: None,
-    };
-    Arc::new(AuthService::new(config).await.unwrap())
-}
-
-async fn build_app() -> Router {
-    let storage = create_test_storage().await;
-    let config = create_test_config();
-    let auth_service = create_test_auth_service().await;
-    api::routes::create_api_router(storage, auth_service, config, None)
-}
-
-fn encode_short_code(code: &str) -> String {
-    URL_SAFE_NO_PAD.encode(code.as_bytes())
-}
+mod support;
 
 /// Send a JSON request and return the status plus the parsed JSON body.
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -125,12 +57,12 @@ async fn create_url(app: &Router, code: &str, url: &str) {
     assert_eq!(status, StatusCode::CREATED, "URL creation should succeed");
 }
 
-#[tokio::test]
-async fn test_update_records_history_and_changes_destination() {
-    let app = build_app().await;
+#[sqlx::test]
+async fn test_update_records_history_and_changes_destination(db: PgPool) {
+    let app = api(&db, config(), None).await;
     create_url(&app, "hist", "https://v1.example.com").await;
 
-    let encoded = encode_short_code("hist");
+    let encoded = encoded("hist");
 
     // No history before any change.
     let (status, body) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
@@ -161,11 +93,11 @@ async fn test_update_records_history_and_changes_destination() {
     assert_eq!(entries[0]["historic_url"], "https://v1.example.com");
 }
 
-#[tokio::test]
-async fn test_history_is_ordered_newest_first() {
-    let app = build_app().await;
+#[sqlx::test]
+async fn test_history_is_ordered_newest_first(db: PgPool) {
+    let app = api(&db, config(), None).await;
     create_url(&app, "multi", "https://v1.example.com").await;
-    let encoded = encode_short_code("multi");
+    let encoded = encoded("multi");
 
     for next in ["https://v2.example.com", "https://v3.example.com"] {
         let (status, _) = send(
@@ -186,10 +118,10 @@ async fn test_history_is_ordered_newest_first() {
     assert_eq!(entries[1]["historic_url"], "https://v1.example.com");
 }
 
-#[tokio::test]
-async fn test_update_missing_code_returns_404() {
-    let app = build_app().await;
-    let encoded = encode_short_code("nope");
+#[sqlx::test]
+async fn test_update_missing_code_returns_404(db: PgPool) {
+    let app = api(&db, config(), None).await;
+    let encoded = encoded("nope");
     let (status, _) = send(
         &app,
         "PATCH",
@@ -200,11 +132,11 @@ async fn test_update_missing_code_returns_404() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
-async fn test_update_empty_url_returns_400() {
-    let app = build_app().await;
+#[sqlx::test]
+async fn test_update_empty_url_returns_400(db: PgPool) {
+    let app = api(&db, config(), None).await;
     create_url(&app, "empty", "https://v1.example.com").await;
-    let encoded = encode_short_code("empty");
+    let encoded = encoded("empty");
     let (status, _) = send(
         &app,
         "PATCH",
@@ -219,9 +151,9 @@ async fn test_update_empty_url_returns_400() {
 const UNSERVABLE: &str = "https://example.com/caf\u{e9}";
 const ENCODED: &str = "https://example.com/caf%C3%A9";
 
-#[tokio::test]
-async fn test_create_refuses_a_destination_http_cannot_carry() {
-    let app = build_app().await;
+#[sqlx::test]
+async fn test_create_refuses_a_destination_http_cannot_carry(db: PgPool) {
+    let app = api(&db, config(), None).await;
     let bodies = [
         json!({ "url": UNSERVABLE, "custom_code": "raw" }),
         json!({ "url": UNSERVABLE }),
@@ -232,23 +164,17 @@ async fn test_create_refuses_a_destination_http_cannot_carry() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(error["error"].as_str().unwrap().contains("percent-encode"));
     }
-    let (status, _) = send(
-        &app,
-        "GET",
-        &format!("/api/urls/{}", encode_short_code("raw")),
-        None,
-    )
-    .await;
+    let (status, _) = send(&app, "GET", &format!("/api/urls/{}", encoded("raw")), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     create_url(&app, "encoded", ENCODED).await;
 }
 
-#[tokio::test]
-async fn test_update_refuses_a_destination_http_cannot_carry() {
-    let app = build_app().await;
+#[sqlx::test]
+async fn test_update_refuses_a_destination_http_cannot_carry(db: PgPool) {
+    let app = api(&db, config(), None).await;
     create_url(&app, "keep", ENCODED).await;
-    let encoded = encode_short_code("keep");
+    let encoded = encoded("keep");
 
     let (status, _) = send(
         &app,

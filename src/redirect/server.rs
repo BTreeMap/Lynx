@@ -18,8 +18,8 @@ use super::http::{
 };
 use crate::analytics::ip_extractor::{anonymize_ip, extract_client_ip};
 use crate::analytics::{AnalyticsAggregator, AnalyticsEvent};
+use crate::cache::{LinkCache, RedirectTarget};
 use crate::config::AnalyticsConfig;
-use crate::storage::{CachedStorage, RedirectTarget};
 
 /// Analytics events a core holds before handing them over early.
 const EVENT_BATCH: usize = 4096;
@@ -33,7 +33,7 @@ pub struct RedirectOptions {
 }
 
 struct Shared {
-    storage: Arc<CachedStorage>,
+    links: Arc<LinkCache>,
     redirect_line: &'static [u8],
     analytics: Option<(AnalyticsConfig, Arc<AnalyticsAggregator>)>,
     /// Runtime that owns the database pool; lookups that miss run there.
@@ -46,14 +46,14 @@ pub struct RedirectServer {
 }
 
 impl RedirectServer {
-    /// Starts serving. Call from the runtime that owns `storage`'s database pool.
+    /// Starts serving. Call from the runtime that owns `links`'s database pool.
     pub fn start(
         listener: TcpListener,
-        storage: Arc<CachedStorage>,
+        links: Arc<LinkCache>,
         options: RedirectOptions,
     ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
-            storage,
+            links,
             redirect_line: redirect_line(options.status),
             analytics: options.analytics,
             lookups: tokio::runtime::Handle::current(),
@@ -132,17 +132,17 @@ impl Core {
 
     fn hand_over(&self, target: &RedirectTarget, clicks: u64) {
         let code = target.short_code().to_owned();
-        if let Err(error) = self.shared.storage.buffer_click_owned(code, clicks) {
-            tracing::warn!(short_code = %error.short_code(), %error, "failed to buffer clicks");
+        if let Err(error) = self.shared.links.add_clicks(code, clicks) {
+            tracing::warn!(short_code = %error.short_code, clicks, %error, "lost clicks");
         }
     }
 
     async fn fetch(&self, code: String) -> Option<Option<RedirectTarget>> {
-        let storage = Arc::clone(&self.shared.storage);
+        let links = Arc::clone(&self.shared.links);
         let lookup = self
             .shared
             .lookups
-            .spawn(async move { storage.get_redirect(&code).await });
+            .spawn(async move { links.redirect(&code).await });
         match lookup.await {
             Ok(Ok(target)) => Some(target),
             Ok(Err(error)) => {
@@ -278,7 +278,7 @@ async fn respond(
         }
     };
     // Read before the link: a change after this point makes the copy stale.
-    let epoch = core.shared.storage.cache_epoch();
+    let epoch = core.shared.links.epoch();
     {
         let mut hot = core.hot.borrow_mut();
         if let Some((index, target)) = hot.get(&code, epoch) {
@@ -346,7 +346,7 @@ fn redirect(
         }
         let mut events = core.events.borrow_mut();
         events.push(AnalyticsEvent {
-            short_code: target.analytics_code(),
+            short_code: target.shared_code(),
             timestamp: date.second as i64,
             client_ip,
         });

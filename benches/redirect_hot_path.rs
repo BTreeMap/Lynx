@@ -3,12 +3,12 @@
 //! with a load generator as `docs/MEASURING.md` describes.
 
 use std::mem::MaybeUninit;
-use std::sync::Arc;
 
 use divan::{black_box, Bencher};
+use lynx::cache::RedirectTarget;
+use lynx::models::ShortenedUrl;
 use lynx::redirect::hot::HotLinks;
 use lynx::redirect::http::{read_request, redirect_line, write_redirect, Ask, Date, MAX_HEADERS};
-use lynx::storage::{CachedStorage, RedirectTarget, SqliteStorage, Storage};
 
 const CODE: &str = "abc12345";
 const LEAN: &[u8] = b"GET /abc12345 HTTP/1.1\r\nhost: s.example.com\r\n\r\n";
@@ -33,19 +33,14 @@ fn main() {
 }
 
 fn target() -> RedirectTarget {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let inner = Arc::new(SqliteStorage::new("sqlite::memory:", 1).await.unwrap());
-        inner.init().await.unwrap();
-        let storage = CachedStorage::new(inner, 16, 5, 16, 10);
-        storage
-            .create_with_code(CODE, "https://example.com/some/long/path/1?x=1", None)
-            .await
-            .unwrap();
-        storage.get_redirect(CODE).await.unwrap().unwrap()
+    RedirectTarget::from(&ShortenedUrl {
+        id: 1,
+        short_code: CODE.to_owned(),
+        original_url: "https://example.com/some/long/path/1?x=1".to_owned(),
+        created_at: 0,
+        created_by: None,
+        clicks: 0,
+        is_active: true,
     })
 }
 

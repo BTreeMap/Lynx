@@ -50,8 +50,8 @@ export const RecentActivityCard: React.FC<RecentActivityCardProps> = ({ code }) 
                                         </TR>
                                     </THead>
                                     <TBody>
-                                        {entries.map((entry) => (
-                                            <TR key={entry.id}>
+                                        {entries.map((entry, index) => (
+                                            <TR key={index}>
                                                 <TD className="whitespace-nowrap">
                                                     {formatTimeBucket(entry.time_bucket)}
                                                 </TD>

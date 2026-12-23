@@ -16,24 +16,21 @@ RUN rustup target add "$(uname -m)-unknown-linux-musl"
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY benches ./benches
+COPY migrations ./migrations
 COPY --from=frontend /app/frontend/dist ./frontend/dist
-# The runtime image holds a static binary, the CA roots and an empty data directory.
+# The runtime image holds only a static binary and the CA roots.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
     target="$(uname -m)-unknown-linux-musl" \
     && cargo build --release --locked --target "$target" --bin lynx \
-    && mkdir -p /rootfs/etc/ssl/certs /data \
+    && mkdir -p /rootfs/etc/ssl/certs \
     && cp "target/$target/release/lynx" /rootfs/lynx \
     && cp /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/
 
 FROM scratch
 COPY --from=backend /rootfs /
-COPY --from=backend --chown=1000:1000 /data /home/lynx
 USER 1000:1000
-WORKDIR /home/lynx
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
-    DATABASE_BACKEND=sqlite \
-    DATABASE_URL=sqlite:///home/lynx/lynx.db \
     AUTH_MODE=none
 EXPOSE 8080 3000
 ENTRYPOINT ["/lynx"]

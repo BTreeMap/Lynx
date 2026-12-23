@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedded via `rust-embed`, SQLite or PostgreSQL. Two HTTP servers in one process: management (API + dashboard, default 8080, authenticated) and redirect (default 3000, public).
+Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedded via `rust-embed`, PostgreSQL 16 or later. Two HTTP servers in one process: management (API + dashboard, default 8080, authenticated) and redirect (default 3000, public).
 
 ## Docs
 
@@ -16,19 +16,19 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 1. Stored links never break.
 2. Management port trusts only verified identity.
 3. Redirect path does no avoidable work.
-4. Both databases behave the same.
-5. Least code, least runtime.
-6. Dashboard state lives in types.
+4. Least code, least runtime.
+5. Dashboard state lives in types.
 
 ## 1. Stored links never break
 
 - Live deployments exist. Any schema or stored-format change keeps existing rows valid and readable.
-- `urls` rows never deleted. Trigger `prevent_urls_delete` (SQLite) / `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` (PostgreSQL) refuses DELETE and TRUNCATE. Keep them. Retire link = `is_active` false; redirect answers 410.
-- No migration files. Each backend's `init()` (`src/storage/sqlite.rs`, `src/storage/postgres.rs`) creates schema at every boot: must stay idempotent (`IF NOT EXISTS`, guarded `ALTER`). New column = default or backfill. Never drop or rename column holding data without copying it first.
-- Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`; SQLite adds FTS5 tables `urls_fts_code`, `urls_fts_url` kept in step by triggers. `init()` = authoritative column list.
-- Destination change = `update_url` only; writes old destination to `url_history` first. History only grows. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
-- Destination stored only if `models::location_header` accepts it (visible ASCII, tab): create, update handlers check, answer 400. Redirect cache builds `Location` with same function. Storage layer does not check; old rows may hold raw bytes, redirect answers 500 for them.
-- Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` bytes, never over `models::MAX_SHORT_CODE_BYTES` (config clamps). `CachedStorage` answers longer code as unknown before cache and database: cache counts entries, public port picks keys, so key size must stay bounded. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
+- `urls` rows never deleted. Triggers `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` refuse DELETE and TRUNCATE. `url_history` rows never change: triggers `url_history_only_grows`, `url_history_stays` refuse UPDATE too. Keep them. Retire link = `is_active` false; redirect answers 410.
+- Schema = `migrations/`, run by `sqlx::migrate!` at every start, CLI included. Schema change = new file and a check in `tests/upgrade.rs`. Never edit applied file: sqlx compares checksums, refuses to start. Never drop or rename column holding data without copying it first.
+- Tables: `urls`, `url_history`, `users`, `visits`. Search uses `pg_trgm` indexes on `urls`.
+- All SQL in `src/db/`, one module per subject, plain functions over pool. Link change goes through `LinkCache` (`src/cache/`), never straight to `db::links`: cache would serve old link. Other reads and writes call `db` directly. CLI = own process, no cache.
+- Destination change = `db::links::update` only; writes old destination to `url_history` first. History only grows. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
+- Destination stored only if `models::location_header` accepts it (visible ASCII, tab): create, update handlers check, answer 400. Redirect cache builds `Location` with same function. `db::links` does not check; old rows may hold raw bytes, redirect answers 500 for them.
+- Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` bytes, never over `models::MAX_SHORT_CODE_BYTES` (config clamps). `LinkCache` answers longer code as unknown before cache and database: cache counts entries, public port picks keys, so key size must stay bounded. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
 - Random code: length 3 up; `build.rs` precomputes table (`required_successes.in`) deciding when collisions mean move to next length.
 - Clicks buffered in memory, flushed every `CACHE_FLUSH_INTERVAL_SECS`; analytics every `ANALYTICS_FLUSH_INTERVAL_SECS`. SIGTERM/SIGINT flushes both before exit (`run_server`). Keep shutdown exact: external harness asserts click totals survive restart.
 
@@ -37,51 +37,44 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - `AuthService::authenticate` → `AuthClaims`. `oauth`: Bearer JWT, checked against JWKS, issuer, audience. `cloudflare`: `Cf-Access-Jwt-Assertion`, checked against team certs, audience. `none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`.
 - `AUTH_MODE=none` for tests and trials only. Never weaken a check to make a test pass.
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
-- Admin = claim (`is_admin`, `roles`, `role`) or row in `admin_users` (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin.
-- User id = `sub` claim. `/user/info` upserts `users`.
+- Admin = claim (`is_admin`, `roles`, `role`) or `users.promoted_at` set (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin (`visible_owner`).
+- User id = `sub` claim, only identity anywhere. `/user/info` upserts `users`. Email never stored, never logged, never in query: `users` has no column for it.
 - Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `LYNX_SERVER_SECRET`. Client never builds one.
 - Never log `DATABASE_URL`, tokens, secrets.
-- sqlx takes static SQL only. Dynamic SQL needs `AssertSqlSafe`: allowed only when every interpolated piece comes from code (enum match, constant, integer), never from request.
+- SQL text comes from code only. Query with optional parts = `QueryBuilder`: `push` takes literals or enum match, every request value goes through `push_bind`.
 
 ## 3. Redirect path does no avoidable work
 
 - Redirect port = own HTTP/1 server (`src/redirect/`), not Axum. Shared-nothing: accept task deals connections round-robin to one thread per CPU; each core owns its connections, hot table (`hot.rs`), pending clicks, pending analytics events. Model and accepted HTTP subset in `docs/PERFORMANCE.md`; change path, cache, click or analytics flow = update that file.
 - Hit on core's hot table, per request: no lock, no shared write, no allocation, no task spawn, no await. Only shared read = cache epoch. Keep it so; `benches/redirect_hot_path.rs` shows cost of each step.
 - One read buffer, one write buffer per connection. All complete requests in a read answered with one write.
-- Miss goes to `CachedStorage::get_redirect` on main runtime (Moka, no TTL, capacity `CACHE_MAX_ENTRIES`, database behind). Unknown codes never enter hot table.
-- Every write that changes link (deactivate, reactivate, update) raises code's change counter, invalidates code in Moka, then bumps cache epoch (`invalidate_cache`; bulk: `invalidate_all`). Order matters: epoch last. Do it after an error too: change may be saved. New mutation without it = stale redirects forever. Create raises counter only: hot tables hold no unknown code.
+- Miss goes to `LinkCache::redirect` on main runtime (Moka, no TTL, capacity `CACHE_MAX_ENTRIES`, database behind). Unknown codes never enter hot table.
+- Every write that changes link (deactivate, reactivate, update) raises code's change counter, invalidates code in Moka, then bumps cache epoch (`invalidate`). Order matters: epoch last. Do it after an error too: change may be saved. New mutation without it = stale redirects forever. Create raises counter only: hot tables hold no unknown code.
 - Database read can finish before a change and reach Moka after it. So every Moka entry carries counter value from before its read, and reader refuses entry older than changes it must see (`read_through`). Nothing enters Moka without stamp.
 - Handler that changes link runs save inside `api::finish`: client may leave after commit and before invalidation, and Axum then drops handler.
 - Cache is per process. Second process on same database serves stale links. CLI commands are separate processes: same limit.
-- Clicks: counted in core's slot, handed to click actor every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Never dropped: displaced link hands over before slot reused. Actor queue full = merge into shared `DashMap`, never block.
+- Clicks: counted in core's slot, handed to click counter every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Never dropped: displaced link hands over before slot reused. Counter queue full = merge into shared `DashMap`, never block.
 - Analytics event built on core from borrowed request headers; GeoIP lookup at flush, not per request.
 - Request with body, unknown method, oversized or malformed head: refuse, close when framing unsure. Never guess where next request starts.
 - No change makes any path slower. Show it by construction (new path does subset of old work: same or fewer system calls, database round trips, allocations, locks, shared writes) or by measurement in ABBA order (`docs/MEASURING.md`). Commit body says which. Crate feature that changes runtime internals (tokio `parking_lot`, allocator) counts as used: keep it unless measurement says drop.
 - Performance claim needs evidence: bench case plus ABBA same-machine runs of server CPU per redirect, analytics on and off, dated file in `docs/benchmarks/`. Method in `docs/MEASURING.md`.
 
-## 4. Both databases behave the same
-
-- All persistence through `Storage` trait (`storage/trait_def.rs`). No pool or query in handlers.
-- Schema or query change lands in `sqlite.rs` and `postgres.rs` together. Mind dialect: `?` vs `$1`, `AUTOINCREMENT` vs `BIGSERIAL`, FTS5 vs `pg_trgm` (optional; `LIKE` works without).
-- Integration tests run on both (`DATABASE_BACKEND`). Change touching storage: run both before commit.
-- CI database image: `postgres:18-alpine3.23`.
-
-## 5. Least code, least runtime
+## 4. Least code, least runtime
 
 - Runs on Linux only. No code, CI job or binary for another system.
 - First check problem exists, then simplest design. Prefer deleting to adding. One implementation per concern. Abstraction only for second real use.
 - Invalid states unrepresentable; push invariants into types. Errors via `Result`, `?`, `thiserror`; `anyhow` at boundaries. Never swallow.
 - Comments rare: only what code cannot say. No doc comments restating names.
-- New code in small single-purpose files. `storage/sqlite.rs`, `storage/postgres.rs`, `storage/cached.rs`, `analytics/aggregator.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
-- No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<dyn Storage>`) fine.
-- Image = `scratch` plus static musl `/lynx` plus CA bundle plus empty `/home/lynx` (uid 1000). No shell, no loader, no shared library. Runs read-only with no capabilities and `no-new-privileges`; external harness starts it that way. Only write path: `/home/lynx` (SQLite). New runtime file only if binary cannot run without it. Keep uid 1000 and `/home/lynx/lynx.db`: deployed SQLite volumes depend on them. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
+- New code in small single-purpose files. `analytics/aggregator.rs`, `api/handlers.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
+- No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<LinkCache>`) fine.
+- Image = `scratch` plus static musl `/lynx` plus CA bundle. No shell, no loader, no shared library. Runs as uid 1000, read-only, with no capabilities and `no-new-privileges`; external harness starts it that way. Writes no file. New runtime file only if binary cannot run without it. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
 - Binary uses mimalloc on every target (`main.rs`), Microsoft's own bindings pinned to a release tag: musl malloc holds one global lock, and all shipped artifacts share one allocator. Tests and benches link the library, so they keep system allocator.
 - Dependencies latest stable, no unused crate or feature. Test-only crate goes in `[dev-dependencies]`, never behind optional feature.
 - Current time = `clock::unix_now()`; no other clock reading code. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
 - Config = env vars only (`config/mod.rs`). New var: README table, same commit.
 - Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
 
-## 6. Dashboard state lives in types
+## 5. Dashboard state lives in types
 
 - Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`, `components/urls/linkCollection.ts`, `urlActions.ts`, `destinationEditor.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of derivable state.
 - Exclusive states = `readonly` discriminated union, matched exhaustively, closed with `assertNever`. No bag of booleans.
@@ -101,8 +94,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 cd frontend && npm ci && npm run verify          # build, lint, test
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments
-DATABASE_BACKEND=sqlite cargo test
-DATABASE_BACKEND=postgres DATABASE_URL=postgresql://lynx:lynx_password@localhost:5432/lynx cargo test --tests
+DATABASE_URL=postgresql://lynx:lynx@localhost:5432/lynx cargo test
 bash scripts/check-docs-drift.sh
 ```
 
@@ -115,7 +107,7 @@ LYNX_E2E_CONTAINER=lynx LYNX_E2E_CONCURRENCY=100 \
   cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
 ```
 
-GeoIP tests download MaxMind files, skip when download fails. Done = commands above pass, storage change checked on both databases, test added for changed behavior. CI gate: `pr-quality-gate.yml`, on pull requests to `main` or by manual dispatch.
+GeoIP tests download MaxMind files, skip when download fails. `#[sqlx::test]` gives test a migrated database of its own (`DATABASE_URL` user must be allowed to create databases). CI runs PostgreSQL 16 and 18. Done = commands above pass, test added for changed behavior. CI gate: `pr-quality-gate.yml`, on pull requests to `main` or by manual dispatch.
 
 ## Layout
 
@@ -126,7 +118,9 @@ GeoIP tests download MaxMind files, skip when download fails. Done = commands ab
 | `src/auth/` | Token validation: OIDC, Cloudflare Access, none |
 | `src/api/` | Management routes, handlers, analytics API, embedded dashboard |
 | `src/redirect/` | Redirect server: per-core connection loop, hot table, HTTP subset |
-| `src/storage/` | `Storage` trait, SQLite, PostgreSQL, cache and click actor |
+| `migrations/` | Database schema |
+| `src/db/` | Pool, migrations at start, every query |
+| `src/cache/` | Link cache in front of `db::links`, click counter |
 | `src/analytics/` | Client IP extraction, GeoIP, aggregator |
 | `src/cursor.rs` | Signed pagination cursors |
 | `build.rs` | Code-length table, frontend build |

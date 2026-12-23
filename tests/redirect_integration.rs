@@ -6,22 +6,25 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use lynx::analytics::AnalyticsAggregator;
-use lynx::config::AnalyticsConfig;
+use lynx::cache::LinkCache;
+use lynx::config::{AnalyticsConfig, CacheConfig};
 use lynx::redirect::{RedirectOptions, RedirectServer};
-use lynx::storage::{CachedStorage, SqliteStorage, Storage};
+use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 struct Harness {
-    storage: Arc<CachedStorage>,
+    links: Arc<LinkCache>,
     address: SocketAddr,
     server: RedirectServer,
 }
 
-async fn storage() -> Arc<CachedStorage> {
-    let inner = Arc::new(SqliteStorage::new("sqlite::memory:", 5).await.unwrap());
-    inner.init().await.unwrap();
-    CachedStorage::new(inner, 1_000, 5, 1_000, 10).into()
+fn cache(db: PgPool) -> Arc<LinkCache> {
+    let config = CacheConfig {
+        actor_flush_interval_ms: 10,
+        ..CacheConfig::default()
+    };
+    Arc::new(LinkCache::new(db, &config))
 }
 
 fn options() -> RedirectOptions {
@@ -33,29 +36,26 @@ fn options() -> RedirectOptions {
     }
 }
 
-async fn start_with(storage: Arc<CachedStorage>, options: RedirectOptions) -> Harness {
+async fn start_with(links: Arc<LinkCache>, options: RedirectOptions) -> Harness {
     // As deployed: an IPv6 socket that IPv4 clients reach, where there is IPv6.
     let any: [SocketAddr; 2] = [([0; 16], 0).into(), ([0; 4], 0).into()];
     let listener = TcpListener::bind(&any[..]).await.unwrap();
     let address = ([127, 0, 0, 1], listener.local_addr().unwrap().port()).into();
-    let server = RedirectServer::start(listener, Arc::clone(&storage), options).unwrap();
+    let server = RedirectServer::start(listener, Arc::clone(&links), options).unwrap();
     Harness {
-        storage,
+        links,
         address,
         server,
     }
 }
 
-async fn start() -> Harness {
-    start_with(storage().await, options()).await
+async fn start(db: PgPool) -> Harness {
+    start_with(cache(db), options()).await
 }
 
 impl Harness {
     async fn link(&self, code: &str, url: &str) {
-        self.storage
-            .create_with_code(code, url, Some("owner"))
-            .await
-            .unwrap();
+        self.links.create(code, url, Some("owner")).await.unwrap();
     }
 
     /// Sends bytes and returns everything the server answers before it closes.
@@ -77,12 +77,12 @@ impl Harness {
         .await
     }
 
-    /// Stops the server, which hands every pending click to storage, and
+    /// Stops the server, which hands every pending click to the cache, and
     /// returns the stored count.
     async fn clicks_after_shutdown(self, code: &str) -> i64 {
         self.server.shutdown().await;
-        self.storage.shutdown().await;
-        let link = self.storage.get_authoritative(code).await.unwrap();
+        self.links.shutdown().await;
+        let link = self.links.get(code).await.unwrap();
         link.unwrap().clicks
     }
 }
@@ -104,9 +104,9 @@ fn body(response: &str) -> &str {
     response.split_once("\r\n\r\n").unwrap().1
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn an_active_link_redirects_and_counts_one_click() {
-    let harness = start().await;
+#[sqlx::test]
+async fn an_active_link_redirects_and_counts_one_click(db: PgPool) {
+    let harness = start(db).await;
     harness.link("go", "https://example.com/destination").await;
 
     let response = harness.get("/go").await;
@@ -122,9 +122,9 @@ async fn an_active_link_redirects_and_counts_one_click() {
     assert_eq!(harness.clicks_after_shutdown("go").await, 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_code_is_percent_decoded_and_the_query_ignored() {
-    let harness = start().await;
+#[sqlx::test]
+async fn the_code_is_percent_decoded_and_the_query_ignored(db: PgPool) {
+    let harness = start(db).await;
     harness.link("a b", "https://example.com/space").await;
 
     let response = harness.get("/a%20b?utm=1").await;
@@ -135,9 +135,9 @@ async fn the_code_is_percent_decoded_and_the_query_ignored() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn head_gets_the_headers_without_a_body() {
-    let harness = start().await;
+#[sqlx::test]
+async fn head_gets_the_headers_without_a_body(db: PgPool) {
+    let harness = start(db).await;
     harness.link("go", "https://example.com").await;
 
     let found = harness
@@ -153,9 +153,9 @@ async fn head_gets_the_headers_without_a_body() {
     assert_eq!(body(&missing), "");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_root_path_reports_health() {
-    let harness = start().await;
+#[sqlx::test]
+async fn the_root_path_reports_health(db: PgPool) {
+    let harness = start(db).await;
 
     let response = harness.get("/").await;
 
@@ -163,9 +163,9 @@ async fn the_root_path_reports_health() {
     assert_eq!(body(&response), r#"{"status":"OK"}"#);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn an_unknown_code_is_not_found_and_stays_uncounted() {
-    let harness = start().await;
+#[sqlx::test]
+async fn an_unknown_code_is_not_found_and_stays_uncounted(db: PgPool) {
+    let harness = start(db).await;
 
     let response = harness.get("/nope").await;
 
@@ -173,11 +173,11 @@ async fn an_unknown_code_is_not_found_and_stays_uncounted() {
     assert_eq!(body(&response), "URL not found");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_deactivated_link_is_gone_and_stays_uncounted() {
-    let harness = start().await;
+#[sqlx::test]
+async fn a_deactivated_link_is_gone_and_stays_uncounted(db: PgPool) {
+    let harness = start(db).await;
     harness.link("off", "https://example.com").await;
-    harness.storage.deactivate("off").await.unwrap();
+    harness.links.set_active("off", false).await.unwrap();
 
     let response = harness.get("/off").await;
 
@@ -186,9 +186,9 @@ async fn a_deactivated_link_is_gone_and_stays_uncounted() {
     assert_eq!(harness.clicks_after_shutdown("off").await, 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn deactivation_reaches_links_every_core_already_holds() {
-    let harness = start().await;
+#[sqlx::test]
+async fn a_change_reaches_links_every_core_already_holds(db: PgPool) {
+    let harness = start(db).await;
     harness.link("one", "https://example.com/1").await;
     harness.link("many", "https://example.com/2").await;
     // Connections are dealt to cores in turn; four warm both cores twice.
@@ -197,27 +197,22 @@ async fn deactivation_reaches_links_every_core_already_holds() {
         assert!(status(&harness.get("/many").await).contains("308"));
     }
 
-    harness.storage.deactivate("one").await.unwrap();
+    harness.links.set_active("one", false).await.unwrap();
     for _ in 0..4 {
         assert_eq!(status(&harness.get("/one").await), "HTTP/1.1 410 Gone");
     }
 
-    assert_eq!(
-        harness
-            .storage
-            .bulk_deactivate_user_links("owner")
-            .await
-            .unwrap(),
-        1
-    );
+    let updated = harness.links.update("many", "https://example.com/3", None);
+    assert!(updated.await.unwrap().is_some());
     for _ in 0..4 {
-        assert_eq!(status(&harness.get("/many").await), "HTTP/1.1 410 Gone");
+        let response = harness.get("/many").await;
+        assert_eq!(header(&response, "location"), Some("https://example.com/3"));
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn pipelined_requests_are_answered_in_order() {
-    let harness = start().await;
+#[sqlx::test]
+async fn pipelined_requests_are_answered_in_order(db: PgPool) {
+    let harness = start(db).await;
     harness.link("a", "https://example.com/a").await;
     harness.link("b", "https://example.com/b").await;
 
@@ -252,15 +247,15 @@ async fn pipelined_requests_are_answered_in_order() {
         ],
         "nothing after `connection: close` is answered"
     );
-    let storage = Arc::clone(&harness.storage);
+    let links = Arc::clone(&harness.links);
     assert_eq!(harness.clicks_after_shutdown("a").await, 2);
-    let b = storage.get_authoritative("b").await.unwrap().unwrap();
+    let b = links.get("b").await.unwrap().unwrap();
     assert_eq!(b.clicks, 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_request_split_across_packets_is_answered_once_complete() {
-    let harness = start().await;
+#[sqlx::test]
+async fn a_request_split_across_packets_is_answered_once_complete(db: PgPool) {
+    let harness = start(db).await;
     harness.link("go", "https://example.com").await;
     let mut stream = TcpStream::connect(harness.address).await.unwrap();
 
@@ -275,9 +270,9 @@ async fn a_request_split_across_packets_is_answered_once_complete() {
     assert_eq!(status(&response), "HTTP/1.1 308 Permanent Redirect");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_connection_stays_open_between_requests() {
-    let harness = start().await;
+#[sqlx::test]
+async fn a_connection_stays_open_between_requests(db: PgPool) {
+    let harness = start(db).await;
     harness.link("go", "https://example.com").await;
     let mut stream = TcpStream::connect(harness.address).await.unwrap();
     let mut buffer = [0u8; 1024];
@@ -293,9 +288,9 @@ async fn a_connection_stays_open_between_requests() {
     assert_eq!(harness.clicks_after_shutdown("go").await, 3);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn requests_the_server_does_not_serve_are_refused() {
-    let harness = start().await;
+#[sqlx::test]
+async fn requests_the_server_does_not_serve_are_refused(db: PgPool) {
+    let harness = start(db).await;
     harness.link("go", "https://example.com").await;
     let oversized = format!("GET /go HTTP/1.1\r\nx: {}", "a".repeat(20_000));
     let many_headers = format!("GET /go HTTP/1.1\r\n{}\r\n", "x: 1\r\n".repeat(100));
@@ -339,9 +334,9 @@ async fn requests_the_server_does_not_serve_are_refused() {
     assert_eq!(harness.clicks_after_shutdown("go").await, 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn http_1_0_is_answered_then_closed() {
-    let harness = start().await;
+#[sqlx::test]
+async fn http_1_0_is_answered_then_closed(db: PgPool) {
+    let harness = start(db).await;
     harness.link("go", "https://example.com").await;
 
     let response = harness.exchange("GET /go HTTP/1.0\r\n\r\n").await;
@@ -350,11 +345,11 @@ async fn http_1_0_is_answered_then_closed() {
     assert_eq!(header(&response, "connection"), Some("close"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn every_configured_status_is_sent() {
-    let storage = storage().await;
-    storage
-        .create_with_code("go", "https://example.com", None)
+#[sqlx::test]
+async fn every_configured_status_is_sent(db: PgPool) {
+    let links = cache(db);
+    links
+        .create("go", "https://example.com", None)
         .await
         .unwrap();
     let cases = [
@@ -376,7 +371,7 @@ async fn every_configured_status_is_sent() {
 
     for (code, line) in cases {
         let harness = start_with(
-            Arc::clone(&storage),
+            Arc::clone(&links),
             RedirectOptions {
                 status: code,
                 ..options()
@@ -390,9 +385,9 @@ async fn every_configured_status_is_sent() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn concurrent_clicks_are_all_counted() {
-    let harness = start().await;
+#[sqlx::test]
+async fn concurrent_clicks_are_all_counted(db: PgPool) {
+    let harness = start(db).await;
     harness.link("hot", "https://example.com/hot").await;
     let address = harness.address;
 
@@ -418,9 +413,9 @@ async fn concurrent_clicks_are_all_counted() {
     assert_eq!(harness.clicks_after_shutdown("hot").await, 1_000);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn deactivating_under_load_ends_with_the_link_gone() {
-    let harness = start().await;
+#[sqlx::test]
+async fn deactivating_under_load_ends_with_the_link_gone(db: PgPool) {
+    let harness = start(db).await;
     harness.link("race", "https://example.com").await;
     let address = harness.address;
 
@@ -441,7 +436,7 @@ async fn deactivating_under_load_ends_with_the_link_gone() {
             })
         })
         .collect();
-    harness.storage.deactivate("race").await.unwrap();
+    harness.links.set_active("race", false).await.unwrap();
     for client in clients {
         client.await.unwrap();
     }
@@ -449,15 +444,15 @@ async fn deactivating_under_load_ends_with_the_link_gone() {
     assert_eq!(status(&harness.get("/race").await), "HTTP/1.1 410 Gone");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn analytics_records_one_event_per_redirect() {
+#[sqlx::test]
+async fn analytics_records_one_event_per_redirect(db: PgPool) {
     let aggregator = Arc::new(AnalyticsAggregator::new());
     let config = AnalyticsConfig {
         enabled: true,
         ..AnalyticsConfig::default()
     };
     let harness = start_with(
-        storage().await,
+        cache(db),
         RedirectOptions {
             analytics: Some((config, Arc::clone(&aggregator))),
             ..options()
@@ -466,7 +461,7 @@ async fn analytics_records_one_event_per_redirect() {
     .await;
     harness.link("seen", "https://example.com/seen").await;
     harness.link("off", "https://example.com/off").await;
-    harness.storage.deactivate("off").await.unwrap();
+    harness.links.set_active("off", false).await.unwrap();
 
     for path in ["/seen", "/seen", "/off", "/missing"] {
         harness.get(path).await;

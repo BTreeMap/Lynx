@@ -50,7 +50,7 @@ impl AuthClaims {
             .map(|s| s.to_string())
     }
 
-    /// Get user's email if available
+    /// The email the token names: never an identity, never stored.
     pub fn email(&self) -> Option<String> {
         self.0
             .get("email")

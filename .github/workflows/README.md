@@ -2,9 +2,9 @@
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `pr-quality-gate.yml` | Pull requests to `main`, or by hand | Format, lint and test; integration tests on SQLite and PostgreSQL 18; build the amd64 image; external harness against it on both databases |
+| `pr-quality-gate.yml` | Pull requests to `main`, or by hand | Format and lint; tests on PostgreSQL 16 and 18; build the amd64 image; external harness against it |
 | `docker-publish.yml` | Push to `main`, and daily at 04:00 and 16:00 UTC | Build the amd64 and arm64 images and publish them to GHCR |
-| `integration-tests.yml` | After `docker-publish.yml`, or by hand | External harness against the published image on SQLite and PostgreSQL 18 |
+| `integration-tests.yml` | After `docker-publish.yml`, or by hand | External harness against the published image |
 | `performance-benchmark.yml` | After `docker-publish.yml`, or by hand | Load benchmarks and flamegraphs; see [docs/MEASURING.md](../../docs/MEASURING.md) |
 | `build-binaries.yml` | Push to `main` | Build Linux binaries (amd64, arm64), kept as artifacts for 30 days |
 | `release.yml` | A published GitHub release | Attach the same binaries to the release; publish release images |
@@ -19,13 +19,12 @@ Every image is `ghcr.io/btreemap/lynx`, a manifest list over amd64 and arm64.
 
 ## Image contents
 
-The image is built `FROM scratch` and holds three things:
+The image is built `FROM scratch` and holds two things:
 
 - `/lynx`, a binary statically linked against musl;
-- the CA roots, for fetching the sign-in provider's signing keys;
-- `/home/lynx`, an empty directory owned by uid 1000, which the process runs as.
+- the CA roots, for fetching the sign-in provider's signing keys.
 
-It has no shell, package manager or shared library. By default Lynx keeps a SQLite database in `/home/lynx` and listens on 8080 (management) and 3000 (redirects).
+It has no shell, package manager or shared library. Lynx runs as uid 1000, writes no files, and listens on 8080 (management) and 3000 (redirects).
 
 The release binaries for Linux are built on the runners' glibc and link it dynamically. Only the image holds the static musl build.
 

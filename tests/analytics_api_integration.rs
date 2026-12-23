@@ -8,119 +8,25 @@ use axum::{
     body::Body,
     http::{header, Request, StatusCode},
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use lynx::analytics::{AnalyticsAggregator, AnalyticsGroupBy, AnalyticsRollup, IpVersion};
-use lynx::auth::AuthService;
-use lynx::config::{AuthConfig, AuthMode, Config};
-use lynx::storage::{SqliteStorage, Storage};
+use lynx::analytics::{AnalyticsAggregator, AnalyticsGroupBy};
+use lynx::db;
 use serde_json::Value;
+use sqlx::PgPool;
 use std::sync::Arc;
+use support::{api, config, encoded, link, visit};
 use tower::ServiceExt;
 
-/// Build an analytics rollup row for tests. `ip_version` is fixed to IPv4,
-/// which is what every fixture below exercises.
-fn rollup(
-    short_code: &str,
-    time_bucket: i64,
-    country_code: Option<&str>,
-    region: Option<&str>,
-    city: Option<&str>,
-    asn: Option<i64>,
-    visit_count: i64,
-) -> AnalyticsRollup {
-    AnalyticsRollup {
-        short_code: short_code.to_string(),
-        time_bucket,
-        country_code: country_code.map(str::to_string),
-        region: region.map(str::to_string),
-        city: city.map(str::to_string),
-        asn,
-        ip_version: IpVersion::V4,
-        visit_count,
-    }
-}
+mod support;
 
-/// Helper to create test storage
-async fn create_test_storage() -> Arc<dyn Storage> {
-    let storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    storage.init().await.unwrap();
-    Arc::new(storage)
-}
-
-/// Helper to create test config
-fn create_test_config() -> Arc<Config> {
-    use lynx::config::*;
-
-    Arc::new(Config {
-        database: DatabaseConfig {
-            backend: DatabaseBackend::Sqlite,
-            url: "sqlite::memory:".to_string(),
-            max_connections: 5,
-        },
-        api_addr: ([127, 0, 0, 1], 8080).into(),
-        redirect_addr: ([127, 0, 0, 1], 3000).into(),
-        redirect_base_url: "http://localhost:3000".to_string(),
-        auth: AuthConfig {
-            mode: AuthMode::None,
-            oauth: None,
-            cloudflare: None,
-        },
-        frontend: FrontendConfig { static_dir: None },
-        cache: CacheConfig {
-            max_entries: 10000,
-            flush_interval_secs: 5,
-            actor_buffer_size: 100000,
-            actor_flush_interval_ms: 100,
-        },
-        pagination: PaginationConfig {
-            cursor_hmac_secret: None,
-        },
-        short_code_max_length: 50,
-        analytics: AnalyticsConfig {
-            enabled: false,
-            geoip_city_db_path: None,
-            geoip_asn_db_path: None,
-            ip_anonymization: false,
-            trusted_proxy_mode: TrustedProxyMode::None,
-            trusted_proxies: vec![],
-            num_trusted_proxies: None,
-            flush_interval_secs: 30,
-        },
-        redirect_status: RedirectMode::default(),
-    })
-}
-
-/// Encode a short code as Base64url (no padding) for path-safe API requests.
-fn encoded_code(code: &str) -> String {
-    URL_SAFE_NO_PAD.encode(code.as_bytes())
-}
-
-/// Helper to create test auth service
-async fn create_test_auth_service() -> Arc<AuthService> {
-    let config = AuthConfig {
-        mode: AuthMode::None,
-        oauth: None,
-        cloudflare: None,
-    };
-    Arc::new(AuthService::new(config).await.unwrap())
-}
-
-#[tokio::test]
-async fn test_analytics_api_endpoint_basic() {
-    let storage = create_test_storage().await;
-    let auth_service = create_test_auth_service().await;
-    let config = create_test_config();
-
+#[sqlx::test]
+async fn test_analytics_api_endpoint_basic(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("test123", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "test123").await;
 
     // Insert some analytics data
     let time_bucket = 1698768000;
     let records = vec![
-        rollup(
+        visit(
             "test123",
             time_bucket,
             Some("US"),
@@ -129,7 +35,7 @@ async fn test_analytics_api_endpoint_basic() {
             Some(15169),
             5,
         ),
-        rollup(
+        visit(
             "test123",
             time_bucket,
             Some("GB"),
@@ -139,16 +45,16 @@ async fn test_analytics_api_endpoint_basic() {
             3,
         ),
     ];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create API router without analytics aggregator
-    let app = lynx::api::create_api_router(Arc::clone(&storage), auth_service, config, None);
+    let app = api(&db, config(), None).await;
 
     // Test GET /api/analytics/test123
     let response = app
         .oneshot(
             Request::builder()
-                .uri(format!("/api/analytics/{}", encoded_code("test123")))
+                .uri(format!("/api/analytics/{}", encoded("test123")))
                 .header(header::AUTHORIZATION, "Bearer test-token")
                 .body(Body::empty())
                 .unwrap(),
@@ -167,22 +73,15 @@ async fn test_analytics_api_endpoint_basic() {
     assert!(json["entries"].is_array());
 }
 
-#[tokio::test]
-async fn test_analytics_aggregate_api_endpoint() {
-    let storage = create_test_storage().await;
-    let auth_service = create_test_auth_service().await;
-    let config = create_test_config();
-
+#[sqlx::test]
+async fn test_analytics_aggregate_api_endpoint(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("multi", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "multi").await;
 
     // Insert analytics from multiple countries
     let time_bucket = 1698768000;
     let records = vec![
-        rollup(
+        visit(
             "multi",
             time_bucket,
             Some("US"),
@@ -191,7 +90,7 @@ async fn test_analytics_aggregate_api_endpoint() {
             Some(15169),
             10,
         ),
-        rollup(
+        visit(
             "multi",
             time_bucket,
             Some("GB"),
@@ -200,7 +99,7 @@ async fn test_analytics_aggregate_api_endpoint() {
             Some(16509),
             5,
         ),
-        rollup(
+        visit(
             "multi",
             time_bucket,
             Some("US"),
@@ -210,10 +109,10 @@ async fn test_analytics_aggregate_api_endpoint() {
             3,
         ),
     ];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create API router without analytics aggregator
-    let app = lynx::api::create_api_router(Arc::clone(&storage), auth_service, config, None);
+    let app = api(&db, config(), None).await;
 
     // Test GET /api/analytics/multi/aggregate?group_by=country
     let response = app
@@ -221,7 +120,7 @@ async fn test_analytics_aggregate_api_endpoint() {
             Request::builder()
                 .uri(format!(
                     "/api/analytics/{}/aggregate?group_by=country",
-                    encoded_code("multi")
+                    encoded("multi")
                 ))
                 .header(header::AUTHORIZATION, "Bearer test-token")
                 .body(Body::empty())
@@ -251,21 +150,14 @@ async fn test_analytics_aggregate_api_endpoint() {
     assert_eq!(gb_agg["visit_count"], 5);
 }
 
-#[tokio::test]
-async fn test_analytics_aggregate_with_aggregator_realtime() {
-    let storage = create_test_storage().await;
-    let auth_service = create_test_auth_service().await;
-    let config = create_test_config();
-
+#[sqlx::test]
+async fn test_analytics_aggregate_with_aggregator_realtime(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("realtime", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "realtime").await;
 
     // Insert some data in database
     let time_bucket = 1698768000;
-    let records = vec![rollup(
+    let records = vec![visit(
         "realtime",
         time_bucket,
         Some("US"),
@@ -274,7 +166,7 @@ async fn test_analytics_aggregate_with_aggregator_realtime() {
         Some(15169),
         10,
     )];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create aggregator and add some in-memory data
     let aggregator = Arc::new(AnalyticsAggregator::new());
@@ -302,12 +194,7 @@ async fn test_analytics_aggregate_with_aggregator_realtime() {
     }
 
     // Create API router WITH analytics aggregator
-    let app = lynx::api::create_api_router(
-        Arc::clone(&storage),
-        auth_service,
-        config,
-        Some(Arc::clone(&aggregator)),
-    );
+    let app = api(&db, config(), Some(Arc::clone(&aggregator))).await;
 
     // Test GET /api/analytics/realtime/aggregate?group_by=country
     let response = app
@@ -315,7 +202,7 @@ async fn test_analytics_aggregate_with_aggregator_realtime() {
             Request::builder()
                 .uri(format!(
                     "/api/analytics/{}/aggregate?group_by=country",
-                    encoded_code("realtime")
+                    encoded("realtime")
                 ))
                 .header(header::AUTHORIZATION, "Bearer test-token")
                 .body(Body::empty())
@@ -345,17 +232,10 @@ async fn test_analytics_aggregate_with_aggregator_realtime() {
     assert_eq!(gb_agg["visit_count"], 5);
 }
 
-#[tokio::test]
-async fn test_analytics_aggregate_with_unknown_pending_events() {
-    let storage = create_test_storage().await;
-    let auth_service = create_test_auth_service().await;
-    let config = create_test_config();
-
+#[sqlx::test]
+async fn test_analytics_aggregate_with_unknown_pending_events(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("pending", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "pending").await;
 
     // Create aggregator
     let aggregator = Arc::new(AnalyticsAggregator::new());
@@ -393,12 +273,7 @@ async fn test_analytics_aggregate_with_unknown_pending_events() {
     }
 
     // Create API router WITH analytics aggregator
-    let app = lynx::api::create_api_router(
-        Arc::clone(&storage),
-        auth_service,
-        config,
-        Some(Arc::clone(&aggregator)),
-    );
+    let app = api(&db, config(), Some(Arc::clone(&aggregator))).await;
 
     // Test GET /api/analytics/pending/aggregate?group_by=country
     let response = app
@@ -406,7 +281,7 @@ async fn test_analytics_aggregate_with_unknown_pending_events() {
             Request::builder()
                 .uri(format!(
                     "/api/analytics/{}/aggregate?group_by=country",
-                    encoded_code("pending")
+                    encoded("pending")
                 ))
                 .header(header::AUTHORIZATION, "Bearer test-token")
                 .body(Body::empty())
@@ -433,28 +308,21 @@ async fn test_analytics_aggregate_with_unknown_pending_events() {
     assert_eq!(aggregates[0]["visit_count"], 7);
 }
 
-#[tokio::test]
-async fn test_analytics_aggregate_with_time_range() {
-    let storage = create_test_storage().await;
-    let auth_service = create_test_auth_service().await;
-    let config = create_test_config();
-
+#[sqlx::test]
+async fn test_analytics_aggregate_with_time_range(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("timed", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "timed").await;
 
     // Insert records with different time buckets
     let records = vec![
-        rollup("timed", 1000, Some("US"), Some("CA"), None, None, 5),
-        rollup("timed", 2000, Some("GB"), Some("England"), None, None, 3),
-        rollup("timed", 3000, Some("US"), Some("NY"), None, None, 7),
+        visit("timed", 1000, Some("US"), Some("CA"), None, None, 5),
+        visit("timed", 2000, Some("GB"), Some("England"), None, None, 3),
+        visit("timed", 3000, Some("US"), Some("NY"), None, None, 7),
     ];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create API router
-    let app = lynx::api::create_api_router(Arc::clone(&storage), auth_service, config, None);
+    let app = api(&db, config(), None).await;
 
     // Test with time range that includes only middle record
     let response = app
@@ -462,7 +330,7 @@ async fn test_analytics_aggregate_with_time_range() {
             Request::builder()
                 .uri(format!(
                     "/api/analytics/{}/aggregate?group_by=country&start_time=1500&end_time=2500",
-                    encoded_code("timed")
+                    encoded("timed")
                 ))
                 .header(header::AUTHORIZATION, "Bearer test-token")
                 .body(Body::empty())
@@ -486,22 +354,15 @@ async fn test_analytics_aggregate_with_time_range() {
     assert_eq!(aggregates[0]["visit_count"], 3);
 }
 
-#[tokio::test]
-async fn test_analytics_aggregate_group_by_region() {
-    let storage = create_test_storage().await;
-    let auth_service = create_test_auth_service().await;
-    let config = create_test_config();
-
+#[sqlx::test]
+async fn test_analytics_aggregate_group_by_region(db: PgPool) {
     // Create a short URL
-    storage
-        .create_with_code("regions", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
+    link(&db, "regions").await;
 
     // Insert analytics with different regions
     let time_bucket = 1698768000;
     let records = vec![
-        rollup(
+        visit(
             "regions",
             time_bucket,
             Some("US"),
@@ -510,7 +371,7 @@ async fn test_analytics_aggregate_group_by_region() {
             None,
             7,
         ),
-        rollup(
+        visit(
             "regions",
             time_bucket,
             Some("US"),
@@ -519,7 +380,7 @@ async fn test_analytics_aggregate_group_by_region() {
             None,
             4,
         ),
-        rollup(
+        visit(
             "regions",
             time_bucket,
             Some("US"),
@@ -529,10 +390,10 @@ async fn test_analytics_aggregate_group_by_region() {
             2,
         ),
     ];
-    storage.upsert_analytics_batch(records).await.unwrap();
+    db::visits::add(&db, &records).await.unwrap();
 
     // Create API router
-    let app = lynx::api::create_api_router(Arc::clone(&storage), auth_service, config, None);
+    let app = api(&db, config(), None).await;
 
     // Test group by region
     let response = app
@@ -540,7 +401,7 @@ async fn test_analytics_aggregate_group_by_region() {
             Request::builder()
                 .uri(format!(
                     "/api/analytics/{}/aggregate?group_by=region",
-                    encoded_code("regions")
+                    encoded("regions")
                 ))
                 .header(header::AUTHORIZATION, "Bearer test-token")
                 .body(Body::empty())
