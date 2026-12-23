@@ -1,10 +1,9 @@
+use clap::ValueEnum;
 use sqlx::{PgPool, Postgres, QueryBuilder, Result};
 
 use crate::analytics::{
     AnalyticsAggregate, AnalyticsEntry, AnalyticsGroupBy, AnalyticsKey, AnalyticsValue,
-    DEFAULT_IP_VERSION, DROPPED_DIMENSION_MARKER,
 };
-use crate::clock::unix_now;
 
 /// Adds counted visits to what is stored. Keys must not repeat.
 pub async fn add(db: &PgPool, visits: &[(AnalyticsKey, AnalyticsValue)]) -> Result<()> {
@@ -29,14 +28,12 @@ pub async fn add(db: &PgPool, visits: &[(AnalyticsKey, AnalyticsValue)]) -> Resu
     }
 
     sqlx::query(
-        "INSERT INTO analytics (short_code, time_bucket, country_code, region, city, asn,
-                                ip_version, visit_count, created_at, updated_at)
-         SELECT batch.*, $9, $9
-         FROM UNNEST($1::text[], $2::bigint[], $3::text[], $4::text[],
-                     $5::text[], $6::bigint[], $7::integer[], $8::bigint[]) AS batch
+        "INSERT INTO visits (short_code, time_bucket, country_code, region, city, asn,
+                             ip_version, visit_count)
+         SELECT * FROM UNNEST($1::text[], $2::bigint[], $3::text[], $4::text[],
+                              $5::text[], $6::bigint[], $7::integer[], $8::bigint[])
          ON CONFLICT (short_code, time_bucket, country_code, region, city, asn, ip_version)
-         DO UPDATE SET visit_count = analytics.visit_count + EXCLUDED.visit_count,
-                       updated_at = EXCLUDED.updated_at",
+         DO UPDATE SET visit_count = visits.visit_count + EXCLUDED.visit_count",
     )
     .bind(short_codes)
     .bind(time_buckets)
@@ -46,7 +43,6 @@ pub async fn add(db: &PgPool, visits: &[(AnalyticsKey, AnalyticsValue)]) -> Resu
     .bind(asns)
     .bind(ip_versions)
     .bind(counts)
-    .bind(unix_now())
     .execute(db)
     .await?;
     Ok(())
@@ -61,7 +57,7 @@ pub struct Period {
 
 fn push_link(query: &mut QueryBuilder<Postgres>, short_code: &str, period: Period) {
     query
-        .push(" FROM analytics WHERE short_code = ")
+        .push(" FROM visits WHERE short_code = ")
         .push_bind(short_code);
     if let Some(start) = period.start {
         query.push(" AND time_bucket >= ").push_bind(start);
@@ -79,8 +75,7 @@ pub async fn recent(
     limit: i64,
 ) -> Result<Vec<AnalyticsEntry>> {
     let mut query = QueryBuilder::new(
-        "SELECT id, short_code, time_bucket, country_code, region, city, asn, ip_version,
-                visit_count, created_at, updated_at",
+        "SELECT short_code, time_bucket, country_code, region, city, asn, ip_version, visit_count",
     );
     push_link(&mut query, short_code, period);
     query
@@ -100,13 +95,11 @@ pub async fn summed(
     let dimension = match group_by {
         AnalyticsGroupBy::Country => "country_code",
         AnalyticsGroupBy::Region => {
-            "CASE WHEN region = '<dropped>' THEN region
-             ELSE CONCAT(COALESCE(region, 'Unknown'), ', ', COALESCE(country_code, 'Unknown')) END"
+            "CONCAT(COALESCE(region, 'Unknown'), ', ', COALESCE(country_code, 'Unknown'))"
         }
         AnalyticsGroupBy::City => {
-            "CASE WHEN city = '<dropped>' THEN city
-             ELSE CONCAT(COALESCE(city, 'Unknown'), ', ', COALESCE(region, 'Unknown'), ', ',
-                         COALESCE(country_code, 'Unknown')) END"
+            "CONCAT(COALESCE(city, 'Unknown'), ', ', COALESCE(region, 'Unknown'), ', ',
+                    COALESCE(country_code, 'Unknown'))"
         }
         AnalyticsGroupBy::Asn => "CAST(asn AS text)",
         AnalyticsGroupBy::Hour => "CAST(time_bucket AS text)",
@@ -125,107 +118,48 @@ pub async fn summed(
     query.build_query_as().fetch_all(db).await
 }
 
-/// Merges counts older than the retention into one hour and forgets some of their detail.
-pub async fn prune(
-    db: &PgPool,
-    retention_days: i64,
-    drop_dimensions: &[String],
-) -> Result<(i64, i64)> {
-    // Compute cutoff_time and round to the start of an hour
-    // This ensures time_bucket is always a valid hourly boundary
-    let raw_cutoff_time = unix_now() - (retention_days * 86400);
-    let cutoff_time = (raw_cutoff_time / 3600) * 3600;
+/// What Lynx knows about where a visit came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Detail {
+    City,
+    Region,
+    #[value(name = "country_code", alias = "country")]
+    Country,
+    Asn,
+}
 
-    // Count old entries before pruning
-    let count_query = "SELECT COUNT(*)::BIGINT FROM analytics WHERE time_bucket < $1";
-    let old_count: (i64,) = sqlx::query_as(count_query)
-        .bind(cutoff_time)
-        .fetch_one(db)
-        .await?;
-    let deleted_count = old_count.0;
-
-    // If no old entries, return early
-    if deleted_count == 0 {
-        return Ok((0, 0));
-    }
-
-    // Build the SELECT clause with dropped dimensions replaced
-    let mut select_fields = vec!["short_code".to_string()];
-
-    // Pre-compute dimension checks for efficiency
-    let drop_country = drop_dimensions.contains(&"country_code".to_string())
-        || drop_dimensions.contains(&"country".to_string());
-
-    // Always set time_bucket to cutoff_time for aggregated entries
-    // This ensures they won't be immediately deleted and simplifies logic
-    select_fields.push(format!("CAST({} AS BIGINT) as time_bucket", cutoff_time));
-
-    // Add dimension fields with conditional dropping
-    for field in &["country_code", "region", "city", "asn", "ip_version"] {
-        if drop_dimensions.contains(&field.to_string())
-            || (field == &"country_code" && drop_country)
-        {
-            if field == &"asn" {
-                select_fields.push(format!("NULL::BIGINT as {}", field));
-            } else if field == &"ip_version" {
-                select_fields.push(format!("{} as {}", DEFAULT_IP_VERSION, field));
-            } else {
-                select_fields.push(format!("'{}'::TEXT as {}", DROPPED_DIMENSION_MARKER, field));
-            }
-        } else {
-            select_fields.push(field.to_string());
-        }
-    }
-
-    // Build SELECT clause
-    let select_clause = select_fields.join(", ");
-
-    // Build GROUP BY clause - use expressions without "as alias" parts
-    let group_by_expressions: Vec<String> = select_fields
-        .iter()
-        .map(|f| {
-            // Extract expression before "as" if present, otherwise use the whole field
-            if f.contains(" as ") {
-                f.split(" as ").next().unwrap().to_string()
-            } else {
-                f.clone()
-            }
-        })
-        .collect();
-    let group_by_clause = group_by_expressions.join(", ");
-
-    let now = unix_now();
-    let mut tx = db.begin().await?;
-
-    // Create aggregated entries with time_bucket set to cutoff_time
-    // Note: We don't exclude entries at cutoff_time since all old entries
-    // should be aggregated together with their new time_bucket value
-    let aggregate_query = format!(
-        "INSERT INTO analytics (short_code, time_bucket, country_code, region, city, asn, ip_version, visit_count, created_at, updated_at)
-         SELECT {}, SUM(visit_count)::BIGINT as visit_count, {} as created_at, {} as updated_at
-         FROM analytics
-         WHERE time_bucket < $1
-         GROUP BY {}",
-        select_clause, now, now, group_by_clause
-    );
-
-    let insert_result = sqlx::query(sqlx::AssertSqlSafe(aggregate_query))
-        .bind(cutoff_time)
-        .execute(&mut *tx)
-        .await?;
-
-    let inserted_count = insert_result.rows_affected() as i64;
-
-    // Delete old entries
-    let delete_query = "DELETE FROM analytics WHERE time_bucket < $1";
-    sqlx::query(delete_query)
-        .bind(cutoff_time)
-        .execute(&mut *tx)
-        .await?;
-
-    tx.commit().await?;
-
-    Ok((deleted_count, inserted_count))
+/// Forgets details of visits before `cutoff` and adds up the rows that then
+/// say the same. Returns how many rows it took and how many it left of them.
+pub async fn forget(db: &PgPool, cutoff: i64, details: &[Detail]) -> Result<(i64, i64)> {
+    // A deleted row knows one of the details and an inserted row knows none,
+    // so the two halves of the statement never meet on one key.
+    sqlx::query_as(
+        "WITH taken AS (
+             DELETE FROM visits
+             WHERE time_bucket < $1
+               AND (($2 AND country_code IS NOT NULL) OR ($3 AND region IS NOT NULL)
+                    OR ($4 AND city IS NOT NULL) OR ($5 AND asn IS NOT NULL))
+             RETURNING *
+         ), left_over AS (
+             INSERT INTO visits (short_code, time_bucket, country_code, region, city, asn,
+                                 ip_version, visit_count)
+             SELECT short_code, time_bucket, CASE WHEN NOT $2 THEN country_code END,
+                    CASE WHEN NOT $3 THEN region END, CASE WHEN NOT $4 THEN city END,
+                    CASE WHEN NOT $5 THEN asn END, ip_version, SUM(visit_count)
+             FROM taken GROUP BY 1, 2, 3, 4, 5, 6, 7
+             ON CONFLICT (short_code, time_bucket, country_code, region, city, asn, ip_version)
+             DO UPDATE SET visit_count = visits.visit_count + EXCLUDED.visit_count
+             RETURNING 1
+         )
+         SELECT (SELECT COUNT(*) FROM taken), (SELECT COUNT(*) FROM left_over)",
+    )
+    .bind(cutoff)
+    .bind(details.contains(&Detail::Country))
+    .bind(details.contains(&Detail::Region))
+    .bind(details.contains(&Detail::City))
+    .bind(details.contains(&Detail::Asn))
+    .fetch_one(db)
+    .await
 }
 
 #[cfg(test)]
@@ -318,12 +252,12 @@ mod tests {
 
     #[sqlx::test]
     async fn sums_name_what_they_count(db: PgPool) {
-        let dropped = (Some("CA"), Some("<dropped>"), Some("<dropped>"));
+        let country = (Some("CA"), None, None);
         let visits = [
             visit(HOUR, TORONTO, Some(1), 20),
             visit(HOUR + 3_600, OTTAWA, Some(1), 10),
             visit(HOUR + 86_400, PORTLAND, Some(2), 4),
-            visit(HOUR, dropped, None, 1),
+            visit(HOUR, country, None, 1),
         ];
         add(&db, &visits).await.unwrap();
 
@@ -338,7 +272,7 @@ mod tests {
         );
         assert_eq!(
             sums(&db, AnalyticsGroupBy::Region).await,
-            named(&[("Ontario, CA", 30), ("Unknown, US", 4), ("<dropped>", 1)])
+            named(&[("Ontario, CA", 30), ("Unknown, US", 4), ("Unknown, CA", 1)])
         );
         assert_eq!(
             sums(&db, AnalyticsGroupBy::City).await,
@@ -346,7 +280,7 @@ mod tests {
                 ("Toronto, Ontario, CA", 20),
                 ("Ottawa, Ontario, CA", 10),
                 ("Portland, Unknown, US", 4),
-                ("<dropped>", 1)
+                ("Unknown, Unknown, CA", 1)
             ])
         );
         assert_eq!(
@@ -364,21 +298,47 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn pruning_merges_old_visits_and_keeps_their_number(db: PgPool) {
-        let old = unix_now() - 40 * 86_400;
+    async fn a_place_that_is_not_known_is_one_place(db: PgPool) {
+        for _ in 0..3 {
+            let batch = [
+                visit(HOUR, (None, None, None), None, 1),
+                visit(HOUR, PORTLAND, None, 2),
+            ];
+            add(&db, &batch).await.unwrap();
+        }
+
+        let mut stored = counts(&db, Period::default()).await;
+        stored.sort();
+        assert_eq!(stored, [(HOUR, 3), (HOUR, 6)]);
+    }
+
+    #[sqlx::test]
+    async fn forgetting_keeps_the_hour_and_the_number_of_visits(db: PgPool) {
+        let (old, new) = (HOUR, HOUR + 7_200);
         let visits = [
             visit(old, TORONTO, Some(1), 5),
-            visit(old + 3_600, OTTAWA, Some(1), 3),
-            visit(unix_now(), TORONTO, Some(1), 4),
+            visit(old, OTTAWA, Some(1), 3),
+            visit(old, (Some("CA"), None, None), Some(1), 2),
+            visit(old + 3_600, OTTAWA, Some(1), 1),
+            visit(new, TORONTO, Some(1), 4),
         ];
         add(&db, &visits).await.unwrap();
 
-        let drop = ["city".to_owned(), "region".to_owned()];
-        assert_eq!(prune(&db, 30, &drop).await.unwrap(), (2, 1));
-        let left = sums(&db, AnalyticsGroupBy::Region).await;
+        let details = [Detail::City, Detail::Region];
+        assert_eq!(forget(&db, new, &details).await.unwrap(), (3, 2));
+
+        let hours = counts(&db, Period::default()).await;
+        assert_eq!(hours, [(new, 4), (old + 3_600, 1), (old, 10)]);
+        let regions = sums(&db, AnalyticsGroupBy::Region).await;
         assert_eq!(
-            left,
-            [("<dropped>".to_owned(), 8), ("Ontario, CA".to_owned(), 4)]
+            regions,
+            [
+                ("Unknown, CA".to_owned(), 11),
+                ("Ontario, CA".to_owned(), 4)
+            ]
         );
+        // Nothing is left to forget, and nothing to do without details.
+        assert_eq!(forget(&db, new, &details).await.unwrap(), (0, 0));
+        assert_eq!(forget(&db, new + 1, &[]).await.unwrap(), (0, 0));
     }
 }

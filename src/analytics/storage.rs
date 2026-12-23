@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 /// Analytics record stored in database
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct AnalyticsEntry {
-    pub id: i64,
     pub short_code: String,
     pub time_bucket: i64,
     pub country_code: Option<String>,
@@ -14,8 +13,6 @@ pub struct AnalyticsEntry {
     pub asn: Option<i64>,
     pub ip_version: i32,
     pub visit_count: i64,
-    pub created_at: i64,
-    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

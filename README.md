@@ -113,7 +113,7 @@ Tell Lynx where the visitor's address comes from, or every visit will appear to 
 
 `ANALYTICS_IP_ANONYMIZATION=true` drops the last octet of an IPv4 address, and all but the first 48 bits of an IPv6 address, before the lookup. Locations become coarser.
 
-To shrink old data, merge buckets older than a cutoff and forget some of their detail:
+To shrink old data, forget some of its detail (`city`, `region`, `country_code` or `asn`). Every visit keeps its hour, and rows that then say the same are merged:
 
 ```bash
 lynx analytics prune --retention-days 30 --drop city,region

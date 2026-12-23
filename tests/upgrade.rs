@@ -118,3 +118,41 @@ async fn it_keeps_its_users_and_admins(db: PgPool) {
         ]
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn it_keeps_every_visit_and_adds_up_the_same_ones(db: PgPool) {
+    upgrade(&db).await;
+
+    let stored = |code: &'static str| {
+        let db = db.clone();
+        async move {
+            let visits = db::visits::recent(&db, code, Default::default(), 10).await;
+            let mut rows: Vec<_> = visits
+                .unwrap()
+                .into_iter()
+                .map(|v| {
+                    (
+                        v.country_code,
+                        v.region,
+                        v.city,
+                        v.ip_version,
+                        v.visit_count,
+                    )
+                })
+                .collect();
+            rows.sort();
+            rows
+        }
+    };
+    let text = |value: &str| Some(value.to_owned());
+    assert_eq!(
+        stored("docs").await,
+        [
+            (None, None, None, 6, 2),
+            (text("CA"), text("Ontario"), None, 4, 5),
+            (text("CA"), text("Ontario"), text("Toronto"), 4, 5),
+        ]
+    );
+    // Its city and region had been forgotten.
+    assert_eq!(stored("off").await, [(text("FI"), None, None, 4, 7)]);
+}

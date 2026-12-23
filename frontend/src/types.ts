@@ -80,7 +80,6 @@ export interface SuccessResponse {
 }
 
 export interface AnalyticsEntry {
-    readonly id: number;
     readonly short_code: string;
     readonly time_bucket: number;
     readonly country_code: string | null;
@@ -89,8 +88,6 @@ export interface AnalyticsEntry {
     readonly asn: number | null;
     readonly ip_version: number;
     readonly visit_count: number;
-    readonly created_at: number;
-    readonly updated_at: number;
 }
 
 export interface AnalyticsResponse {

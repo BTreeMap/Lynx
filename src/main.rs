@@ -8,8 +8,9 @@ use tracing::info;
 
 use lynx::auth::AuthService;
 use lynx::cache::LinkCache;
+use lynx::clock::unix_now;
 use lynx::config::{AuthMode, Config};
-use lynx::db;
+use lynx::db::{self, visits::Detail};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -120,15 +121,13 @@ enum UserCommands {
 
 #[derive(Subcommand)]
 enum AnalyticsCommands {
-    /// Prune old analytics data by aggregating and dropping dimensions
+    /// Forget details of old visits and merge the rows that then say the same
     ///
-    /// Note: time_bucket is always set to the cutoff_time (start of the hour) for pruned entries.
-    /// This ensures aggregated data is not immediately deleted and simplifies retention logic.
+    /// Every visit keeps its hour, so charts over time stay as they are.
     Prune {
-        /// Dimensions to drop (comma-separated: region,city,asn,country_code)
-        /// Do not include time_bucket as it will always be set to cutoff_time
-        #[arg(long, value_delimiter = ',', default_value = "")]
-        drop: Vec<String>,
+        /// Details to forget, separated by commas
+        #[arg(long, value_delimiter = ',', required = true)]
+        drop: Vec<Detail>,
         /// Keep data newer than this many days (default: 30)
         #[arg(long, default_value_t = 30)]
         retention_days: i64,
@@ -436,19 +435,10 @@ async fn handle_analytics_command(command: AnalyticsCommands) -> Result<()> {
             drop,
             retention_days,
         } => {
-            println!(
-                "⚠ This will prune analytics data older than {} days",
-                retention_days
-            );
-            println!("   Dimensions to drop: {:?}", drop);
-            println!();
-
-            let (deleted, inserted) = db::visits::prune(&db, retention_days, &drop).await?;
-
-            println!(
-                "✓ Pruned analytics: {} old entries deleted, {} aggregated entries created",
-                deleted, inserted
-            );
+            let hour = 3_600;
+            let cutoff = (unix_now() - retention_days * 24 * hour) / hour * hour;
+            let (taken, left) = db::visits::forget(&db, cutoff, &drop).await?;
+            println!("✓ Merged {taken} rows older than {retention_days} days into {left}");
         }
     }
 

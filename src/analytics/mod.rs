@@ -12,10 +12,6 @@ pub mod ip_extractor;
 pub mod models;
 pub mod storage;
 
-// Constants for analytics
-pub const DROPPED_DIMENSION_MARKER: &str = "<dropped>";
-pub const DEFAULT_IP_VERSION: i32 = 4; // IPv4
-
 // Re-export commonly used types
 pub use aggregator::AnalyticsAggregator;
 pub use geoip::GeoIpService;
