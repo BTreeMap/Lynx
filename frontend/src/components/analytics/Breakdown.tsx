@@ -16,6 +16,9 @@ const TABS = [
     { name: 'Recent', by: 'latest' },
 ] as const;
 
+// Rows at first. Last one leads to rest, so long view is as high as short one.
+const ROWS = 6;
+
 /** Where the clicks came from, one view at a time. Each is read when it is opened. */
 export const Breakdown = ({ code }: { code: string }) => {
     const [by, setBy] = useState<(typeof TABS)[number]['by']>('country');
@@ -39,11 +42,13 @@ export const Breakdown = ({ code }: { code: string }) => {
 };
 
 const Bars = ({ groups, isAsking }: { groups: readonly Group[]; isAsking: boolean }) => {
+    const [all, setAll] = useState(false);
     // Such as server without location database.
     if (groups.length === 0) return <p className="soft">Not recorded</p>;
+    const shown = all || groups.length <= ROWS ? groups : groups.slice(0, ROWS - 1);
     return (
         <ul className="bars" aria-busy={isAsking}>
-            {groups.map(({ key, name, clicks, length, at }) => (
+            {shown.map(({ key, name, clicks, length, at }) => (
                 <li key={key} className="bar">
                     {length > 0 && <i style={{ width: `${100 * length}%` }} />}
                     <span className="grow cut">{name}</span>
@@ -55,6 +60,13 @@ const Bars = ({ groups, isAsking }: { groups: readonly Group[]; isAsking: boolea
                     <span className="count soft">{formatCount(clicks)}</span>
                 </li>
             ))}
+            {shown.length < groups.length && (
+                <li className="bar">
+                    <Button kind="quiet" onClick={() => setAll(true)}>
+                        {groups.length - shown.length} more
+                    </Button>
+                </li>
+            )}
         </ul>
     );
 };
