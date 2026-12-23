@@ -35,7 +35,7 @@ Lynx logs the mode at startup.
 
 In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set, and refuses a token that lacks one of these claims. Some providers leave the audience out of access tokens; configure them to include the value of `OAUTH_AUDIENCE`. Lynx uses the RSA keys in the set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256.
 
-Lynx fetches the key set at startup and then once per lifetime, an hour by default, which bounds how long a key stays valid after the provider withdrew it. A token that names an unknown key also causes a fetch, but at most one in 30 seconds. So a new key works after at most that time, and forged tokens cannot flood the provider.
+Lynx fetches the key set at startup and then once an hour, which bounds how long a key stays valid after the provider withdrew it. A token that names an unknown key also causes a fetch, but at most one in 30 seconds. So a new key works after at most that time, and forged tokens cannot flood the provider.
 
 An outage of the provider does not stop Lynx. It keeps the keys it has, tries again every 30 seconds, and starts without any if it has to: redirects need no provider, and sign-in works once the keys are there.
 
@@ -165,10 +165,8 @@ The compose file sets `DATABASE_URL` and passes every other variable in `.env` t
 | `OAUTH_SCOPES` | `openid profile email` | Scopes that the dashboard requests |
 | `OAUTH_AUDIENCE` | the client id | Expected `aud` claim |
 | `OAUTH_JWKS_URL` | discovered | The provider's key set |
-| `OAUTH_JWKS_CACHE_SECS` | `3600` | Lifetime of the key set, at least 60 |
 | `CLOUDFLARE_TEAM_DOMAIN` | required for `cloudflare` | `https://<team>.cloudflareaccess.com` |
 | `CLOUDFLARE_AUDIENCE` | required for `cloudflare` | AUD tag of the Access application |
-| `CLOUDFLARE_CERTS_CACHE_SECS` | `3600` | Lifetime of Cloudflare's key set, at least 60 |
 | `ANALYTICS_ENABLED` | `false` | Count clicks by hour and location |
 | `ANALYTICS_GEOIP_CITY_DB_PATH` | none | MaxMind City database (`.mmdb`) |
 | `ANALYTICS_GEOIP_ASN_DB_PATH` | none | MaxMind ASN database (`.mmdb`) |

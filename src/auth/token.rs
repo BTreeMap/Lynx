@@ -18,6 +18,8 @@ use crate::config::{CloudflareConfig, OAuthConfig};
 
 /// Forged key ids cause at most one fetch in this time, and new key may wait this long.
 const PAUSE: Duration = Duration::from_secs(30);
+/// Withdrawn key stays valid this long at most, unless provider is down. New key does not wait for it.
+const RENEW: Duration = Duration::from_secs(3600);
 
 /// Known key never waits: lock on `keys` is held for lookup and swap only, not for fetch.
 pub struct TokenValidator {
@@ -33,29 +35,21 @@ pub struct TokenValidator {
 
 impl TokenValidator {
     pub fn oauth(config: &OAuthConfig) -> Result<Arc<Self>> {
-        let lifetime = config.jwks_cache_ttl_secs;
         Self::start(
             &config.issuer_url,
             &config.audience,
             config.jwks_url.clone(),
-            lifetime,
         )
     }
 
     pub fn cloudflare(config: &CloudflareConfig) -> Result<Arc<Self>> {
         let team = config.team_domain.trim_end_matches('/');
         let keys_url = format!("{team}/cdn-cgi/access/certs");
-        let lifetime = config.certs_cache_ttl_secs;
-        Self::start(team, &config.audience, Some(keys_url), lifetime)
+        Self::start(team, &config.audience, Some(keys_url))
     }
 
     /// Does not wait for provider: redirects must work without it.
-    fn start(
-        issuer: &str,
-        audience: &str,
-        keys_url: Option<String>,
-        lifetime: u64,
-    ) -> Result<Arc<Self>> {
+    fn start(issuer: &str, audience: &str, keys_url: Option<String>) -> Result<Arc<Self>> {
         let client = Client::builder()
             .user_agent(concat!("lynx/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(5))
@@ -69,8 +63,7 @@ impl TokenValidator {
             keys: RwLock::default(),
             fetched: Mutex::default(),
         });
-        let lifetime = Duration::from_secs(lifetime.max(60));
-        tokio::spawn(Arc::clone(&validator).keep_keys_fresh(lifetime));
+        tokio::spawn(Arc::clone(&validator).keep_keys_fresh());
         Ok(validator)
     }
 
@@ -103,11 +96,10 @@ impl TokenValidator {
         known()
     }
 
-    /// Withdrawn key is gone after `lifetime`.
-    async fn keep_keys_fresh(self: Arc<Self>, lifetime: Duration) {
+    async fn keep_keys_fresh(self: Arc<Self>) {
         loop {
             let fetched = Arc::clone(&self).refresh(Duration::ZERO).await;
-            tokio::time::sleep(if fetched { lifetime } else { PAUSE }).await;
+            tokio::time::sleep(if fetched { RENEW } else { PAUSE }).await;
         }
     }
 

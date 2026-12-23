@@ -193,16 +193,12 @@ pub struct OAuthConfig {
     pub redirect_uri: String,
     #[serde(default)]
     pub jwks_url: Option<String>,
-    #[serde(default = "OAuthConfig::default_cache_ttl_secs")]
-    pub jwks_cache_ttl_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudflareConfig {
     pub team_domain: String,
     pub audience: String,
-    #[serde(default = "CloudflareConfig::default_cache_ttl_secs")]
-    pub certs_cache_ttl_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -265,18 +261,8 @@ impl AnalyticsConfig {
 }
 
 impl OAuthConfig {
-    const fn default_cache_ttl_secs() -> u64 {
-        3600
-    }
-
     fn default_scopes() -> String {
         "openid profile email".to_string()
-    }
-}
-
-impl CloudflareConfig {
-    const fn default_cache_ttl_secs() -> u64 {
-        3600
     }
 }
 
@@ -350,8 +336,6 @@ impl Config {
             let redirect_uri = std::env::var("OAUTH_REDIRECT_URI")
                 .context("OAUTH_REDIRECT_URI must be set when AUTH_MODE=oauth")?;
             let jwks_url = std::env::var("OAUTH_JWKS_URL").ok();
-            let jwks_cache_ttl_secs = setting("OAUTH_JWKS_CACHE_SECS")?
-                .unwrap_or_else(OAuthConfig::default_cache_ttl_secs);
 
             Some(OAuthConfig {
                 issuer_url,
@@ -360,7 +344,6 @@ impl Config {
                 scopes,
                 redirect_uri,
                 jwks_url,
-                jwks_cache_ttl_secs,
             })
         } else {
             None
@@ -371,13 +354,10 @@ impl Config {
                 .context("CLOUDFLARE_TEAM_DOMAIN must be set when AUTH_MODE=cloudflare")?;
             let audience = std::env::var("CLOUDFLARE_AUDIENCE")
                 .context("CLOUDFLARE_AUDIENCE must be set when AUTH_MODE=cloudflare")?;
-            let certs_cache_ttl_secs = setting("CLOUDFLARE_CERTS_CACHE_SECS")?
-                .unwrap_or_else(CloudflareConfig::default_cache_ttl_secs);
 
             Some(CloudflareConfig {
                 team_domain,
                 audience,
-                certs_cache_ttl_secs,
             })
         } else {
             None
