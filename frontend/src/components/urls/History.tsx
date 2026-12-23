@@ -20,11 +20,10 @@ export const History = ({ destinations, busy, onRestore }: { destinations: reado
                         <Patches id={url} by={by && by !== user?.user_id ? by : undefined} />
                         <div className="grow">
                             <p className="cut">{withoutHttps(url)}</p>
-                            <div className="line soft small">
-                                {by && by !== user?.user_id && <UserId id={by} />}
-                                {by && by === user?.user_id && 'You, '}
+                            <p className="soft small">
                                 {day(at * 1000)}
-                            </div>
+                                {by && by !== user?.user_id && <> by <UserId id={by} /></>}
+                            </p>
                         </div>
                         {i > 0 && (
                             <span className="ends">
