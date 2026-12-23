@@ -116,6 +116,7 @@
 
     /* Lucide draws 24 units with a line of 2. Here every line is 1.5 px, whatever the icon's size. */
     .lucide { stroke-width: 1.8; }
+    .lucide[width="12"] { stroke-width: 2.5; } /* and lighter beside small type */
     .lucide[width="16"] { stroke-width: 2.25; }
     .lucide[width="18"] { stroke-width: 2; }
     .lucide[width="24"] { stroke-width: 1.5; }
@@ -143,7 +144,7 @@
         > main { display: flex; flex-direction: column; gap: var(--groups); min-width: 0; }
     }
     .group { display: flex; flex-direction: column; gap: var(--between); min-width: 0; }
-    .line { display: flex; align-items: center; gap: var(--inside); min-width: 0; }
+    .line { display: flex; align-items: center; gap: var(--inside); min-width: 0; min-height: 1lh; }
     .line.center { justify-content: center; }
     .line.top { align-items: flex-start; }
     .grow { flex: 1; min-width: 0; }
@@ -206,6 +207,34 @@
     }
     .field, .paper { transition: box-shadow 0.2s var(--ease); }
     .field:focus-within, .paper:has(:is(input, textarea):focus) { box-shadow: 0 0 0 1.5px var(--ink), 0 12px 24px var(--shade); }
+
+    /* A slip of the same paper, with a value to take along. It is as high as its line of text, whatever the size,
+       so a sentence keeps its rhythm. Pressed, it lies flat. */
+    .slip {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4em;
+        min-width: 0;
+        max-width: calc(100% - 4px);
+        height: 1.4em;
+        margin: -0.1em 2px;
+        padding: 0 0.45em;
+        border-radius: 0.4em;
+        color: var(--ink);
+        background: var(--raised);
+        box-shadow: inset 0 0 0 1px var(--ring), 0 1px 1px var(--shade), 0 2px 3px var(--shade);
+        white-space: nowrap;
+        transition: background 0.1s;
+
+        &:hover { background: var(--press); }
+        &:active { box-shadow: inset 0 0 0 1px var(--ring); }
+        &::after { content: ""; position: absolute; inset: -2px 0; } /* 24 px to tap */
+        .line > & { max-width: 100%; margin-inline: 0; } /* a line has its own distance */
+        > code { align-self: baseline; overflow: hidden; font: 0.875em/1.6 var(--mono); text-overflow: ellipsis; }
+        > .lucide { color: var(--soft); }
+        > .avatar { width: 12px; height: 12px; }
+    }
 
     .menu {
         position: absolute;
@@ -374,10 +403,12 @@
         position: relative;
         display: flex;
         gap: 14px;
-        min-height: 60px;
 
-        > .patches { margin-top: 4px; }
-        &:not(:last-child)::before { content: ""; position: absolute; top: 36px; bottom: 0; left: 13px; width: 2px; border-radius: 1px; background: var(--line); }
+        &:not(:last-child) { padding-bottom: 14px; }
+        > .patches { margin-top: 9px; }
+        .ends { margin-top: 5px; }
+        p:nth-child(2) { margin-top: 4px; }
+        &:not(:last-child)::before { content: ""; position: absolute; top: 41px; bottom: -5px; left: 13px; width: 2px; border-radius: 1px; background: var(--line); }
     }
 
     .note { display: flex; gap: 12px; overflow-wrap: anywhere; }

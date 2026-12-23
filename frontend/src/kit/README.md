@@ -5,7 +5,7 @@ The look and the small controls that Lynx, Serval and Eider share. The folder is
 It has three layers, and each works without the one above it.
 
 1. `kit.css` is plain CSS. A page without React can use it, also under a content policy that forbids inline styles.
-2. `tone.ts` turns any string into colours. `words.ts` shortens user IDs and dates.
+2. `tone.ts` turns any string into colours. `words.ts` shortens IDs and dates.
 3. The `.tsx` files are thin React components over the classes in `kit.css`. They need React and `lucide-react`, and know no router, no server and no app.
 
 ## Principles
@@ -27,6 +27,17 @@ Pass what identifies the thing: the full UUID of a user, the ID of a snippet, th
 One tone stands behind an icon or a letter (`Tile`). Two make a person (`Avatar`). Four make a piece of content, such as the text of a version or an old destination of a link (`Patches`), so that the same content is easy to find again. Two different contents look the same once in 1,680.
 
 `tone-cases.json` holds fixed answers. An app that gives others would show the same user in other colours.
+
+## Values to take along
+
+A value that people use elsewhere (an ID, a hash, an address, a command) stands on a slip of paper: `Slip`. One click copies all of it.
+
+- **It fits where text fits.** It is as high as its line and takes its size from it, so it works in a sentence or a row without rules of its own.
+- **It shows what tells it apart.** A UUID or a hash shows eight characters. An address or a command shows whole, and is cut at the end where the room ends.
+- **It only copies.** What opens something is a link, and what filters is a chip.
+- **A person's slip has their circle** (`UserId`).
+
+Use `CopyButton` for the one thing a page is about, `CopyIcon` in a row that shows a name in place of the value, and `CopyItem` in a menu. Plain `code` is for what people only read.
 
 ## Using it
 

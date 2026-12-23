@@ -1,8 +1,9 @@
-import { use } from "react";
+import { use, type ReactNode } from "react";
 import { Check, CircleAlert, Copy, type LucideIcon } from "lucide-react";
 import { Button, Glyph, IconButton } from "./Button.tsx";
 import { MenuItem } from "./Menu.tsx";
 import { CloseMenu } from "./menu.ts";
+import { Avatar } from "./Tile.tsx";
 import { useCopy, type Copying } from "./useCopy.ts";
 import { shortId } from "./words.ts";
 
@@ -49,16 +50,20 @@ export function CopyItem({ text, icon = Copy, children }: { text: Text; icon?: L
     );
 }
 
-// A person's ID, short. A click copies all of it.
-export function UserId({ id }: { id: string }) {
-    const [state, copy] = useCopy(id);
+// A slip of paper with a value to take along: an ID, a hash, an address, a command.
+// It shows as much as tells it apart and fits. A click copies all of it.
+export function Slip({ text, what, mark }: { text: string; what: string; mark?: ReactNode }) {
+    const [state, copy] = useCopy(text);
     return (
         <>
-            <button type="button" className="button quiet small" title="Copy user ID" aria-label={`Copy user ID ${id}`} onClick={copy}>
-                <span>{shortId(id)}</span>
-                <Glyph icon={shown(state, Copy)} size={16} />
+            <button type="button" className="slip" title={text} aria-label={`Copy ${what} ${shortId(text)}`} onClick={copy}>
+                {mark}
+                <code>{shortId(text)}</code>
+                <Glyph icon={shown(state, Copy)} size={12} />
             </button>
             <Said state={state} />
         </>
     );
 }
+
+export const UserId = ({ id }: { id: string }) => <Slip text={id} what="user ID" mark={<Avatar id={id} />} />;
