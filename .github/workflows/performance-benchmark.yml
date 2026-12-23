@@ -79,7 +79,7 @@ jobs:
         run: |
           docker pull "${{ steps.image.outputs.reference }}"
           docker run --detach --name lynx --network host --userns=host \
-            --env DATABASE_BACKEND=postgres --env DATABASE_URL \
+            --env DATABASE_URL \
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \
@@ -180,7 +180,7 @@ jobs:
         run: |
           docker pull "${{ steps.image.outputs.reference }}"
           docker run --detach --name lynx-baseline --network host --userns=host \
-            --env DATABASE_BACKEND=postgres --env DATABASE_URL \
+            --env DATABASE_URL \
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \
@@ -206,7 +206,7 @@ jobs:
       - name: Run analytics-enabled benchmark
         run: |
           docker run --detach --name lynx-analytics --network host --userns=host \
-            --env DATABASE_BACKEND=postgres --env DATABASE_URL \
+            --env DATABASE_URL \
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \

@@ -50,7 +50,7 @@ On SIGTERM or SIGINT the redirect server stops accepting, every core hands over 
 
 With `ANALYTICS_ENABLED=true`, each redirect also records an event: the short code (shared with the cached link, not copied), the second, and the client address as `ANALYTICS_TRUSTED_PROXY_MODE` determines it. The address is shortened first if `ANALYTICS_IP_ANONYMIZATION` is on. Events gather on the core and go to the analytics aggregator with the click counts, or sooner if a core holds 4,096.
 
-The aggregator has the same shape as the click actor: a queue of 100,000 events into a single-threaded map, with a shared `DashMap` that takes the overflow and receives the map's contents every 100 ms. Every `ANALYTICS_FLUSH_INTERVAL_SECS` a flush task drains that buffer, looks up each address in the GeoIP databases if they are configured, counts events by link, hour, country, region, city, ASN and IP version, and writes the counts in one batch: a set-based upsert on PostgreSQL, one transaction on SQLite. GeoIP work never runs on a redirect. Shutdown flushes analytics before click storage.
+The aggregator has the same shape as the click actor: a queue of 100,000 events into a single-threaded map, with a shared `DashMap` that takes the overflow and receives the map's contents every 100 ms. Every `ANALYTICS_FLUSH_INTERVAL_SECS` a flush task drains that buffer, looks up each address in the GeoIP databases if they are configured, counts events by link, hour, country, region, city, ASN and IP version, and writes the counts in one upsert. GeoIP work never runs on a redirect. Shutdown flushes analytics before click storage.
 
 Events wait in memory until that flush, one per redirect. At high redirect rates with a long flush interval this is the largest use of memory.
 

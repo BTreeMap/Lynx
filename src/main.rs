@@ -4,8 +4,8 @@ use std::sync::Arc;
 use tracing::info;
 
 use lynx::auth::AuthService;
-use lynx::config::{AuthMode, Config, DatabaseBackend};
-use lynx::storage::{CachedStorage, PostgresStorage, SqliteStorage, Storage};
+use lynx::config::{AuthMode, Config};
+use lynx::storage::{CachedStorage, PostgresStorage, Storage};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -166,20 +166,15 @@ async fn main() -> Result<()> {
     run_server().await
 }
 
-async fn handle_admin_command(command: AdminCommands) -> Result<()> {
-    let config = Config::from_env()?;
-
-    let storage: Arc<dyn Storage> = match config.database.backend {
-        DatabaseBackend::Sqlite => Arc::new(
-            SqliteStorage::new(&config.database.url, config.database.max_connections).await?,
-        ),
-        DatabaseBackend::Postgres => Arc::new(
-            PostgresStorage::new(&config.database.url, config.database.max_connections).await?,
-        ),
-    };
-
-    // Ensure database is initialized
+async fn open_storage(config: &Config) -> Result<PostgresStorage> {
+    let storage =
+        PostgresStorage::new(&config.database.url, config.database.max_connections).await?;
     storage.init().await?;
+    Ok(storage)
+}
+
+async fn handle_admin_command(command: AdminCommands) -> Result<()> {
+    let storage = open_storage(&Config::from_env()?).await?;
 
     match command {
         AdminCommands::Promote {
@@ -228,19 +223,7 @@ async fn handle_admin_command(command: AdminCommands) -> Result<()> {
 }
 
 async fn handle_patch_command(command: PatchCommands) -> Result<()> {
-    let config = Config::from_env()?;
-
-    let storage: Arc<dyn Storage> = match config.database.backend {
-        DatabaseBackend::Sqlite => Arc::new(
-            SqliteStorage::new(&config.database.url, config.database.max_connections).await?,
-        ),
-        DatabaseBackend::Postgres => Arc::new(
-            PostgresStorage::new(&config.database.url, config.database.max_connections).await?,
-        ),
-    };
-
-    // Ensure database is initialized
-    storage.init().await?;
+    let storage = open_storage(&Config::from_env()?).await?;
 
     match command {
         PatchCommands::Link {
@@ -294,19 +277,7 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
 }
 
 async fn handle_user_command(command: UserCommands) -> Result<()> {
-    let config = Config::from_env()?;
-
-    let storage: Arc<dyn Storage> = match config.database.backend {
-        DatabaseBackend::Sqlite => Arc::new(
-            SqliteStorage::new(&config.database.url, config.database.max_connections).await?,
-        ),
-        DatabaseBackend::Postgres => Arc::new(
-            PostgresStorage::new(&config.database.url, config.database.max_connections).await?,
-        ),
-    };
-
-    // Ensure database is initialized
-    storage.init().await?;
+    let storage = open_storage(&Config::from_env()?).await?;
 
     match command {
         UserCommands::List { limit, page } => {
@@ -451,19 +422,7 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
 }
 
 async fn handle_analytics_command(command: AnalyticsCommands) -> Result<()> {
-    let config = Config::from_env()?;
-
-    let storage: Arc<dyn Storage> = match config.database.backend {
-        DatabaseBackend::Sqlite => Arc::new(
-            SqliteStorage::new(&config.database.url, config.database.max_connections).await?,
-        ),
-        DatabaseBackend::Postgres => Arc::new(
-            PostgresStorage::new(&config.database.url, config.database.max_connections).await?,
-        ),
-    };
-
-    // Ensure database is initialized
-    storage.init().await?;
+    let storage = open_storage(&Config::from_env()?).await?;
 
     match command {
         AnalyticsCommands::Prune {
@@ -498,32 +457,11 @@ async fn run_server() -> Result<()> {
     lynx::cursor::init_cursor_hmac_key(config.pagination.cursor_hmac_secret.as_deref());
     info!("Cursor pagination HMAC key initialized");
 
-    // Initialize storage
-    let base_storage: Arc<dyn Storage> = match config.database.backend {
-        DatabaseBackend::Sqlite => {
-            info!(
-                max_connections = config.database.max_connections,
-                "Using SQLite storage"
-            );
-            Arc::new(
-                SqliteStorage::new(&config.database.url, config.database.max_connections).await?,
-            )
-        }
-        DatabaseBackend::Postgres => {
-            info!(
-                max_connections = config.database.max_connections,
-                "Using PostgreSQL storage"
-            );
-            Arc::new(
-                PostgresStorage::new(&config.database.url, config.database.max_connections).await?,
-            )
-        }
-    };
-
-    // Initialize database
-    info!("Initializing database...");
-    base_storage.init().await?;
-    info!("Database initialized successfully");
+    let base_storage: Arc<dyn Storage> = Arc::new(open_storage(&config).await?);
+    info!(
+        max_connections = config.database.max_connections,
+        "Database ready"
+    );
 
     // Wrap with cached storage for performance
     info!(

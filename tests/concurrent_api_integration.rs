@@ -7,88 +7,21 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use lynx::api;
-use lynx::auth::AuthService;
-use lynx::config::{AuthConfig, AuthMode, Config};
-use lynx::storage::{SqliteStorage, Storage};
+use lynx::storage::{PostgresStorage, Storage};
 use rand::RngExt;
 use serde_json::Value;
+use sqlx::PgPool;
 use std::sync::Arc;
+use support::{api, config, encoded};
 use tower::ServiceExt;
 
-/// Helper to create test storage
-async fn create_test_storage() -> Arc<dyn Storage> {
-    let storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    storage.init().await.unwrap();
-    Arc::new(storage)
-}
+mod support;
 
-/// Helper to create test config
-fn create_test_config(short_code_max_length: usize) -> Arc<Config> {
-    use lynx::config::*;
-
-    Arc::new(Config {
-        database: DatabaseConfig {
-            backend: DatabaseBackend::Sqlite,
-            url: "sqlite::memory:".to_string(),
-            max_connections: 5,
-        },
-        api_addr: ([127, 0, 0, 1], 8080).into(),
-        redirect_addr: ([127, 0, 0, 1], 3000).into(),
-        redirect_base_url: "http://localhost:3000".to_string(),
-        auth: AuthConfig {
-            mode: AuthMode::None,
-            oauth: None,
-            cloudflare: None,
-        },
-        frontend: FrontendConfig { static_dir: None },
-        cache: CacheConfig {
-            max_entries: 10000,
-            flush_interval_secs: 5,
-            actor_buffer_size: 100000,
-            actor_flush_interval_ms: 100,
-        },
-        pagination: PaginationConfig {
-            cursor_hmac_secret: None,
-        },
-        short_code_max_length,
-        analytics: AnalyticsConfig {
-            enabled: false,
-            geoip_city_db_path: None,
-            geoip_asn_db_path: None,
-            ip_anonymization: false,
-            trusted_proxy_mode: TrustedProxyMode::None,
-            trusted_proxies: vec![],
-            num_trusted_proxies: None,
-            flush_interval_secs: 30,
-        },
-        redirect_status: RedirectMode::default(),
-    })
-}
-
-/// Helper to create test auth service
-async fn create_test_auth_service() -> Arc<AuthService> {
-    let config = AuthConfig {
-        mode: AuthMode::None,
-        oauth: None,
-        cloudflare: None,
-    };
-    Arc::new(AuthService::new(config).await.unwrap())
-}
-
-fn encode_short_code(code: &str) -> String {
-    URL_SAFE_NO_PAD.encode(code.as_bytes())
-}
-
-#[tokio::test]
-async fn test_concurrent_short_code_creation() {
+#[sqlx::test]
+async fn test_concurrent_short_code_creation(pool: PgPool) {
     // Test that concurrent short code creation handles conflicts correctly
-    let storage = create_test_storage().await;
-    let config = create_test_config(50);
-    let auth_service = create_test_auth_service().await;
-
-    let app = api::routes::create_api_router(storage.clone(), auth_service, config.clone(), None);
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
+    let app = api(&storage, config(), None).await;
 
     // Spawn multiple concurrent requests to create the same short code
     let mut handles = vec![];
@@ -119,7 +52,7 @@ async fn test_concurrent_short_code_creation() {
         match handle.await {
             Ok(response) => {
                 let status = response.status();
-                if status == StatusCode::OK || status == StatusCode::CREATED {
+                if status == StatusCode::CREATED {
                     success_count += 1;
                 } else if status == StatusCode::CONFLICT {
                     conflict_count += 1;
@@ -138,14 +71,11 @@ async fn test_concurrent_short_code_creation() {
     assert_eq!(conflict_count, 9, "All others should get conflict (409)");
 }
 
-#[tokio::test]
-async fn test_concurrent_different_short_codes() {
+#[sqlx::test]
+async fn test_concurrent_different_short_codes(pool: PgPool) {
     // Test that concurrent creation of different short codes all succeed
-    let storage = create_test_storage().await;
-    let config = create_test_config(50);
-    let auth_service = create_test_auth_service().await;
-
-    let app = api::routes::create_api_router(storage.clone(), auth_service, config.clone(), None);
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
+    let app = api(&storage, config(), None).await;
 
     // Spawn multiple concurrent requests with different short codes
     let mut handles = vec![];
@@ -155,7 +85,7 @@ async fn test_concurrent_different_short_codes() {
         let handle = tokio::spawn(async move {
             let request = Request::builder()
                 .method("POST")
-                .uri("/api/shorten")
+                .uri("/api/urls")
                 .header("content-type", "application/json")
                 .body(Body::from(format!(
                     r#"{{"url": "https://example.com", "custom_code": "test_{:03}"}}"#,
@@ -175,7 +105,7 @@ async fn test_concurrent_different_short_codes() {
         match handle.await {
             Ok(response) => {
                 let status = response.status();
-                if status == StatusCode::OK || status == StatusCode::CREATED {
+                if status == StatusCode::CREATED {
                     success_count += 1;
                 }
             }
@@ -188,13 +118,12 @@ async fn test_concurrent_different_short_codes() {
     assert_eq!(success_count, 10, "All 10 creations should succeed");
 }
 
-#[tokio::test]
-async fn test_short_code_max_length_enforced() {
-    let storage = create_test_storage().await;
-    let config = create_test_config(5);
-    let auth_service = create_test_auth_service().await;
-
-    let app = api::routes::create_api_router(storage.clone(), auth_service, config.clone(), None);
+#[sqlx::test]
+async fn test_short_code_max_length_enforced(pool: PgPool) {
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
+    let mut config = config();
+    config.short_code_max_length = 5;
+    let app = api(&storage, config, None).await;
 
     let response = app
         .clone()
@@ -237,10 +166,10 @@ async fn test_short_code_max_length_enforced() {
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
-#[tokio::test]
-async fn test_concurrent_url_lookups() {
+#[sqlx::test]
+async fn test_concurrent_url_lookups(pool: PgPool) {
     // Test that concurrent lookups of the same URL work correctly
-    let storage = create_test_storage().await;
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     // Create a test URL first
     storage
@@ -270,10 +199,10 @@ async fn test_concurrent_url_lookups() {
     assert_eq!(success_count, 50, "All 50 lookups should succeed");
 }
 
-#[tokio::test]
-async fn test_concurrent_click_increments() {
+#[sqlx::test]
+async fn test_concurrent_click_increments(pool: PgPool) {
     // Test that concurrent click increments are correctly counted
-    let storage = create_test_storage().await;
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     // Create a test URL
     storage
@@ -304,13 +233,13 @@ async fn test_concurrent_click_increments() {
     assert_eq!(url.clicks, 100, "Should have exactly 100 clicks");
 }
 
-#[tokio::test]
-async fn test_concurrent_deactivate_and_lookup() {
+#[sqlx::test]
+async fn test_concurrent_deactivate_and_lookup(pool: PgPool) {
     // Test race condition between deactivation and lookups.
     // The important guarantees are:
     // 1) concurrent lookups do not fail while state changes are happening
     // 2) deactivation is applied and visible afterwards
-    let storage = create_test_storage().await;
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     // Create a test URL
     storage
@@ -366,14 +295,12 @@ async fn test_concurrent_deactivate_and_lookup() {
     assert!(!final_url.is_active, "Final state should be inactive");
 }
 
-#[tokio::test]
-async fn test_get_nonexistent_url_returns_not_found() {
-    let storage = create_test_storage().await;
-    let config = create_test_config(50);
-    let auth_service = create_test_auth_service().await;
-    let app = api::routes::create_api_router(storage, auth_service, config, None);
+#[sqlx::test]
+async fn test_get_nonexistent_url_returns_not_found(pool: PgPool) {
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
+    let app = api(&storage, config(), None).await;
 
-    let encoded_code = encode_short_code("missing-code");
+    let encoded_code = encoded("missing-code");
     let response = app
         .oneshot(
             Request::builder()
@@ -388,12 +315,10 @@ async fn test_get_nonexistent_url_returns_not_found() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
-async fn test_duplicate_short_code_returns_conflict() {
-    let storage = create_test_storage().await;
-    let config = create_test_config(50);
-    let auth_service = create_test_auth_service().await;
-    let app = api::routes::create_api_router(storage, auth_service, config, None);
+#[sqlx::test]
+async fn test_duplicate_short_code_returns_conflict(pool: PgPool) {
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
+    let app = api(&storage, config(), None).await;
 
     let create_body = r#"{"url":"https://example.com/first","custom_code":"dup-code"}"#;
 

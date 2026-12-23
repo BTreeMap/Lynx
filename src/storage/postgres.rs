@@ -16,15 +16,21 @@ pub struct PostgresStorage {
     pub pool: Arc<PgPool>,
 }
 
+impl From<PgPool> for PostgresStorage {
+    fn from(pool: PgPool) -> Self {
+        Self {
+            pool: Arc::new(pool),
+        }
+    }
+}
+
 impl PostgresStorage {
     pub async fn new(database_url: &str, max_connections: u32) -> Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(max_connections)
             .connect(database_url)
             .await?;
-        Ok(Self {
-            pool: Arc::new(pool),
-        })
+        Ok(pool.into())
     }
 
     // Helper methods for PostgreSQL search queries using pg_trgm
@@ -1993,22 +1999,401 @@ mod tests {
         }
     }
 
-    // Helper to set up a test PostgreSQL database
-    // Note: These tests require a running PostgreSQL instance
-    // Set DATABASE_URL environment variable to run these tests
-    async fn setup_postgres() -> Option<Arc<dyn Storage>> {
-        let db_url = std::env::var("DATABASE_URL").ok()?;
-        let storage = PostgresStorage::new(&db_url, 5).await.ok()?;
-        storage.init().await.ok()?;
-        Some(Arc::new(storage))
+    fn storage(pool: PgPool) -> Arc<dyn Storage> {
+        Arc::new(PostgresStorage::from(pool))
     }
 
-    #[tokio::test]
-    async fn test_analytics_upsert_and_retrieval() {
-        let Some(storage) = setup_postgres().await else {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        };
+    async fn create_test_urls(storage: &Arc<dyn Storage>) {
+        // Create URL with normal user
+        storage
+            .create_with_code("normal1", "https://example.com/1", Some("user123"))
+            .await
+            .unwrap();
+
+        // Create URL with all-zero UUID (malformed)
+        storage
+            .create_with_code(
+                "malformed1",
+                "https://example.com/2",
+                Some("00000000-0000-0000-0000-000000000000"),
+            )
+            .await
+            .unwrap();
+
+        // Create URL with empty string (malformed)
+        storage
+            .create_with_code("malformed2", "https://example.com/3", Some(""))
+            .await
+            .unwrap();
+
+        // Create URL with null created_by (malformed)
+        storage
+            .create_with_code("malformed3", "https://example.com/4", None)
+            .await
+            .unwrap();
+
+        // Create another normal URL
+        storage
+            .create_with_code("normal2", "https://example.com/5", Some("user456"))
+            .await
+            .unwrap();
+
+        // Create another all-zero UUID URL
+        storage
+            .create_with_code(
+                "malformed4",
+                "https://example.com/6",
+                Some("00000000-0000-0000-0000-000000000000"),
+            )
+            .await
+            .unwrap();
+    }
+
+    #[sqlx::test]
+    async fn test_patch_created_by_single_url(pool: PgPool) {
+        let storage = storage(pool);
+        create_test_urls(&storage).await;
+
+        // Patch a single URL
+        let updated = storage
+            .patch_created_by("malformed1", "newuser789")
+            .await
+            .unwrap();
+        assert!(updated, "Should have updated the URL");
+
+        // Verify the patch
+        let url = storage.get_authoritative("malformed1").await.unwrap();
+        assert!(url.is_some());
+        assert_eq!(url.unwrap().created_by, Some("newuser789".to_string()));
+
+        // Verify other URLs are unchanged
+        let url2 = storage.get_authoritative("normal1").await.unwrap();
+        assert_eq!(url2.unwrap().created_by, Some("user123".to_string()));
+    }
+
+    #[sqlx::test]
+    async fn test_patch_created_by_nonexistent_url(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Try to patch a URL that doesn't exist
+        let updated = storage
+            .patch_created_by("nonexistent", "newuser789")
+            .await
+            .unwrap();
+        assert!(!updated, "Should not have updated nonexistent URL");
+    }
+
+    #[sqlx::test]
+    async fn test_patch_all_malformed_created_by(pool: PgPool) {
+        let storage = storage(pool);
+        create_test_urls(&storage).await;
+
+        // Patch all malformed URLs
+        let count = storage
+            .patch_all_malformed_created_by("fixeduser")
+            .await
+            .unwrap();
+
+        // Should have patched 4 malformed entries (2 all-zero UUID, 1 empty string, 1 null)
+        assert_eq!(count, 4, "Should have patched exactly 4 malformed URLs");
+
+        // Verify malformed URLs are now fixed
+        let url1 = storage.get_authoritative("malformed1").await.unwrap();
+        assert_eq!(url1.unwrap().created_by, Some("fixeduser".to_string()));
+
+        let url2 = storage.get_authoritative("malformed2").await.unwrap();
+        assert_eq!(url2.unwrap().created_by, Some("fixeduser".to_string()));
+
+        let url3 = storage.get_authoritative("malformed3").await.unwrap();
+        assert_eq!(url3.unwrap().created_by, Some("fixeduser".to_string()));
+
+        let url4 = storage.get_authoritative("malformed4").await.unwrap();
+        assert_eq!(url4.unwrap().created_by, Some("fixeduser".to_string()));
+
+        // Verify normal URLs are unchanged
+        let normal1 = storage.get_authoritative("normal1").await.unwrap();
+        assert_eq!(normal1.unwrap().created_by, Some("user123".to_string()));
+
+        let normal2 = storage.get_authoritative("normal2").await.unwrap();
+        assert_eq!(normal2.unwrap().created_by, Some("user456".to_string()));
+    }
+
+    #[sqlx::test]
+    async fn test_patch_all_malformed_no_malformed_urls(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create only normal URLs
+        storage
+            .create_with_code("normal1", "https://example.com/1", Some("user123"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("normal2", "https://example.com/2", Some("user456"))
+            .await
+            .unwrap();
+
+        // Try to patch all malformed URLs
+        let count = storage
+            .patch_all_malformed_created_by("fixeduser")
+            .await
+            .unwrap();
+
+        assert_eq!(count, 0, "Should have patched 0 URLs when all are normal");
+
+        // Verify URLs are unchanged
+        let url1 = storage.get_authoritative("normal1").await.unwrap();
+        assert_eq!(url1.unwrap().created_by, Some("user123".to_string()));
+
+        let url2 = storage.get_authoritative("normal2").await.unwrap();
+        assert_eq!(url2.unwrap().created_by, Some("user456".to_string()));
+    }
+
+    #[sqlx::test]
+    async fn test_patch_does_not_overwrite_valid_uuids(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create URLs with valid UUIDs and other user IDs
+        storage
+            .create_with_code(
+                "valid_uuid",
+                "https://example.com/1",
+                Some("123e4567-e89b-12d3-a456-426614174000"),
+            )
+            .await
+            .unwrap();
+
+        storage
+            .create_with_code(
+                "email_user",
+                "https://example.com/2",
+                Some("user@example.com"),
+            )
+            .await
+            .unwrap();
+
+        storage
+            .create_with_code("simple_id", "https://example.com/3", Some("admin"))
+            .await
+            .unwrap();
+
+        // Create one malformed URL
+        storage
+            .create_with_code(
+                "malformed",
+                "https://example.com/4",
+                Some("00000000-0000-0000-0000-000000000000"),
+            )
+            .await
+            .unwrap();
+
+        // Patch all malformed URLs
+        let count = storage
+            .patch_all_malformed_created_by("fixeduser")
+            .await
+            .unwrap();
+
+        assert_eq!(count, 1, "Should have patched only 1 malformed URL");
+
+        // Verify valid UUIDs and other IDs are unchanged
+        let url1 = storage.get_authoritative("valid_uuid").await.unwrap();
+        assert_eq!(
+            url1.unwrap().created_by,
+            Some("123e4567-e89b-12d3-a456-426614174000".to_string())
+        );
+
+        let url2 = storage.get_authoritative("email_user").await.unwrap();
+        assert_eq!(
+            url2.unwrap().created_by,
+            Some("user@example.com".to_string())
+        );
+
+        let url3 = storage.get_authoritative("simple_id").await.unwrap();
+        assert_eq!(url3.unwrap().created_by, Some("admin".to_string()));
+
+        // Verify malformed URL is fixed
+        let url4 = storage.get_authoritative("malformed").await.unwrap();
+        assert_eq!(url4.unwrap().created_by, Some("fixeduser".to_string()));
+    }
+
+    #[sqlx::test]
+    async fn test_patch_single_url_updates_only_target(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create multiple malformed URLs
+        storage
+            .create_with_code(
+                "malformed1",
+                "https://example.com/1",
+                Some("00000000-0000-0000-0000-000000000000"),
+            )
+            .await
+            .unwrap();
+
+        storage
+            .create_with_code("malformed2", "https://example.com/2", None)
+            .await
+            .unwrap();
+
+        storage
+            .create_with_code("malformed3", "https://example.com/3", Some(""))
+            .await
+            .unwrap();
+
+        // Patch only one URL
+        let updated = storage
+            .patch_created_by("malformed2", "specificuser")
+            .await
+            .unwrap();
+        assert!(updated);
+
+        // Verify only the targeted URL is updated
+        let url1 = storage.get_authoritative("malformed1").await.unwrap();
+        assert_eq!(
+            url1.unwrap().created_by,
+            Some("00000000-0000-0000-0000-000000000000".to_string())
+        );
+
+        let url2 = storage.get_authoritative("malformed2").await.unwrap();
+        assert_eq!(url2.unwrap().created_by, Some("specificuser".to_string()));
+
+        let url3 = storage.get_authoritative("malformed3").await.unwrap();
+        assert_eq!(url3.unwrap().created_by, Some("".to_string()));
+    }
+
+    #[sqlx::test]
+    async fn test_list_all_users(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create test users
+        storage
+            .upsert_user("user1", Some("user1@example.com"), "oauth")
+            .await
+            .unwrap();
+        storage
+            .upsert_user("user2", Some("user2@example.com"), "oauth")
+            .await
+            .unwrap();
+        storage
+            .upsert_user("user3", None, "cloudflare")
+            .await
+            .unwrap();
+
+        // List all users
+        let users = storage.list_all_users(10, 0).await.unwrap();
+        assert_eq!(users.len(), 3);
+
+        // Test pagination
+        let users_page1 = storage.list_all_users(2, 0).await.unwrap();
+        assert_eq!(users_page1.len(), 2);
+
+        let users_page2 = storage.list_all_users(2, 2).await.unwrap();
+        assert_eq!(users_page2.len(), 1);
+    }
+
+    #[sqlx::test]
+    async fn test_list_user_links(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create test URLs for different users
+        storage
+            .create_with_code("link1", "https://example.com/1", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("link2", "https://example.com/2", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("link3", "https://example.com/3", Some("user2"))
+            .await
+            .unwrap();
+
+        // List links for user1
+        let links = storage.list_user_links("user1", 10, 0).await.unwrap();
+        assert_eq!(links.len(), 2);
+
+        // List links for user2
+        let links = storage.list_user_links("user2", 10, 0).await.unwrap();
+        assert_eq!(links.len(), 1);
+
+        // List links for non-existent user
+        let links = storage.list_user_links("nonexistent", 10, 0).await.unwrap();
+        assert_eq!(links.len(), 0);
+    }
+
+    #[sqlx::test]
+    async fn test_bulk_deactivate_user_links(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create test URLs for a user
+        storage
+            .create_with_code("link1", "https://example.com/1", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("link2", "https://example.com/2", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("link3", "https://example.com/3", Some("user2"))
+            .await
+            .unwrap();
+
+        // Deactivate all links for user1
+        let count = storage.bulk_deactivate_user_links("user1").await.unwrap();
+        assert_eq!(count, 2);
+
+        // Verify user1's links are deactivated
+        let link1 = storage.get_authoritative("link1").await.unwrap().unwrap();
+        assert!(!link1.is_active);
+
+        let link2 = storage.get_authoritative("link2").await.unwrap().unwrap();
+        assert!(!link2.is_active);
+
+        // Verify user2's link is still active
+        let link3 = storage.get_authoritative("link3").await.unwrap().unwrap();
+        assert!(link3.is_active);
+
+        // Try to deactivate again (should return 0)
+        let count = storage.bulk_deactivate_user_links("user1").await.unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[sqlx::test]
+    async fn test_bulk_reactivate_user_links(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create and deactivate test URLs for a user
+        storage
+            .create_with_code("link1", "https://example.com/1", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("link2", "https://example.com/2", Some("user1"))
+            .await
+            .unwrap();
+        storage.deactivate("link1").await.unwrap();
+        storage.deactivate("link2").await.unwrap();
+
+        // Reactivate all links for user1
+        let count = storage.bulk_reactivate_user_links("user1").await.unwrap();
+        assert_eq!(count, 2);
+
+        // Verify user1's links are reactivated
+        let link1 = storage.get_authoritative("link1").await.unwrap().unwrap();
+        assert!(link1.is_active);
+
+        let link2 = storage.get_authoritative("link2").await.unwrap().unwrap();
+        assert!(link2.is_active);
+
+        // Try to reactivate again (should return 0)
+        let count = storage.bulk_reactivate_user_links("user1").await.unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[sqlx::test]
+    async fn test_analytics_upsert_and_retrieval(pool: PgPool) {
+        let storage = storage(pool);
 
         // Create a short code
         storage
@@ -2017,7 +2402,7 @@ mod tests {
             .unwrap();
 
         // Insert analytics records
-        let time_bucket = 1698768000;
+        let time_bucket = 1698768000; // Some timestamp
         let records = vec![
             rollup(
                 "test123",
@@ -2054,12 +2439,9 @@ mod tests {
         assert_eq!(total_visits, 8);
     }
 
-    #[tokio::test]
-    async fn test_analytics_aggregate_by_country() {
-        let Some(storage) = setup_postgres().await else {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        };
+    #[sqlx::test]
+    async fn test_analytics_aggregate_by_country(pool: PgPool) {
+        let storage = storage(pool);
 
         // Create a short code
         storage
@@ -2122,54 +2504,85 @@ mod tests {
         assert_eq!(gb_agg.visit_count, 5);
     }
 
-    #[tokio::test]
-    async fn test_analytics_aggregate_by_asn() {
-        let Some(storage) = setup_postgres().await else {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        };
+    #[sqlx::test]
+    async fn test_analytics_aggregate_by_region(pool: PgPool) {
+        let storage = storage(pool);
 
         storage
-            .create_with_code("test_agg_asn", "https://example.com", Some("user1"))
+            .create_with_code("test", "https://example.com", Some("user1"))
             .await
             .unwrap();
 
         let time_bucket = 1698768000;
         let records = vec![
             rollup(
-                "test_agg_asn",
+                "test",
                 time_bucket,
                 Some("US"),
+                Some("CA"),
+                Some("LA"),
                 None,
-                None,
-                Some(15169),
-                8,
+                7,
             ),
             rollup(
-                "test_agg_asn",
+                "test",
                 time_bucket,
                 Some("US"),
+                Some("NY"),
+                Some("NYC"),
                 None,
-                None,
-                Some(16509),
-                3,
+                4,
             ),
             rollup(
-                "test_agg_asn",
+                "test",
                 time_bucket,
-                Some("GB"),
+                Some("US"),
+                Some("CA"),
+                Some("SF"),
                 None,
-                None,
-                Some(15169),
                 2,
             ),
         ];
 
         storage.upsert_analytics_batch(records).await.unwrap();
 
+        // Aggregate by region
+        let aggregates = storage
+            .get_analytics_aggregate("test", None, None, AnalyticsGroupBy::Region, 10)
+            .await
+            .unwrap();
+
+        assert_eq!(aggregates.len(), 2); // CA and NY
+
+        let total: i64 = aggregates.iter().map(|a| a.visit_count).sum();
+        assert_eq!(total, 13);
+
+        // CA should have 9 visits (7 + 2), formatted as "CA, US"
+        let ca_agg = aggregates.iter().find(|a| a.dimension == "CA, US").unwrap();
+        assert_eq!(ca_agg.visit_count, 9);
+    }
+
+    #[sqlx::test]
+    async fn test_analytics_aggregate_by_asn(pool: PgPool) {
+        let storage = storage(pool);
+
+        storage
+            .create_with_code("test", "https://example.com", Some("user1"))
+            .await
+            .unwrap();
+
+        let time_bucket = 1698768000;
+        let records = vec![
+            rollup("test", time_bucket, Some("US"), None, None, Some(15169), 8),
+            rollup("test", time_bucket, Some("US"), None, None, Some(16509), 3),
+            rollup("test", time_bucket, Some("GB"), None, None, Some(15169), 2),
+        ];
+
+        storage.upsert_analytics_batch(records).await.unwrap();
+
         // Aggregate by ASN
         let aggregates = storage
-            .get_analytics_aggregate("test_agg_asn", None, None, AnalyticsGroupBy::Asn, 10)
+            .get_analytics_aggregate("test", None, None, AnalyticsGroupBy::Asn, 10)
             .await
             .unwrap();
 
@@ -2183,45 +2596,55 @@ mod tests {
         assert_eq!(asn_agg.visit_count, 10);
     }
 
-    #[tokio::test]
-    async fn test_analytics_time_range_filtering() {
-        let Some(storage) = setup_postgres().await else {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        };
+    #[sqlx::test]
+    async fn test_analytics_time_range_filtering(pool: PgPool) {
+        let storage = storage(pool);
 
         storage
-            .create_with_code("test_time_range", "https://example.com", Some("user1"))
+            .create_with_code("test", "https://example.com", Some("user1"))
             .await
             .unwrap();
 
         // Insert records with different time buckets
         let records = vec![
-            rollup("test_time_range", 1000, Some("US"), None, None, None, 5),
-            rollup("test_time_range", 2000, Some("US"), None, None, None, 3),
-            rollup("test_time_range", 3000, Some("US"), None, None, None, 7),
+            rollup("test", 1000, Some("US"), None, None, None, 5),
+            rollup("test", 2000, Some("US"), None, None, None, 3),
+            rollup("test", 3000, Some("US"), None, None, None, 7),
         ];
 
         storage.upsert_analytics_batch(records).await.unwrap();
 
-        // Query with start and end time
+        // Query with start time
         let analytics = storage
-            .get_analytics("test_time_range", Some(1500), Some(2500), 100)
+            .get_analytics("test", Some(1500), None, 100)
+            .await
+            .unwrap();
+        let total: i64 = analytics.iter().map(|a| a.visit_count).sum();
+        assert_eq!(total, 10); // Only records from 2000 and 3000
+
+        // Query with end time
+        let analytics = storage
+            .get_analytics("test", None, Some(2500), 100)
+            .await
+            .unwrap();
+        let total: i64 = analytics.iter().map(|a| a.visit_count).sum();
+        assert_eq!(total, 8); // Only records from 1000 and 2000
+
+        // Query with both start and end time
+        let analytics = storage
+            .get_analytics("test", Some(1500), Some(2500), 100)
             .await
             .unwrap();
         let total: i64 = analytics.iter().map(|a| a.visit_count).sum();
         assert_eq!(total, 3); // Only record from 2000
     }
 
-    #[tokio::test]
-    async fn test_analytics_upsert_increments_existing() {
-        let Some(storage) = setup_postgres().await else {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        };
+    #[sqlx::test]
+    async fn test_analytics_upsert_increments_existing(pool: PgPool) {
+        let storage = storage(pool);
 
         storage
-            .create_with_code("test_upsert_incr", "https://example.com", Some("user1"))
+            .create_with_code("test", "https://example.com", Some("user1"))
             .await
             .unwrap();
 
@@ -2229,7 +2652,7 @@ mod tests {
 
         // Insert initial record - all fields need to match for the UNIQUE constraint to trigger
         let records = vec![rollup(
-            "test_upsert_incr",
+            "test",
             time_bucket,
             Some("US"),
             Some("CA"),
@@ -2241,7 +2664,7 @@ mod tests {
 
         // Upsert same key with more visits - all fields must match
         let records = vec![rollup(
-            "test_upsert_incr",
+            "test",
             time_bucket,
             Some("US"),
             Some("CA"),
@@ -2253,11 +2676,662 @@ mod tests {
 
         // Should have incremented, not replaced
         let analytics = storage
-            .get_analytics("test_upsert_incr", None, None, 100)
+            .get_analytics("test", None, None, 100)
             .await
             .unwrap();
 
         assert_eq!(analytics.len(), 1);
         assert_eq!(analytics[0].visit_count, 8); // 5 + 3
+    }
+
+    #[sqlx::test]
+    async fn test_analytics_aggregate_with_time_range(pool: PgPool) {
+        let storage = storage(pool);
+
+        storage
+            .create_with_code("test", "https://example.com", Some("user1"))
+            .await
+            .unwrap();
+
+        // Insert records with different time buckets
+        let records = vec![
+            rollup("test", 1000, Some("US"), None, None, None, 5),
+            rollup("test", 2000, Some("GB"), None, None, None, 3),
+            rollup("test", 3000, Some("US"), None, None, None, 7),
+        ];
+
+        storage.upsert_analytics_batch(records).await.unwrap();
+
+        // Aggregate with time range that includes only middle record
+        let aggregates = storage
+            .get_analytics_aggregate(
+                "test",
+                Some(1500),
+                Some(2500),
+                AnalyticsGroupBy::Country,
+                10,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(aggregates.len(), 1);
+        assert_eq!(aggregates[0].dimension, "GB");
+        assert_eq!(aggregates[0].visit_count, 3);
+    }
+
+    #[sqlx::test]
+    async fn test_analytics_aggregate_by_city_formatting(pool: PgPool) {
+        let storage = storage(pool);
+
+        storage
+            .create_with_code("test", "https://example.com", Some("user1"))
+            .await
+            .unwrap();
+
+        let time_bucket = 1698768000;
+        let records = vec![
+            // Full geo data: city, region, country
+            rollup(
+                "test",
+                time_bucket,
+                Some("CA"),
+                Some("Ontario"),
+                Some("Toronto"),
+                None,
+                5,
+            ),
+            // Same city, different count
+            rollup(
+                "test",
+                time_bucket,
+                Some("CA"),
+                Some("Ontario"),
+                Some("Toronto"),
+                None,
+                3,
+            ),
+            // Different city, same region and country
+            rollup(
+                "test",
+                time_bucket,
+                Some("CA"),
+                Some("Ontario"),
+                Some("Ottawa"),
+                None,
+                2,
+            ),
+            // Missing region
+            rollup(
+                "test",
+                time_bucket,
+                Some("US"),
+                None,
+                Some("Portland"),
+                None,
+                1,
+            ),
+        ];
+
+        storage.upsert_analytics_batch(records).await.unwrap();
+
+        // Aggregate by city
+        let aggregates = storage
+            .get_analytics_aggregate("test", None, None, AnalyticsGroupBy::City, 10)
+            .await
+            .unwrap();
+
+        assert_eq!(aggregates.len(), 3);
+
+        let total: i64 = aggregates.iter().map(|a| a.visit_count).sum();
+        assert_eq!(total, 11);
+
+        // Toronto should be "Toronto, Ontario, CA" with 8 visits (5 + 3)
+        let toronto_agg = aggregates
+            .iter()
+            .find(|a| a.dimension == "Toronto, Ontario, CA")
+            .unwrap();
+        assert_eq!(toronto_agg.visit_count, 8);
+
+        // Ottawa should be "Ottawa, Ontario, CA" with 2 visits
+        let ottawa_agg = aggregates
+            .iter()
+            .find(|a| a.dimension == "Ottawa, Ontario, CA")
+            .unwrap();
+        assert_eq!(ottawa_agg.visit_count, 2);
+
+        // Portland should be "Portland, Unknown, US" (missing region)
+        let portland_agg = aggregates
+            .iter()
+            .find(|a| a.dimension == "Portland, Unknown, US")
+            .unwrap();
+        assert_eq!(portland_agg.visit_count, 1);
+    }
+
+    #[sqlx::test]
+    async fn test_analytics_aggregate_by_region_formatting(pool: PgPool) {
+        let storage = storage(pool);
+
+        storage
+            .create_with_code("test", "https://example.com", Some("user1"))
+            .await
+            .unwrap();
+
+        let time_bucket = 1698768000;
+        let records = vec![
+            // Full data: country and region
+            rollup(
+                "test",
+                time_bucket,
+                Some("CA"),
+                Some("Ontario"),
+                Some("Toronto"),
+                None,
+                5,
+            ),
+            rollup(
+                "test",
+                time_bucket,
+                Some("CA"),
+                Some("Ontario"),
+                Some("Ottawa"),
+                None,
+                3,
+            ),
+            // Different region, same country
+            rollup(
+                "test",
+                time_bucket,
+                Some("CA"),
+                Some("Quebec"),
+                Some("Montreal"),
+                None,
+                2,
+            ),
+            // Missing country (edge case)
+            rollup(
+                "test",
+                time_bucket,
+                None,
+                Some("Texas"),
+                Some("Austin"),
+                None,
+                1,
+            ),
+        ];
+
+        storage.upsert_analytics_batch(records).await.unwrap();
+
+        // Aggregate by region
+        let aggregates = storage
+            .get_analytics_aggregate("test", None, None, AnalyticsGroupBy::Region, 10)
+            .await
+            .unwrap();
+
+        assert_eq!(aggregates.len(), 3);
+
+        let total: i64 = aggregates.iter().map(|a| a.visit_count).sum();
+        assert_eq!(total, 11);
+
+        // Ontario should be "Ontario, CA" with 8 visits (5 + 3)
+        let ontario_agg = aggregates
+            .iter()
+            .find(|a| a.dimension == "Ontario, CA")
+            .unwrap();
+        assert_eq!(ontario_agg.visit_count, 8);
+
+        // Quebec should be "Quebec, CA" with 2 visits
+        let quebec_agg = aggregates
+            .iter()
+            .find(|a| a.dimension == "Quebec, CA")
+            .unwrap();
+        assert_eq!(quebec_agg.visit_count, 2);
+
+        // Texas should be "Texas, Unknown" (missing country)
+        let texas_agg = aggregates
+            .iter()
+            .find(|a| a.dimension == "Texas, Unknown")
+            .unwrap();
+        assert_eq!(texas_agg.visit_count, 1);
+    }
+
+    #[sqlx::test]
+    async fn test_analytics_prune_drops_dimensions(pool: PgPool) {
+        let storage = storage(pool);
+
+        storage
+            .create_with_code("test", "https://example.com", Some("user1"))
+            .await
+            .unwrap();
+
+        // Create analytics data older than 30 days
+        let old_time = crate::clock::unix_now() - (40 * 86400); // 40 days ago
+        let recent_time = crate::clock::unix_now() - (10 * 86400); // 10 days ago
+
+        let records = vec![
+            // Old records (will be pruned)
+            rollup(
+                "test",
+                old_time,
+                Some("US"),
+                Some("CA"),
+                Some("SF"),
+                Some(15169),
+                5,
+            ),
+            rollup(
+                "test",
+                old_time + 3600,
+                Some("US"),
+                Some("CA"),
+                Some("LA"),
+                Some(15169),
+                3,
+            ),
+            rollup(
+                "test",
+                old_time,
+                Some("GB"),
+                Some("England"),
+                Some("London"),
+                Some(16509),
+                2,
+            ),
+            // Recent records (will not be pruned)
+            rollup(
+                "test",
+                recent_time,
+                Some("CA"),
+                Some("Ontario"),
+                Some("Toronto"),
+                None,
+                4,
+            ),
+        ];
+
+        storage.upsert_analytics_batch(records).await.unwrap();
+
+        // Prune with dropping city and region dimensions
+        let (deleted, _inserted) = storage
+            .prune_analytics(30, &["city".to_string(), "region".to_string()])
+            .await
+            .unwrap();
+
+        assert_eq!(deleted, 3, "Should have deleted 3 old entries");
+        // Aggregated entries with current timestamp are created and should remain
+        // (they won't be deleted because their time_bucket is current time > cutoff)
+    }
+
+    #[sqlx::test]
+    async fn test_analytics_prune_sets_time_bucket_to_cutoff(pool: PgPool) {
+        let storage = storage(pool);
+
+        storage
+            .create_with_code("test", "https://example.com", Some("user1"))
+            .await
+            .unwrap();
+
+        // Create analytics data with different hours
+        let old_time = crate::clock::unix_now() - (40 * 86400); // 40 days ago
+
+        let records = vec![
+            rollup(
+                "test",
+                old_time,
+                Some("US"),
+                Some("CA"),
+                Some("SF"),
+                None,
+                5,
+            ),
+            rollup(
+                "test",
+                old_time + 3600,
+                Some("US"),
+                Some("CA"),
+                Some("SF"),
+                None,
+                3,
+            ), // Different hour
+            rollup(
+                "test",
+                old_time + 7200,
+                Some("US"),
+                Some("CA"),
+                Some("SF"),
+                None,
+                2,
+            ), // Another hour
+        ];
+
+        storage.upsert_analytics_batch(records).await.unwrap();
+
+        // Prune (time_bucket is always set to cutoff_time now)
+        let (deleted, inserted) = storage.prune_analytics(30, &[]).await.unwrap();
+
+        assert_eq!(deleted, 3, "Should have deleted 3 old entries");
+        assert_eq!(
+            inserted, 1,
+            "Should have created 1 aggregated entry with all data"
+        );
+
+        // Verify the aggregated entry has time_bucket set to cutoff_time
+        let analytics = storage
+            .get_analytics("test", None, None, 100)
+            .await
+            .unwrap();
+        assert_eq!(analytics.len(), 1);
+        assert_eq!(analytics[0].visit_count, 10); // 5 + 3 + 2
+
+        // The time_bucket should be at the cutoff_time (rounded to hour start)
+        let raw_cutoff = crate::clock::unix_now() - (30 * 86400);
+        let expected_cutoff = (raw_cutoff / 3600) * 3600;
+        assert_eq!(analytics[0].time_bucket, expected_cutoff);
+    }
+
+    #[sqlx::test]
+    async fn test_analytics_aggregate_handles_dropped_markers(pool: PgPool) {
+        let storage = storage(pool);
+
+        storage
+            .create_with_code("test", "https://example.com", Some("user1"))
+            .await
+            .unwrap();
+
+        let time_bucket = 1698768000;
+        let records = vec![
+            // Normal entry
+            rollup(
+                "test",
+                time_bucket,
+                Some("US"),
+                Some("CA"),
+                Some("SF"),
+                None,
+                5,
+            ),
+            // Pruned entry with <dropped> markers
+            rollup(
+                "test",
+                time_bucket,
+                Some("US"),
+                Some("<dropped>"),
+                Some("<dropped>"),
+                None,
+                3,
+            ),
+        ];
+
+        storage.upsert_analytics_batch(records).await.unwrap();
+
+        // Aggregate by city
+        let city_aggregates = storage
+            .get_analytics_aggregate("test", None, None, AnalyticsGroupBy::City, 10)
+            .await
+            .unwrap();
+
+        assert_eq!(city_aggregates.len(), 2);
+
+        // Normal entry should be formatted as "SF, CA, US"
+        let sf_agg = city_aggregates.iter().find(|a| a.dimension == "SF, CA, US");
+        assert!(sf_agg.is_some(), "Should have SF, CA, US entry");
+        assert_eq!(sf_agg.unwrap().visit_count, 5);
+
+        // Dropped entry should remain as "<dropped>"
+        let dropped_agg = city_aggregates.iter().find(|a| a.dimension == "<dropped>");
+        assert!(dropped_agg.is_some(), "Should have <dropped> entry");
+        assert_eq!(dropped_agg.unwrap().visit_count, 3);
+
+        // Aggregate by region
+        let region_aggregates = storage
+            .get_analytics_aggregate("test", None, None, AnalyticsGroupBy::Region, 10)
+            .await
+            .unwrap();
+
+        assert_eq!(region_aggregates.len(), 2);
+
+        // Normal entry should be formatted as "CA, US"
+        let ca_agg = region_aggregates.iter().find(|a| a.dimension == "CA, US");
+        assert!(ca_agg.is_some(), "Should have CA, US entry");
+
+        // Dropped entry should remain as "<dropped>"
+        let dropped_region_agg = region_aggregates
+            .iter()
+            .find(|a| a.dimension == "<dropped>");
+        assert!(
+            dropped_region_agg.is_some(),
+            "Should have <dropped> entry for region"
+        );
+    }
+
+    // Search functionality tests
+    #[sqlx::test]
+    async fn test_search_by_short_code(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create test URLs
+        storage
+            .create_with_code("abc123", "https://example.com/1", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("xyz789", "https://example.com/2", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("abc456", "https://different.com/3", Some("user2"))
+            .await
+            .unwrap();
+
+        // Search for "abc" - should find abc123 and abc456
+        let params = SearchParams {
+            q: "abc".to_string(),
+            created_by: None,
+            created_from: None,
+            created_to: None,
+            is_active: None,
+            limit: 50,
+            cursor: None,
+        };
+
+        let result = storage.search(&params, true, None).await.unwrap();
+        assert_eq!(result.items.len(), 2);
+        assert!(result.items.iter().any(|u| u.short_code == "abc123"));
+        assert!(result.items.iter().any(|u| u.short_code == "abc456"));
+    }
+
+    #[sqlx::test]
+    async fn test_search_by_original_url(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create test URLs
+        storage
+            .create_with_code("link1", "https://github.com/project", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("link2", "https://GITHUB.com/other", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("link3", "https://example.com/test", Some("user1"))
+            .await
+            .unwrap();
+
+        // Search for "github" - should find both github URLs (case-insensitive)
+        let params = SearchParams {
+            q: "github".to_string(),
+            created_by: None,
+            created_from: None,
+            created_to: None,
+            is_active: None,
+            limit: 50,
+            cursor: None,
+        };
+
+        let result = storage.search(&params, true, None).await.unwrap();
+        assert_eq!(result.items.len(), 2);
+    }
+
+    #[sqlx::test]
+    async fn test_search_user_isolation(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create URLs for different users
+        storage
+            .create_with_code("user1link", "https://example.com/1", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("user2link", "https://example.com/2", Some("user2"))
+            .await
+            .unwrap();
+
+        // Non-admin user1 searching should only see their own URLs
+        let params = SearchParams {
+            q: "link".to_string(),
+            created_by: None,
+            created_from: None,
+            created_to: None,
+            is_active: None,
+            limit: 50,
+            cursor: None,
+        };
+
+        // Non-admin user1 should only see user1link
+        let result = storage.search(&params, false, Some("user1")).await.unwrap();
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].short_code, "user1link");
+
+        // Admin should see all links
+        let result = storage.search(&params, true, Some("admin")).await.unwrap();
+        assert_eq!(result.items.len(), 2);
+    }
+
+    #[sqlx::test]
+    async fn test_search_with_filters(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create test URLs
+        storage
+            .create_with_code("active1", "https://example.com/1", Some("user1"))
+            .await
+            .unwrap();
+
+        // Deactivate one URL
+        storage.deactivate("active1").await.unwrap();
+
+        storage
+            .create_with_code("active2", "https://example.com/2", Some("user1"))
+            .await
+            .unwrap();
+
+        // Search for active URLs only
+        let params = SearchParams {
+            q: "example".to_string(),
+            created_by: None,
+            created_from: None,
+            created_to: None,
+            is_active: Some(true),
+            limit: 50,
+            cursor: None,
+        };
+
+        let result = storage.search(&params, true, None).await.unwrap();
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].short_code, "active2");
+
+        // Search for inactive URLs only
+        let params = SearchParams {
+            q: "example".to_string(),
+            created_by: None,
+            created_from: None,
+            created_to: None,
+            is_active: Some(false),
+            limit: 50,
+            cursor: None,
+        };
+
+        let result = storage.search(&params, true, None).await.unwrap();
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].short_code, "active1");
+    }
+
+    #[sqlx::test]
+    async fn test_search_pagination(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create multiple URLs
+        for i in 0..5 {
+            storage
+                .create_with_code(
+                    &format!("test{}", i),
+                    &format!("https://example.com/{}", i),
+                    Some("user1"),
+                )
+                .await
+                .unwrap();
+        }
+
+        // Search with limit 2
+        let params = SearchParams {
+            q: "test".to_string(),
+            created_by: None,
+            created_from: None,
+            created_to: None,
+            is_active: None,
+            limit: 2,
+            cursor: None,
+        };
+
+        let result = storage.search(&params, true, None).await.unwrap();
+        assert_eq!(result.items.len(), 2);
+        assert!(result.has_more);
+        assert!(result.next_cursor.is_some());
+
+        // Fetch next page
+        let params = SearchParams {
+            q: "test".to_string(),
+            created_by: None,
+            created_from: None,
+            created_to: None,
+            is_active: None,
+            limit: 2,
+            cursor: result.next_cursor,
+        };
+
+        let result2 = storage.search(&params, true, None).await.unwrap();
+        assert_eq!(result2.items.len(), 2);
+        assert!(result2.has_more);
+    }
+
+    #[sqlx::test]
+    async fn test_search_short_code_case_sensitive(pool: PgPool) {
+        let storage = storage(pool);
+
+        // Create URLs with mixed case short codes
+        storage
+            .create_with_code("AbCdEf", "https://example.com/1", Some("user1"))
+            .await
+            .unwrap();
+        storage
+            .create_with_code("abcdef", "https://example.com/2", Some("user1"))
+            .await
+            .unwrap();
+
+        // Search for "AbC" (uppercase) - should only find AbCdEf
+        let params = SearchParams {
+            q: "AbC".to_string(),
+            created_by: None,
+            created_from: None,
+            created_to: None,
+            is_active: None,
+            limit: 50,
+            cursor: None,
+        };
+
+        let result = storage.search(&params, true, None).await.unwrap();
+        // Short code search is case-sensitive, so only AbCdEf should match
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].short_code, "AbCdEf");
     }
 }

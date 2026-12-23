@@ -604,12 +604,12 @@ mod tests {
 #[cfg(test)]
 mod authorization_tests {
     use super::*;
-    use crate::storage::SqliteStorage;
+    use crate::storage::PostgresStorage;
     use serde_json::json;
+    use sqlx::PgPool;
 
-    async fn storage_with_owned_url(owner: &str) -> Arc<dyn Storage> {
-        let storage = SqliteStorage::new("sqlite::memory:", 1).await.unwrap();
-        storage.init().await.unwrap();
+    async fn storage_with_owned_url(pool: PgPool, owner: &str) -> Arc<dyn Storage> {
+        let storage = PostgresStorage::from(pool);
         storage
             .create_with_code("authz", "https://example.com", Some(owner))
             .await
@@ -625,43 +625,43 @@ mod authorization_tests {
         }))))
     }
 
-    #[tokio::test]
-    async fn owner_may_mutate_their_url() {
-        let storage = storage_with_owned_url("owner-1").await;
+    #[sqlx::test]
+    async fn owner_may_mutate_their_url(pool: PgPool) {
+        let storage = storage_with_owned_url(pool, "owner-1").await;
         let result =
             authorize_url_mutation(storage.as_ref(), &claims("owner-1", false), "authz").await;
         assert!(result.is_ok());
     }
 
-    #[tokio::test]
-    async fn admin_may_mutate_any_url() {
-        let storage = storage_with_owned_url("owner-1").await;
+    #[sqlx::test]
+    async fn admin_may_mutate_any_url(pool: PgPool) {
+        let storage = storage_with_owned_url(pool, "owner-1").await;
         let result =
             authorize_url_mutation(storage.as_ref(), &claims("someone-else", true), "authz").await;
         assert!(result.is_ok());
     }
 
-    #[tokio::test]
-    async fn non_owner_non_admin_is_forbidden() {
-        let storage = storage_with_owned_url("owner-1").await;
+    #[sqlx::test]
+    async fn non_owner_non_admin_is_forbidden(pool: PgPool) {
+        let storage = storage_with_owned_url(pool, "owner-1").await;
         let err = authorize_url_mutation(storage.as_ref(), &claims("intruder", false), "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
     }
 
-    #[tokio::test]
-    async fn unauthenticated_caller_is_forbidden() {
-        let storage = storage_with_owned_url("owner-1").await;
+    #[sqlx::test]
+    async fn unauthenticated_caller_is_forbidden(pool: PgPool) {
+        let storage = storage_with_owned_url(pool, "owner-1").await;
         let err = authorize_url_mutation(storage.as_ref(), &None, "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
     }
 
-    #[tokio::test]
-    async fn missing_url_is_not_found() {
-        let storage = storage_with_owned_url("owner-1").await;
+    #[sqlx::test]
+    async fn missing_url_is_not_found(pool: PgPool) {
+        let storage = storage_with_owned_url(pool, "owner-1").await;
         let err = authorize_url_mutation(storage.as_ref(), &claims("owner-1", false), "ghost")
             .await
             .unwrap_err();

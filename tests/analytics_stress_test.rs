@@ -8,7 +8,8 @@ use lynx::analytics::{
     AnalyticsAggregator, AnalyticsEvent, AnalyticsGroupBy, AnalyticsRecord, AnalyticsRollup,
     GeoLocation, IpVersion,
 };
-use lynx::storage::{PostgresStorage, SqliteStorage, Storage};
+use lynx::storage::{PostgresStorage, Storage};
+use sqlx::PgPool;
 use std::sync::Arc;
 use tokio::time::{sleep, Duration};
 
@@ -35,31 +36,12 @@ fn rollup(
     }
 }
 
-/// Helper to create test storage
-async fn create_test_storage() -> Arc<dyn Storage> {
-    let storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    storage.init().await.unwrap();
-    Arc::new(storage)
-}
-
-async fn create_backend_storage() -> Arc<dyn Storage> {
-    if std::env::var("DATABASE_BACKEND").as_deref() == Ok("postgres") {
-        let url = std::env::var("DATABASE_URL")
-            .expect("DATABASE_URL must be set for PostgreSQL integration tests");
-        let storage = PostgresStorage::new(&url, 5).await.unwrap();
-        storage.init().await.unwrap();
-        Arc::new(storage)
-    } else {
-        create_test_storage().await
-    }
-}
-
-#[tokio::test]
-async fn test_graceful_shutdown_persists_saturated_analytics_exactly() {
-    let storage = create_backend_storage().await;
-    let code = format!("analytics_shutdown_{}", std::process::id());
+#[sqlx::test]
+async fn test_graceful_shutdown_persists_saturated_analytics_exactly(pool: PgPool) {
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
+    let code = "analytics_shutdown";
     storage
-        .create_with_code(&code, "https://example.com", None)
+        .create_with_code(code, "https://example.com", None)
         .await
         .unwrap();
 
@@ -78,7 +60,7 @@ async fn test_graceful_shutdown_persists_saturated_analytics_exactly() {
 
     for _ in 0..1_000 {
         aggregator.record_event(AnalyticsEvent {
-            short_code: code.as_str().into(),
+            short_code: code.into(),
             timestamp: 1_000_000,
             client_ip: "127.0.0.1".parse().unwrap(),
         });
@@ -86,7 +68,7 @@ async fn test_graceful_shutdown_persists_saturated_analytics_exactly() {
     aggregator.shutdown().await;
     flush_handle.await.unwrap();
 
-    let persisted = storage.get_analytics(&code, None, None, 100).await.unwrap();
+    let persisted = storage.get_analytics(code, None, None, 100).await.unwrap();
     assert_eq!(
         persisted.iter().map(|entry| entry.visit_count).sum::<i64>(),
         1_000
@@ -129,10 +111,10 @@ async fn test_concurrent_event_recording() {
     assert_eq!(events.len(), 1000, "Should have all 1000 events");
 }
 
-#[tokio::test]
-async fn test_rapid_flush_cycles() {
+#[sqlx::test]
+async fn test_rapid_flush_cycles(pool: PgPool) {
     // Test that rapid flush cycles don't corrupt data
-    let storage = create_test_storage().await;
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
     let agg = Arc::new(AnalyticsAggregator::new());
 
     // Record initial data
@@ -209,10 +191,10 @@ async fn test_rapid_flush_cycles() {
     );
 }
 
-#[tokio::test]
-async fn test_prune_preserves_data_consistency() {
+#[sqlx::test]
+async fn test_prune_preserves_data_consistency(pool: PgPool) {
     // Test that pruning maintains data consistency and doesn't lose visit counts
-    let storage = create_test_storage().await;
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     // Create a short code
     storage
@@ -272,10 +254,10 @@ async fn test_prune_preserves_data_consistency() {
     assert!(has_dropped_city, "Should have <dropped> marker for city");
 }
 
-#[tokio::test]
-async fn test_aggregation_consistency_with_multiple_upserts() {
+#[sqlx::test]
+async fn test_aggregation_consistency_with_multiple_upserts(pool: PgPool) {
     // Test that multiple upserts maintain consistency
-    let storage = create_test_storage().await;
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     storage
         .create_with_code("multi_upsert", "https://example.com", Some("user1"))
@@ -330,10 +312,10 @@ async fn test_aggregation_consistency_with_multiple_upserts() {
     assert_eq!(analytics[0].visit_count, 18, "Should have 10+5+3=18 visits");
 }
 
-#[tokio::test]
-async fn test_time_range_filtering_edge_cases() {
+#[sqlx::test]
+async fn test_time_range_filtering_edge_cases(pool: PgPool) {
     // Test edge cases in time range filtering
-    let storage = create_test_storage().await;
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     storage
         .create_with_code("time_test", "https://example.com", Some("user1"))
@@ -397,10 +379,10 @@ async fn test_time_range_filtering_edge_cases() {
     assert_eq!(total, 2, "Should include only entry at 2000");
 }
 
-#[tokio::test]
-async fn test_aggregation_with_null_dimensions() {
+#[sqlx::test]
+async fn test_aggregation_with_null_dimensions(pool: PgPool) {
     // Test that aggregation correctly handles NULL dimensions
-    let storage = create_test_storage().await;
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     storage
         .create_with_code("null_test", "https://example.com", Some("user1"))

@@ -4,9 +4,6 @@
 
 # Build artifacts
 target/
-*.db
-*.db-shm
-*.db-wal
 
 # Frontend build artifacts
 frontend/node_modules/

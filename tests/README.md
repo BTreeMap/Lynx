@@ -4,15 +4,21 @@ All tests are Rust. Shell appears only to start a container or check the docs; i
 
 | Target | What it covers | How it runs |
 |---|---|---|
-| Unit tests in `src/` | Parsing, cursors, auth, cache tables, both storage backends | `cargo test` |
-| `storage_integration_test` | Storage behavior and delete protection on SQLite and PostgreSQL | `cargo test` |
+| Unit tests in `src/` | Parsing, cursors, auth, cache tables, storage | `cargo test` |
+| `storage_integration_test` | Storage behavior and delete protection | `cargo test` |
 | `redirect_integration` | The redirect server over real sockets: status codes, HTTP framing, pipelining, refusals, click counts, invalidation | `cargo test` |
 | `*_api_integration`, `analytics_*` | Management API, analytics recording and queries | `cargo test` |
 | `external_harness` | A running Lynx over HTTP, including restart | Ignored; needs a running service |
 | `benchmark_harness` | Load benchmarks | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |
 | `performance_harness` | CPU flamegraphs | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |
 
-`DATABASE_BACKEND=postgres` with a `DATABASE_URL` runs the storage tests against PostgreSQL. Use an empty database: the tests create fixed short codes, and Lynx refuses to delete rows from `urls`, so a second run on the same database fails with conflicts.
+The tests need PostgreSQL 16 or later. `DATABASE_URL` names any database whose user may create others: each test that stores something gets a migrated database of its own, which is dropped when the test passes and kept when it fails.
+
+```bash
+docker run -d --name lynx-test-db -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=lynx -e POSTGRES_PASSWORD=lynx postgres:18-alpine3.23
+DATABASE_URL=postgresql://lynx:lynx@localhost:5432/lynx cargo test
+```
 
 ## External harness
 
@@ -45,6 +51,6 @@ cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
 
 ## CI
 
-- The PR quality gate runs the unit and integration tests on SQLite and on PostgreSQL 18, builds the image, and runs the external harness against it on both databases, with analytics on, a read-only file system and no capabilities.
-- After each image is published to GHCR, the integration workflow runs the external harness against that image on both databases.
+- The PR quality gate runs the unit and integration tests on PostgreSQL 16 and 18, builds the image, and runs the external harness against it, with analytics on, a read-only file system and no capabilities.
+- After each image is published to GHCR, the integration workflow runs the external harness against that image.
 - The performance workflow runs the load benchmarks and flamegraphs; see [docs/MEASURING.md](../docs/MEASURING.md).

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedded via `rust-embed`, SQLite or PostgreSQL. Two HTTP servers in one process: management (API + dashboard, default 8080, authenticated) and redirect (default 3000, public).
+Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedded via `rust-embed`, PostgreSQL 16 or later. Two HTTP servers in one process: management (API + dashboard, default 8080, authenticated) and redirect (default 3000, public).
 
 ## Docs
 
@@ -16,16 +16,16 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 1. Stored links never break.
 2. Management port trusts only verified identity.
 3. Redirect path does no avoidable work.
-4. Both databases behave the same.
-5. Least code, least runtime.
-6. Dashboard state lives in types.
+4. Least code, least runtime.
+5. Dashboard state lives in types.
 
 ## 1. Stored links never break
 
 - Live deployments exist. Any schema or stored-format change keeps existing rows valid and readable.
-- `urls` rows never deleted. Trigger `prevent_urls_delete` (SQLite) / `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` (PostgreSQL) refuses DELETE and TRUNCATE. Keep them. Retire link = `is_active` false; redirect answers 410.
-- PostgreSQL schema = `migrations/`, run by `sqlx::migrate!` at every start, CLI included. Schema change = new file. Never edit applied file: sqlx compares checksums, refuses to start. SQLite schema = `init()` in `src/storage/sqlite.rs`, runs at every start, must stay idempotent. Never drop or rename column holding data without copying it first.
-- Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`; SQLite adds FTS5 tables `urls_fts_code`, `urls_fts_url` kept in step by triggers.
+- `urls` rows never deleted. Triggers `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` refuse DELETE and TRUNCATE. Keep them. Retire link = `is_active` false; redirect answers 410.
+- Schema = `migrations/`, run by `sqlx::migrate!` at every start, CLI included. Schema change = new file. Never edit applied file: sqlx compares checksums, refuses to start. Never drop or rename column holding data without copying it first.
+- Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`. Search uses `pg_trgm` indexes on `urls`.
+- All persistence through `Storage` trait (`storage/trait_def.rs`). No pool or query in handlers.
 - Destination change = `update_url` only; writes old destination to `url_history` first. History only grows. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
 - Destination stored only if `models::location_header` accepts it (visible ASCII, tab): create, update handlers check, answer 400. Redirect cache builds `Location` with same function. Storage layer does not check; old rows may hold raw bytes, redirect answers 500 for them.
 - Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` bytes, never over `models::MAX_SHORT_CODE_BYTES` (config clamps). `CachedStorage` answers longer code as unknown before cache and database: cache counts entries, public port picks keys, so key size must stay bounded. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
@@ -59,29 +59,22 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - No change makes any path slower. Show it by construction (new path does subset of old work: same or fewer system calls, database round trips, allocations, locks, shared writes) or by measurement in ABBA order (`docs/MEASURING.md`). Commit body says which. Crate feature that changes runtime internals (tokio `parking_lot`, allocator) counts as used: keep it unless measurement says drop.
 - Performance claim needs evidence: bench case plus ABBA same-machine runs of server CPU per redirect, analytics on and off, dated file in `docs/benchmarks/`. Method in `docs/MEASURING.md`.
 
-## 4. Both databases behave the same
-
-- All persistence through `Storage` trait (`storage/trait_def.rs`). No pool or query in handlers.
-- Schema or query change lands in `sqlite.rs` and `postgres.rs` together. Mind dialect: `?` vs `$1`, `AUTOINCREMENT` vs `BIGSERIAL`, FTS5 vs `pg_trgm` (optional; `LIKE` works without).
-- Integration tests run on both (`DATABASE_BACKEND`). Change touching storage: run both before commit.
-- CI database image: `postgres:18-alpine3.23`.
-
-## 5. Least code, least runtime
+## 4. Least code, least runtime
 
 - Runs on Linux only. No code, CI job or binary for another system.
 - First check problem exists, then simplest design. Prefer deleting to adding. One implementation per concern. Abstraction only for second real use.
 - Invalid states unrepresentable; push invariants into types. Errors via `Result`, `?`, `thiserror`; `anyhow` at boundaries. Never swallow.
 - Comments rare: only what code cannot say. No doc comments restating names.
-- New code in small single-purpose files. `storage/sqlite.rs`, `storage/postgres.rs`, `storage/cached.rs`, `analytics/aggregator.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
+- New code in small single-purpose files. `storage/postgres.rs`, `storage/cached.rs`, `analytics/aggregator.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
 - No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<dyn Storage>`) fine.
-- Image = `scratch` plus static musl `/lynx` plus CA bundle plus empty `/home/lynx` (uid 1000). No shell, no loader, no shared library. Runs read-only with no capabilities and `no-new-privileges`; external harness starts it that way. Only write path: `/home/lynx` (SQLite). New runtime file only if binary cannot run without it. Keep uid 1000 and `/home/lynx/lynx.db`: deployed SQLite volumes depend on them. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
+- Image = `scratch` plus static musl `/lynx` plus CA bundle. No shell, no loader, no shared library. Runs as uid 1000, read-only, with no capabilities and `no-new-privileges`; external harness starts it that way. Writes no file. New runtime file only if binary cannot run without it. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
 - Binary uses mimalloc on every target (`main.rs`), Microsoft's own bindings pinned to a release tag: musl malloc holds one global lock, and all shipped artifacts share one allocator. Tests and benches link the library, so they keep system allocator.
 - Dependencies latest stable, no unused crate or feature. Test-only crate goes in `[dev-dependencies]`, never behind optional feature.
 - Current time = `clock::unix_now()`; no other clock reading code. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
 - Config = env vars only (`config/mod.rs`). New var: README table, same commit.
 - Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
 
-## 6. Dashboard state lives in types
+## 5. Dashboard state lives in types
 
 - Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`, `components/urls/linkCollection.ts`, `urlActions.ts`, `destinationEditor.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of derivable state.
 - Exclusive states = `readonly` discriminated union, matched exhaustively, closed with `assertNever`. No bag of booleans.
@@ -101,8 +94,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 cd frontend && npm ci && npm run verify          # build, lint, test
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments
-DATABASE_BACKEND=sqlite cargo test
-DATABASE_BACKEND=postgres DATABASE_URL=postgresql://lynx:lynx_password@localhost:5432/lynx cargo test --tests
+DATABASE_URL=postgresql://lynx:lynx@localhost:5432/lynx cargo test
 bash scripts/check-docs-drift.sh
 ```
 
@@ -115,7 +107,7 @@ LYNX_E2E_CONTAINER=lynx LYNX_E2E_CONCURRENCY=100 \
   cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
 ```
 
-GeoIP tests download MaxMind files, skip when download fails. Done = commands above pass, storage change checked on both databases, test added for changed behavior. CI gate: `pr-quality-gate.yml`, on pull requests to `main` or by manual dispatch.
+GeoIP tests download MaxMind files, skip when download fails. `#[sqlx::test]` gives test a migrated database of its own (`DATABASE_URL` user must be allowed to create databases). CI runs PostgreSQL 16 and 18. Done = commands above pass, test added for changed behavior. CI gate: `pr-quality-gate.yml`, on pull requests to `main` or by manual dispatch.
 
 ## Layout
 
@@ -126,8 +118,8 @@ GeoIP tests download MaxMind files, skip when download fails. Done = commands ab
 | `src/auth/` | Token validation: OIDC, Cloudflare Access, none |
 | `src/api/` | Management routes, handlers, analytics API, embedded dashboard |
 | `src/redirect/` | Redirect server: per-core connection loop, hot table, HTTP subset |
-| `migrations/` | PostgreSQL schema |
-| `src/storage/` | `Storage` trait, SQLite, PostgreSQL, cache and click actor |
+| `migrations/` | Database schema |
+| `src/storage/` | `Storage` trait, PostgreSQL, cache and click actor |
 | `src/analytics/` | Client IP extraction, GeoIP, aggregator |
 | `src/cursor.rs` | Signed pagination cursors |
 | `build.rs` | Code-length table, frontend build |

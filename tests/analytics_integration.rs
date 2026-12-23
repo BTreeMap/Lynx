@@ -5,7 +5,8 @@
 //! restricted CI environments).
 
 use lynx::analytics::{AnalyticsAggregator, AnalyticsGroupBy, AnalyticsRollup, GeoIpService};
-use lynx::storage::{SqliteStorage, Storage};
+use lynx::storage::{PostgresStorage, Storage};
+use sqlx::PgPool;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -112,17 +113,15 @@ async fn test_geoip_lookups() {
     assert!(geo6.asn.is_some(), "Should have ASN for IPv6");
 }
 
-#[tokio::test]
-async fn test_storage_integration() {
+#[sqlx::test]
+async fn test_storage_integration(pool: PgPool) {
     let Some((city, asn)) = get_dbs().await else {
         println!("SKIPPED: GeoIP databases not available");
         return;
     };
 
     // Setup storage
-    let storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    storage.init().await.unwrap();
-    let storage: Arc<dyn Storage> = Arc::new(storage);
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     // Setup GeoIP
     let geoip = Arc::new(
@@ -205,16 +204,14 @@ async fn test_storage_integration() {
     );
 }
 
-#[tokio::test]
-async fn test_auto_flush() {
+#[sqlx::test]
+async fn test_auto_flush(pool: PgPool) {
     let Some((city, asn)) = get_dbs().await else {
         println!("SKIPPED: GeoIP databases not available");
         return;
     };
 
-    let storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    storage.init().await.unwrap();
-    let storage: Arc<dyn Storage> = Arc::new(storage);
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     let geoip = Arc::new(
         GeoIpService::new(Some(city.to_str().unwrap()), Some(asn.to_str().unwrap())).unwrap(),
@@ -268,16 +265,14 @@ async fn test_auto_flush() {
     assert!(total > 0, "Should have flushed data");
 }
 
-#[tokio::test]
-async fn test_aggregation_dimensions() {
+#[sqlx::test]
+async fn test_aggregation_dimensions(pool: PgPool) {
     let Some((city, asn)) = get_dbs().await else {
         println!("SKIPPED: GeoIP databases not available");
         return;
     };
 
-    let storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    storage.init().await.unwrap();
-    let storage: Arc<dyn Storage> = Arc::new(storage);
+    let storage: Arc<dyn Storage> = Arc::new(PostgresStorage::from(pool));
 
     let geoip = Arc::new(
         GeoIpService::new(Some(city.to_str().unwrap()), Some(asn.to_str().unwrap())).unwrap(),

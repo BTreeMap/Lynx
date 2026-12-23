@@ -2,53 +2,20 @@
 //!
 //! These tests ensure comprehensive coverage of storage functionality including
 //! user management, link operations, and admin features.
-//!
-//! Tests can be filtered by database backend using the DATABASE_BACKEND environment variable:
-//! - `DATABASE_BACKEND=sqlite cargo test` - Run only SQLite tests
-//! - `DATABASE_BACKEND=postgres cargo test` - Run only PostgreSQL tests
-//! - By default, both backends are tested
 
-use lynx::storage::{CachedStorage, ClickIncrement, PostgresStorage, SqliteStorage, Storage};
+use lynx::storage::{CachedStorage, ClickIncrement, PostgresStorage, Storage};
+use sqlx::PgPool;
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use tokio::sync::OnceCell;
 
-/// Mutex to serialize all Postgres tests since they share the same database instance.
-/// This prevents concurrent tests from conflicting with each other, especially when
-/// one test performs table-level operations like TRUNCATE that acquire exclusive locks.
-static POSTGRES_TABLE_LOCK: OnceCell<Arc<tokio::sync::Mutex<()>>> = OnceCell::const_new();
-
-/// Get the database backend to test from environment variable
-fn should_test_backend(backend: &str) -> bool {
-    match std::env::var("DATABASE_BACKEND") {
-        Ok(val) => val.to_lowercase() == backend.to_lowercase(),
-        Err(_) => true, // Test all backends if not specified
-    }
+fn storage(pool: PgPool) -> Arc<dyn Storage> {
+    Arc::new(PostgresStorage::from(pool))
 }
 
-/// Helper to create SQLite test storage
-async fn create_sqlite_storage() -> Arc<dyn Storage> {
-    let storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    storage.init().await.unwrap();
-    Arc::new(storage)
-}
-
-/// Helper to create PostgreSQL test storage
-async fn create_postgres_storage() -> Option<Arc<dyn Storage>> {
-    let db_url = std::env::var("DATABASE_URL").ok()?;
-    let storage = PostgresStorage::new(&db_url, 5).await.ok()?;
-    storage.init().await.ok()?;
-    Some(Arc::new(storage))
-}
-
-#[tokio::test]
-async fn test_concurrent_url_creation_sqlite() {
-    if !should_test_backend("sqlite") {
-        return;
-    }
-
+#[sqlx::test]
+async fn test_concurrent_url_creation(pool: PgPool) {
     // Test that concurrent URL creation handles conflicts correctly
-    let storage = create_sqlite_storage().await;
+    let storage = storage(pool);
 
     let mut handles = vec![];
 
@@ -88,14 +55,10 @@ async fn test_concurrent_url_creation_sqlite() {
     assert_eq!(conflict_count, 9, "All others should get conflict");
 }
 
-#[tokio::test]
-async fn test_user_management_lifecycle_sqlite() {
-    if !should_test_backend("sqlite") {
-        return;
-    }
-
+#[sqlx::test]
+async fn test_user_management_lifecycle(pool: PgPool) {
     // Test complete user lifecycle: create, update, promote, demote
-    let storage = create_sqlite_storage().await;
+    let storage = storage(pool);
 
     // Create user
     storage
@@ -138,10 +101,10 @@ async fn test_user_management_lifecycle_sqlite() {
     assert!(!demoted_again);
 }
 
-#[tokio::test]
-async fn test_bulk_link_operations() {
+#[sqlx::test]
+async fn test_bulk_link_operations(pool: PgPool) {
     // Test bulk deactivate and reactivate
-    let storage = create_sqlite_storage().await;
+    let storage = storage(pool);
 
     // Create multiple links for a user
     for i in 1..=5 {
@@ -204,10 +167,10 @@ async fn test_bulk_link_operations() {
     }
 }
 
-#[tokio::test]
-async fn test_cursor_pagination() {
+#[sqlx::test]
+async fn test_cursor_pagination(pool: PgPool) {
     // Test cursor-based pagination for listing URLs
-    let storage = create_sqlite_storage().await;
+    let storage = storage(pool);
 
     // Create 10 links with known timestamps
     for i in 0..10 {
@@ -263,10 +226,10 @@ async fn test_cursor_pagination() {
     assert_eq!(all_codes.len(), 10, "Should paginate through all items");
 }
 
-#[tokio::test]
-async fn test_user_link_isolation() {
+#[sqlx::test]
+async fn test_user_link_isolation(pool: PgPool) {
     // Test that users can only see their own links
-    let storage = create_sqlite_storage().await;
+    let storage = storage(pool);
 
     // Create links for different users
     storage
@@ -308,10 +271,10 @@ async fn test_user_link_isolation() {
     assert_eq!(admin_links.len(), 3);
 }
 
-#[tokio::test]
-async fn test_click_increment_consistency() {
+#[sqlx::test]
+async fn test_click_increment_consistency(pool: PgPool) {
     // Test that concurrent click increments are consistent
-    let storage = create_sqlite_storage().await;
+    let storage = storage(pool);
 
     storage
         .create_with_code("popular", "https://example.com", Some("user1"))
@@ -337,9 +300,9 @@ async fn test_click_increment_consistency() {
     assert_eq!(url.clicks, 100, "All 100 clicks should be counted");
 }
 
-#[tokio::test]
-async fn test_owned_click_batch_and_zero_amount() {
-    let storage = create_sqlite_storage().await;
+#[sqlx::test]
+async fn test_owned_click_batch_and_zero_amount(pool: PgPool) {
+    let storage = storage(pool);
 
     storage
         .create_with_code("owned", "https://example.com", Some("user1"))
@@ -359,9 +322,9 @@ async fn test_owned_click_batch_and_zero_amount() {
     assert_eq!(url.clicks, 7);
 }
 
-#[tokio::test]
-async fn test_atomic_click_batch_updates_multiple_urls() {
-    let storage = create_sqlite_storage().await;
+#[sqlx::test]
+async fn test_atomic_click_batch_updates_multiple_urls(pool: PgPool) {
+    let storage = storage(pool);
     for code in ["batch-a", "batch-b"] {
         storage
             .create_with_code(code, "https://example.com", None)
@@ -399,43 +362,15 @@ async fn assert_cached_shutdown_persists_exact_clicks(inner: Arc<dyn Storage>, c
     assert_eq!(persisted.clicks, 1_000);
 }
 
-#[tokio::test]
-async fn test_cached_shutdown_persists_exact_clicks_sqlite() {
-    if !should_test_backend("sqlite") {
-        return;
-    }
-
-    assert_cached_shutdown_persists_exact_clicks(create_sqlite_storage().await, "shutdown_sqlite")
-        .await;
+#[sqlx::test]
+async fn test_cached_shutdown_persists_exact_clicks(pool: PgPool) {
+    assert_cached_shutdown_persists_exact_clicks(storage(pool), "shutdown").await;
 }
 
-#[tokio::test]
-async fn test_cached_shutdown_persists_exact_clicks_postgres() {
-    if !should_test_backend("postgres") {
-        return;
-    }
-
-    let lock = POSTGRES_TABLE_LOCK
-        .get_or_init(|| async { Arc::new(tokio::sync::Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-    let Some(storage) = create_postgres_storage().await else {
-        assert_ne!(
-            std::env::var("DATABASE_BACKEND").as_deref(),
-            Ok("postgres"),
-            "DATABASE_URL must be set for PostgreSQL integration tests"
-        );
-        return;
-    };
-    let code = format!("shutdown_pg_{}", std::process::id());
-
-    assert_cached_shutdown_persists_exact_clicks(storage, &code).await;
-}
-
-#[tokio::test]
-async fn test_patch_operations_isolation() {
+#[sqlx::test]
+async fn test_patch_operations_isolation(pool: PgPool) {
     // Test that patch operations don't affect unrelated URLs
-    let storage = create_sqlite_storage().await;
+    let storage = storage(pool);
 
     // Create URLs with various created_by values
     storage
@@ -550,10 +485,10 @@ async fn test_patch_operations_isolation() {
     );
 }
 
-#[tokio::test]
-async fn test_list_user_links_pagination() {
+#[sqlx::test]
+async fn test_list_user_links_pagination(pool: PgPool) {
     // Test pagination for user-specific link listing
-    let storage = create_sqlite_storage().await;
+    let storage = storage(pool);
 
     // Create 15 links for user1
     for i in 0..15 {
@@ -597,84 +532,10 @@ async fn test_list_user_links_pagination() {
     }
 }
 
-#[tokio::test]
-async fn test_sqlite_delete_protection() {
-    if !should_test_backend("sqlite") {
-        return;
-    }
-
+#[sqlx::test]
+async fn test_delete_protection(pool: PgPool) {
     // Test that DELETE operations on urls table are blocked by trigger
-    let storage = create_sqlite_storage().await;
-
-    // Create a test URL
-    storage
-        .create_with_code("test_delete", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
-
-    // Verify the URL exists
-    let url = storage.get_authoritative("test_delete").await.unwrap();
-    assert!(url.is_some());
-
-    // Get direct pool access to attempt DELETE
-    let sqlite_storage = SqliteStorage::new("sqlite::memory:", 5).await.unwrap();
-    sqlite_storage.init().await.unwrap();
-
-    // Create the same URL in the new storage instance
-    sqlite_storage
-        .create_with_code("test_delete2", "https://example.com", Some("user1"))
-        .await
-        .unwrap();
-
-    // Attempt to DELETE directly - this should fail due to trigger
-    let result = sqlx::query("DELETE FROM urls WHERE short_code = ?")
-        .bind("test_delete2")
-        .execute(sqlite_storage.pool.as_ref())
-        .await;
-
-    assert!(result.is_err(), "DELETE should be blocked by trigger");
-
-    let err_msg = result.unwrap_err().to_string();
-    assert!(
-        err_msg.contains("DELETE operations are not allowed") || err_msg.contains("ABORT"),
-        "Error should mention DELETE not allowed, got: {}",
-        err_msg
-    );
-
-    // Verify the URL still exists
-    let url = sqlite_storage
-        .get_authoritative("test_delete2")
-        .await
-        .unwrap();
-    assert!(url.is_some(), "URL should still exist after failed DELETE");
-}
-
-#[tokio::test]
-async fn test_postgres_delete_protection() {
-    if !should_test_backend("postgres") {
-        return;
-    }
-
-    // Acquire lock to serialize all Postgres tests (shared database)
-    let lock = POSTGRES_TABLE_LOCK
-        .get_or_init(|| async { Arc::new(tokio::sync::Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-
-    // Test that DELETE operations on urls table are blocked by trigger
-    use lynx::storage::PostgresStorage;
-
-    // Skip test if DATABASE_URL is not set
-    let db_url = match std::env::var("DATABASE_URL") {
-        Ok(url) => url,
-        Err(_) => {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        }
-    };
-
-    let storage = PostgresStorage::new(&db_url, 5).await.unwrap();
-    storage.init().await.unwrap();
+    let storage = PostgresStorage::from(pool);
 
     // Create a test URL
     storage
@@ -707,40 +568,12 @@ async fn test_postgres_delete_protection() {
         url_after.is_some(),
         "URL should still exist after failed DELETE"
     );
-
-    // Clean up
-    let _ = sqlx::query("UPDATE urls SET is_active = false WHERE short_code = $1")
-        .bind("pg_test_delete")
-        .execute(storage.pool.as_ref())
-        .await;
 }
 
-#[tokio::test]
-async fn test_postgres_truncate_protection() {
-    if !should_test_backend("postgres") {
-        return;
-    }
-
-    // Acquire lock to serialize table-level operations
-    let lock = POSTGRES_TABLE_LOCK
-        .get_or_init(|| async { Arc::new(tokio::sync::Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-
+#[sqlx::test]
+async fn test_truncate_protection(pool: PgPool) {
     // Test that TRUNCATE operations on urls table are blocked by trigger
-    use lynx::storage::PostgresStorage;
-
-    // Skip test if DATABASE_URL is not set
-    let db_url = match std::env::var("DATABASE_URL") {
-        Ok(url) => url,
-        Err(_) => {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        }
-    };
-
-    let storage = PostgresStorage::new(&db_url, 5).await.unwrap();
-    storage.init().await.unwrap();
+    let storage = PostgresStorage::from(pool);
 
     // Create a test URL
     storage
@@ -780,103 +613,11 @@ async fn test_postgres_truncate_protection() {
         count_before.0, count_after.0,
         "URL count should be unchanged after failed TRUNCATE"
     );
-
-    // Clean up
-    let _ = sqlx::query("UPDATE urls SET is_active = false WHERE short_code = $1")
-        .bind("pg_test_truncate")
-        .execute(storage.pool.as_ref())
-        .await;
 }
 
-#[tokio::test]
-async fn test_postgres_concurrent_init() {
-    if !should_test_backend("postgres") {
-        return;
-    }
-
-    // Acquire lock to serialize all Postgres tests (shared database)
-    let lock = POSTGRES_TABLE_LOCK
-        .get_or_init(|| async { Arc::new(tokio::sync::Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-
-    // Test that concurrent init() calls don't cause conflicts
-    use lynx::storage::PostgresStorage;
-
-    // Skip test if DATABASE_URL is not set
-    let db_url = match std::env::var("DATABASE_URL") {
-        Ok(url) => url,
-        Err(_) => {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        }
-    };
-
-    // Create multiple storage instances
-    let mut handles = vec![];
-
-    for i in 0..5 {
-        let url = db_url.clone();
-        let handle = tokio::spawn(async move {
-            let storage = PostgresStorage::new(&url, 5).await.unwrap();
-            storage.init().await.map(|_| i)
-        });
-        handles.push(handle);
-    }
-
-    // All should succeed or at least not cause corruption
-    let mut success_count = 0;
-    for handle in handles {
-        match handle.await.unwrap() {
-            Ok(_) => success_count += 1,
-            Err(e) => {
-                // Some may fail due to concurrent trigger creation, but
-                // the database should not be in an inconsistent state
-                println!("Init failed (acceptable in concurrent scenario): {}", e);
-            }
-        }
-    }
-
-    // At least one should succeed
-    assert!(success_count > 0, "At least one init should succeed");
-
-    // Verify the database is in a consistent state by checking triggers exist
-    let storage = PostgresStorage::new(&db_url, 5).await.unwrap();
-
-    // Check DELETE trigger exists
-    let delete_trigger: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM pg_trigger WHERE tgname = 'prevent_urls_delete_trigger'",
-    )
-    .fetch_one(storage.pool.as_ref())
-    .await
-    .unwrap();
-
-    assert_eq!(
-        delete_trigger.0, 1,
-        "DELETE trigger should exist exactly once"
-    );
-
-    // Check TRUNCATE trigger exists
-    let truncate_trigger: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM pg_trigger WHERE tgname = 'prevent_urls_truncate_trigger'",
-    )
-    .fetch_one(storage.pool.as_ref())
-    .await
-    .unwrap();
-
-    assert_eq!(
-        truncate_trigger.0, 1,
-        "TRUNCATE trigger should exist exactly once"
-    );
-}
-
-#[tokio::test]
-async fn test_url_update_history_sqlite() {
-    if !should_test_backend("sqlite") {
-        return;
-    }
-
-    let storage = create_sqlite_storage().await;
+#[sqlx::test]
+async fn test_url_update_history(pool: PgPool) {
+    let storage = storage(pool);
 
     // Create the initial URL.
     storage
@@ -925,61 +666,6 @@ async fn test_url_update_history_sqlite() {
         .is_none());
 }
 
-#[tokio::test]
-async fn test_url_update_history_postgres() {
-    if !should_test_backend("postgres") {
-        return;
-    }
-
-    // Acquire lock to serialize all Postgres tests (shared database)
-    let lock = POSTGRES_TABLE_LOCK
-        .get_or_init(|| async { Arc::new(tokio::sync::Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-
-    let storage = match create_postgres_storage().await {
-        Some(storage) => storage,
-        None => {
-            println!("SKIPPED: DATABASE_URL not set");
-            return;
-        }
-    };
-
-    // Use a unique short code to avoid collisions in the shared database.
-    let code = format!("pg_hist_{}", std::process::id());
-
-    storage
-        .create_with_code(&code, "https://v1.example.com", Some("owner"))
-        .await
-        .unwrap();
-
-    assert!(storage.get_url_history(&code).await.unwrap().is_empty());
-
-    storage
-        .update_url(&code, "https://v2.example.com", Some("owner"))
-        .await
-        .unwrap()
-        .expect("update should return the URL");
-
-    storage
-        .update_url(&code, "https://v3.example.com", Some("owner"))
-        .await
-        .unwrap()
-        .expect("update should return the URL");
-
-    let active = storage
-        .get_authoritative(&code)
-        .await
-        .unwrap()
-        .expect("URL should exist");
-    assert_eq!(active.original_url, "https://v3.example.com");
-
-    let history = storage.get_url_history(&code).await.unwrap();
-    assert_eq!(history.len(), 2);
-    assert_eq!(history[0].historic_url, "https://v2.example.com");
-    assert_eq!(history[1].historic_url, "https://v1.example.com");
-}
-
 /// Edits one link from many tasks at once. History must hold every destination
 /// the link ever had except the one it has now.
 async fn assert_simultaneous_edits_keep_history(storage: Arc<dyn Storage>) {
@@ -1014,33 +700,7 @@ async fn assert_simultaneous_edits_keep_history(storage: Arc<dyn Storage>) {
     assert_eq!(recorded, destinations);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn test_simultaneous_edits_keep_history_sqlite() {
-    if !should_test_backend("sqlite") {
-        return;
-    }
-
-    // A file, as deployed: connections to a memory database lock differently.
-    let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/simultaneous-edits.db");
-    let _ = std::fs::remove_file(path);
-    let storage = SqliteStorage::new(&format!("sqlite://{path}"), 5)
-        .await
-        .unwrap();
-    storage.init().await.unwrap();
-    assert_simultaneous_edits_keep_history(Arc::new(storage)).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn test_simultaneous_edits_keep_history_postgres() {
-    if !should_test_backend("postgres") {
-        return;
-    }
-
-    if let Some(storage) = create_postgres_storage().await {
-        let lock = POSTGRES_TABLE_LOCK
-            .get_or_init(|| async { Arc::new(tokio::sync::Mutex::new(())) })
-            .await;
-        let _guard = lock.lock().await;
-        assert_simultaneous_edits_keep_history(storage).await;
-    }
+#[sqlx::test]
+async fn test_simultaneous_edits_keep_history(pool: PgPool) {
+    assert_simultaneous_edits_keep_history(storage(pool)).await;
 }

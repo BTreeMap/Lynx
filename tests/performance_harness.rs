@@ -16,8 +16,8 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use lynx::api::create_api_router;
 use lynx::auth::AuthService;
 use lynx::config::{
-    AnalyticsConfig, AuthConfig, AuthMode, CacheConfig, Config, DatabaseBackend, DatabaseConfig,
-    FrontendConfig, PaginationConfig, RedirectMode,
+    AnalyticsConfig, AuthConfig, AuthMode, CacheConfig, Config, DatabaseConfig, FrontendConfig,
+    PaginationConfig, RedirectMode,
 };
 use lynx::redirect::{RedirectOptions, RedirectServer};
 use lynx::storage::{CachedStorage, PostgresStorage, Storage};
@@ -261,7 +261,6 @@ async fn serve(router: Router) -> Result<(String, JoinHandle<()>)> {
 fn harness_config(database_url: String) -> Config {
     Config {
         database: DatabaseConfig {
-            backend: DatabaseBackend::Postgres,
             url: database_url,
             max_connections: 50,
         },

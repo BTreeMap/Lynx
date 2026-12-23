@@ -127,7 +127,6 @@ impl CacheConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
-    pub backend: DatabaseBackend,
     pub url: String,
     #[serde(default = "DatabaseConfig::default_max_connections")]
     pub max_connections: u32,
@@ -137,13 +136,6 @@ impl DatabaseConfig {
     const fn default_max_connections() -> u32 {
         30
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DatabaseBackend {
-    Sqlite,
-    Postgres,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,16 +274,7 @@ impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         dotenvy::dotenv().ok();
 
-        let backend_str =
-            std::env::var("DATABASE_BACKEND").unwrap_or_else(|_| "sqlite".to_string());
-
-        let backend = match backend_str.to_lowercase().as_str() {
-            "postgres" | "postgresql" => DatabaseBackend::Postgres,
-            _ => DatabaseBackend::Sqlite,
-        };
-
-        let database_url =
-            std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://./lynx.db".to_string());
+        let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL must be set")?;
 
         let database_max_connections = std::env::var("DATABASE_MAX_CONNECTIONS")
             .ok()
@@ -490,7 +473,6 @@ impl Config {
 
         Ok(Config {
             database: DatabaseConfig {
-                backend,
                 url: database_url,
                 max_connections: database_max_connections,
             },

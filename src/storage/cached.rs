@@ -290,18 +290,11 @@ impl RedirectTarget {
     pub fn analytics_code(&self) -> Arc<str> {
         Arc::clone(&self.cached.analytics_code)
     }
+}
 
-    #[cfg(test)]
-    pub(crate) fn for_test(short_code: &str) -> Self {
-        Self::new(CachedUrl::new(Arc::new(ShortenedUrl {
-            id: 0,
-            short_code: short_code.to_owned(),
-            original_url: format!("https://example.com/{short_code}"),
-            created_at: 0,
-            created_by: None,
-            clicks: 0,
-            is_active: true,
-        })))
+impl From<ShortenedUrl> for RedirectTarget {
+    fn from(url: ShortenedUrl) -> Self {
+        Self::new(CachedUrl::new(Arc::new(url)))
     }
 }
 
@@ -748,7 +741,8 @@ impl Storage for CachedStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::SqliteStorage;
+    use crate::storage::PostgresStorage;
+    use sqlx::PgPool;
 
     #[tokio::test]
     async fn owned_click_recovers_code_when_actor_is_closed() {
@@ -808,10 +802,9 @@ mod tests {
         assert_eq!(read_view.get("overflow").map(|count| *count), Some(100));
     }
 
-    #[tokio::test]
-    async fn graceful_shutdown_persists_queued_and_overflow_clicks() {
-        let inner = Arc::new(SqliteStorage::new("sqlite::memory:", 1).await.unwrap());
-        inner.init().await.unwrap();
+    #[sqlx::test]
+    async fn graceful_shutdown_persists_queued_and_overflow_clicks(pool: PgPool) {
+        let inner = Arc::new(PostgresStorage::from(pool));
         inner
             .create_with_code("durable", "https://example.com", None)
             .await
@@ -847,9 +840,8 @@ mod tests {
         read.unwrap();
     }
 
-    async fn on_one_link() -> CachedStorage {
-        let inner = Arc::new(SqliteStorage::new("sqlite::memory:", 1).await.unwrap());
-        inner.init().await.unwrap();
+    fn on_one_link(pool: PgPool) -> CachedStorage {
+        let inner = Arc::new(PostgresStorage::from(pool));
         CachedStorage::new(inner, 10, 3_600, 1, 3_600_000)
     }
 
@@ -858,9 +850,9 @@ mod tests {
         Some(link.location().unwrap().to_vec())
     }
 
-    #[tokio::test]
-    async fn a_read_that_a_change_overtook_is_not_served_after_it() {
-        let storage = on_one_link().await;
+    #[sqlx::test]
+    async fn a_read_that_a_change_overtook_is_not_served_after_it(pool: PgPool) {
+        let storage = on_one_link(pool);
         let old = storage
             .create_with_code("link", "https://example.com/old", None)
             .await
@@ -879,9 +871,9 @@ mod tests {
         assert_eq!(destination(&storage).await, new);
     }
 
-    #[tokio::test]
-    async fn a_link_asked_for_while_it_is_created_is_found_afterwards() {
-        let storage = on_one_link().await;
+    #[sqlx::test]
+    async fn a_link_asked_for_while_it_is_created_is_found_afterwards(pool: PgPool) {
+        let storage = on_one_link(pool);
 
         late_read(&storage, None, async {
             storage
@@ -895,9 +887,9 @@ mod tests {
         assert_eq!(destination(&storage).await, new);
     }
 
-    #[tokio::test]
-    async fn a_read_that_a_bulk_change_overtook_is_not_served_after_it() {
-        let storage = on_one_link().await;
+    #[sqlx::test]
+    async fn a_read_that_a_bulk_change_overtook_is_not_served_after_it(pool: PgPool) {
+        let storage = on_one_link(pool);
         let old = storage
             .create_with_code("link", "https://example.com/old", Some("owner"))
             .await
@@ -916,10 +908,9 @@ mod tests {
         assert!(!link.is_active());
     }
 
-    #[tokio::test]
-    async fn an_overlong_code_reaches_neither_the_cache_nor_the_database() {
-        let inner = Arc::new(SqliteStorage::new("sqlite::memory:", 1).await.unwrap());
-        inner.init().await.unwrap();
+    #[sqlx::test]
+    async fn an_overlong_code_reaches_neither_the_cache_nor_the_database(pool: PgPool) {
+        let inner = Arc::new(PostgresStorage::from(pool));
         let longest = "a".repeat(MAX_SHORT_CODE_BYTES);
         let overlong = "a".repeat(MAX_SHORT_CODE_BYTES + 1);
         for code in [&longest, &overlong] {
