@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing::info;
 
 use lynx::auth::AuthService;
@@ -437,6 +438,9 @@ async fn handle_analytics_command(command: AnalyticsCommands) -> Result<()> {
     Ok(())
 }
 
+/// Docker kills after 10 seconds: rest is for saving.
+const API_GRACE: Duration = Duration::from_secs(3);
+
 async fn run_server() -> Result<()> {
     let config = Arc::new(Config::from_env()?);
     info!("Loaded configuration");
@@ -594,7 +598,7 @@ async fn run_server() -> Result<()> {
         .with_context(|| format!("Redirect server cannot listen on {redirect_addr}"))?;
     info!("🚀 Redirect server listening on http://{}", redirect_addr);
 
-    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
     tokio::spawn(async move {
         use tokio::signal::unix::{signal, SignalKind};
@@ -613,12 +617,14 @@ async fn run_server() -> Result<()> {
             }
         }
 
-        let _ = shutdown_tx.send(());
+        let _ = shutdown_tx.send(true);
     });
+    let stopping = |mut stop: tokio::sync::watch::Receiver<bool>| async move {
+        let _ = stop.wait_for(|stop| *stop).await;
+    };
 
-    let api_server = axum::serve(api_listener, api_router).with_graceful_shutdown(async {
-        let _ = shutdown_rx.await;
-    });
+    let api_server =
+        axum::serve(api_listener, api_router).with_graceful_shutdown(stopping(shutdown_rx.clone()));
 
     let redirect_server = lynx::redirect::RedirectServer::start(
         redirect_listener,
@@ -633,7 +639,11 @@ async fn run_server() -> Result<()> {
         },
     )?;
 
-    let result = api_server.await;
+    // Request that never ends must not keep clicks from being saved.
+    let result = tokio::select! {
+        result = api_server => result,
+        () = async { stopping(shutdown_rx).await; tokio::time::sleep(API_GRACE).await } => Ok(()),
+    };
     redirect_server.shutdown().await;
 
     info!("Flushing cached data before shutdown...");
@@ -656,9 +666,7 @@ async fn run_server() -> Result<()> {
 fn format_time(seconds: i64) -> String {
     // httpdate covers 1970 to 9999.
     if (0..253_402_300_800).contains(&seconds) {
-        httpdate::fmt_http_date(
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds as u64),
-        )
+        httpdate::fmt_http_date(std::time::UNIX_EPOCH + Duration::from_secs(seconds as u64))
     } else {
         seconds.to_string()
     }

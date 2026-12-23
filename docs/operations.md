@@ -112,7 +112,7 @@ docker compose exec lynx /lynx analytics prune --retention-days 30 --drop city,r
 
 ## Storage
 
-A change of destination is committed before the API call returns. Clicks and analytics are buffered in memory instead, and written every 5 and 60 seconds by default. On SIGTERM, which `docker stop` sends, or SIGINT, Lynx flushes both buffers before it exits; a hard kill loses what is still in them.
+A change of destination is committed before the API call returns. Clicks and analytics are buffered in memory instead, and written every 5 and 60 seconds by default. On SIGTERM, which `docker stop` sends, or SIGINT, Lynx gives open API requests three seconds to finish and flushes both buffers before it exits; a hard kill loses what is still in them.
 
 Links are never deleted, and every change of destination appends the earlier one to the link's history. Database triggers refuse any deletion of either.
 
