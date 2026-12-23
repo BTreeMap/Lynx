@@ -42,7 +42,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 ## 2. Management port trusts only verified identity
 
-- `AuthService::authenticate` → `AuthClaims`. `oauth`: Bearer JWT, checked against JWKS, issuer, audience. `cloudflare`: `Cf-Access-Jwt-Assertion`, checked against team certs, audience. `none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`.
+- `AuthService::authenticate` → `AuthClaims`. `oauth`: Bearer JWT. `cloudflare`: `Cf-Access-Jwt-Assertion`. Both: one `TokenValidator` (`auth/token.rs`): signature, `iss`, `aud`, `exp`, all required, since `jsonwebtoken` alone lets missing claim pass. Key set: renewed in background, old keys stay if that fails, unknown key id = at most one fetch in 30 s. `none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`.
 - `AUTH_MODE=none` for tests and trials only. Never weaken a check to make a test pass.
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
 - Admin = claim (`is_admin`, `roles`, `role`) or `users.promoted_at` set (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin (`visible_owner`).

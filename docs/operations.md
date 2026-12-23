@@ -33,7 +33,9 @@ The image contains one static binary and a CA bundle, and runs as uid 1000 with 
 
 Lynx logs the mode at startup. Check this line after a change, because a value that Lynx does not know falls back to `none` with only a warning.
 
-In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set. It uses the RSA keys in this set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256. Lynx fetches the set at startup, and again when its lifetime has passed or when a token names an unknown key. If the first fetch fails, Lynx does not start with `oauth`, whereas with `cloudflare` it starts and tries again on the first request.
+In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set, and refuses a token that lacks one of these claims. Some providers leave the audience out of access tokens; configure them to include the value of `OAUTH_AUDIENCE`. Lynx uses the RSA keys in the set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256.
+
+Lynx fetches the key set at startup and again each time its lifetime has passed. If a fetch fails, Lynx keeps the keys it has and tries again every 30 seconds. A token that names an unknown key also causes a fetch, but at most one in 30 seconds, so a new key works after at most that time and forged tokens cannot flood the provider. If the first fetch fails, Lynx does not start with `oauth`, whereas with `cloudflare` it starts and tries again when a request arrives.
 
 A user is identified by the `sub` claim alone. The dashboard displays the `email` claim of the caller's own token, which Lynx neither stores nor logs.
 
