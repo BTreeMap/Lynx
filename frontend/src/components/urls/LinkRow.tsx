@@ -10,26 +10,30 @@ import { buildShortLink, linkPath, withoutHttps } from '../../utils/url';
 import { LinkTile } from './LinkTile';
 import { useLinkActions } from './useLinkActions';
 
+// What link's page gets from row that led there.
+export interface LinkState {
+    readonly list: string;
+    readonly url: ShortenedUrl;
+}
+
 export interface LinkRowProps {
     readonly url: ShortenedUrl;
     /** Where Back on the page of the link leads. */
     readonly list: string;
-    readonly onChange: (url: ShortenedUrl) => void;
 }
 
 /** Redraws only when its own link changed. */
-export const LinkRow = memo(({ url, list, onChange }: LinkRowProps) => {
+export const LinkRow = memo(({ url, list }: LinkRowProps) => {
     const { short_code: code, is_active: active } = url;
     const navigate = useNavigate();
-    const { items, question, error } = useLinkActions(url, onChange, () =>
-        navigate(`${linkPath(code)}/edit`, { state: { list } }),
-    );
+    const state: LinkState = { list, url };
+    const { items, question, error } = useLinkActions(url, () => navigate(`${linkPath(code)}/edit`, { state }));
     const link = buildShortLink(code, url.redirect_base_url);
     return (
         <li>
             <div className={active ? 'row' : 'row off'}>
                 <LinkTile url={url} />
-                <Link to={linkPath(code)} state={{ list }} className="what">
+                <Link to={linkPath(code)} state={state} className="what">
                     <span className="cut">{code}</span>
                     {active ? (
                         <span className="soft small cut">{withoutHttps(url.original_url)}</span>

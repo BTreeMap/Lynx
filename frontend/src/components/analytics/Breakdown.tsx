@@ -1,92 +1,60 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '#kit/Button.tsx';
 import { Note } from '#kit/Note.tsx';
+import { Unroll } from '#kit/Unroll.tsx';
+import { useAnswer, useKept } from '#kit/useAnswer.ts';
 import { day } from '#kit/words.ts';
-import { apiClient } from '../../api';
-import { useRemoteQuery, type Fetcher } from '../../hooks/useRemoteQuery';
-import { messageOf, valueOf } from '../../lib/remoteData';
-import type { AnalyticsAggregateResponse, AnalyticsResponse } from '../../types';
+import { groups } from '../../sources';
 import { formatCount, formatHour } from '../../utils/format';
-import { NOT_LOADED } from './Clicks';
-import { placeOf, toGroups, type Dimension } from './dimensions';
+import type { Group } from './dimensions';
 
 const TABS = [
-    { name: 'Country', dimension: 'country' },
-    { name: 'Region', dimension: 'region' },
-    { name: 'City', dimension: 'city' },
-    { name: 'Network', dimension: 'asn' },
-    { name: 'Recent', dimension: null },
+    { name: 'Country', by: 'country' },
+    { name: 'Region', by: 'region' },
+    { name: 'City', by: 'city' },
+    { name: 'Network', by: 'asn' },
+    { name: 'Recent', by: 'latest' },
 ] as const;
-
-const LIMIT = 20;
 
 /** Where the clicks came from, one view at a time. Each is read when it is opened. */
 export const Breakdown = ({ code }: { code: string }) => {
-    const [tab, setTab] = useState<(typeof TABS)[number]>(TABS[0]);
+    const [by, setBy] = useState<(typeof TABS)[number]['by']>('country');
+    // Old view's rows stay until next ones are here: what is below keeps its place.
+    const [{ value, error }, isAsking] = useKept(useAnswer(groups(code, by)));
     return (
         <section className="group">
             <div className="tabs" role="group" aria-label="Clicks by">
                 {TABS.map((each) => (
-                    <Button key={each.name} kind="quiet" aria-pressed={each === tab} onClick={() => setTab(each)}>
+                    <Button key={each.by} kind="quiet" aria-pressed={each.by === by} onClick={() => setBy(each.by)}>
                         {each.name}
                     </Button>
                 ))}
             </div>
-            {tab.dimension ? <Groups code={code} dimension={tab.dimension} /> : <Recent code={code} />}
+            {error && <Note>{error}</Note>}
+            {(value || !error) && (
+                <Unroll ready={value !== undefined}>{value && <Bars key={by} groups={value} isAsking={isAsking} />}</Unroll>
+            )}
         </section>
     );
 };
 
-const Groups = ({ code, dimension }: { code: string; dimension: Dimension }) => {
-    const fetcher = useMemo<Fetcher<AnalyticsAggregateResponse>>(
-        () => (signal) => apiClient.getAnalyticsAggregate(code, { groupBy: dimension, limit: LIMIT, signal }),
-        [code, dimension],
-    );
-    const { state } = useRemoteQuery(fetcher, NOT_LOADED);
-    const response = valueOf(state);
-    const groups = response && toGroups(response.aggregates, response.clicks, dimension);
+const Bars = ({ groups, isAsking }: { groups: readonly Group[]; isAsking: boolean }) => {
+    // Such as server without location database.
+    if (groups.length === 0) return <p className="soft">Not recorded</p>;
     return (
-        <Bars error={messageOf(state)} count={groups?.length}>
-            {groups?.map(({ key, name, clicks, length }) => (
+        <ul className="bars" aria-busy={isAsking}>
+            {groups.map(({ key, name, clicks, length, at }) => (
                 <li key={key} className="bar">
-                    <i style={{ width: `${100 * length}%` }} />
+                    {length > 0 && <i style={{ width: `${100 * length}%` }} />}
                     <span className="grow cut">{name}</span>
-                    <span className="soft">{formatCount(clicks)}</span>
+                    {at !== undefined && (
+                        <span className="soft">
+                            {day(at * 1000)}, {formatHour(at)}
+                        </span>
+                    )}
+                    <span className="count soft">{formatCount(clicks)}</span>
                 </li>
             ))}
-        </Bars>
-    );
-};
-
-const Recent = ({ code }: { code: string }) => {
-    const fetcher = useMemo<Fetcher<AnalyticsResponse>>(
-        () => (signal) => apiClient.getAnalytics(code, { limit: LIMIT, signal }),
-        [code],
-    );
-    const { state } = useRemoteQuery(fetcher, NOT_LOADED);
-    const entries = valueOf(state)?.entries;
-    return (
-        <Bars error={messageOf(state)} count={entries?.length}>
-            {entries?.map((entry, i) => (
-                <li key={i} className="bar">
-                    <span className="grow cut">{placeOf(entry)}</span>
-                    <span className="soft">
-                        {day(entry.time_bucket * 1000)}, {formatHour(entry.time_bucket)}
-                    </span>
-                    <span className="count soft">{formatCount(entry.visit_count)}</span>
-                </li>
-            ))}
-        </Bars>
-    );
-};
-
-const Bars = ({ error, count, children }: { error?: string; count?: number; children: React.ReactNode }) => {
-    if (error) return <Note>{error}</Note>;
-    // A server without a location database, for one, has nothing to tell.
-    if (count === 0) return <p className="soft">Not recorded</p>;
-    return (
-        <ul className="bars" aria-busy={count === undefined}>
-            {children}
         </ul>
     );
 };

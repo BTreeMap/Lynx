@@ -2,11 +2,17 @@ import { useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Download, Search, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { Empty } from '#kit/Animal.tsx';
-import { Button, IconButton } from '#kit/Button.tsx';
+import { changed } from '#kit/answers.ts';
+import { IconButton } from '#kit/Button.tsx';
 import { CopyButton } from '#kit/Copy.tsx';
 import { Made } from '#kit/Made.tsx';
+import { More } from '#kit/More.tsx';
 import { Note } from '#kit/Note.tsx';
+import type { Pages } from '#kit/pages.ts';
+import { Unroll } from '#kit/Unroll.tsx';
+import { useAnswer, useKept } from '#kit/useAnswer.ts';
 import { lynx } from '../face';
+import { links, moreLinks } from '../sources';
 import type { ShortenedUrl } from '../types';
 import { buildShortLink, withoutHttps } from '../utils/url';
 import { Page } from './Page';
@@ -17,12 +23,12 @@ import { isFiltered, NO_FILTERS, readFilters, writeFilters, type Filters } from 
 import { LinkRow } from './urls/LinkRow';
 import { LinkTile } from './urls/LinkTile';
 import { SearchField } from './urls/SearchField';
-import { useLinkCollection, type LinkCollection } from './urls/useLinkCollection';
 
 export const Dashboard = () => {
     const [params, setParams] = useSearchParams();
     const filters = useMemo(() => readFilters(params), [params]);
-    const links = useLinkCollection(filters);
+    // Rows stay while next answer is on its way: typing in search never blinks.
+    const [{ value: list, error }, isAsking] = useKept(useAnswer(links(filters)));
     const [made, setMade] = useState<ShortenedUrl | null>(null);
 
     return (
@@ -31,15 +37,17 @@ export const Dashboard = () => {
                 <Created url={made} onAgain={() => setMade(null)} />
             ) : (
                 <CreateLink
-                    base={links.state.items[0]?.redirect_base_url}
+                    base={list?.items[0]?.redirect_base_url}
                     onCreated={(url) => {
                         setMade(url);
-                        links.refresh();
+                        changed('links');
                     }}
                 />
             )}
             <Links
-                links={links}
+                list={list}
+                isAsking={isAsking}
+                error={error}
                 filters={filters}
                 onFilter={(next) => setParams(writeFilters(next), { replace: true })}
             />
@@ -66,8 +74,15 @@ const Created = ({ url, onAgain }: { url: ShortenedUrl; onAgain: () => void }) =
     );
 };
 
-const Links = ({ links, filters, onFilter }: { links: LinkCollection; filters: Filters; onFilter: (filters: Filters) => void }) => {
-    const { state } = links;
+interface LinksProps {
+    readonly list?: Pages<ShortenedUrl>;
+    readonly isAsking: boolean;
+    readonly error?: string;
+    readonly filters: Filters;
+    readonly onFilter: (filters: Filters) => void;
+}
+
+const Links = ({ list, isAsking, error: unread, filters, onFilter }: LinksProps) => {
     const { search: address } = useLocation();
     const exporting = useLinkExport();
     const [searching, setSearching] = useState(false);
@@ -84,7 +99,7 @@ const Links = ({ links, filters, onFilter }: { links: LinkCollection; filters: F
         setFiltering(!filtersOpen);
         if (filtersOpen) onFilter({ ...NO_FILTERS, q: filters.q });
     };
-    const error = state.error ?? exporting.error;
+    const error = unread ?? exporting.error;
 
     return (
         <section className="group">
@@ -99,21 +114,17 @@ const Links = ({ links, filters, onFilter }: { links: LinkCollection; filters: F
             {searchOpen && <SearchField q={filters.q} onSearch={(q) => onFilter({ ...filters, q })} onClose={toggleSearch} />}
             {filtersOpen && <FilterChips filters={filters} onChange={onFilter} />}
             {error && <Note>{error}</Note>}
-            {state.phase === 'ready' && !state.error && state.items.length === 0 && (
-                <Empty face={lynx}>{isFiltered(filters) ? 'Nothing found' : 'No links yet'}</Empty>
+            {(list || !unread) && (
+                <Unroll ready={list !== undefined}>
+                    {list?.items.length === 0 && (
+                        <Empty face={lynx}>{isFiltered(filters) ? 'Nothing found' : 'No links yet'}</Empty>
+                    )}
+                    <ul className="list" aria-busy={isAsking}>
+                        {list?.items.map((url) => <LinkRow key={url.id} url={url} list={address} />)}
+                    </ul>
+                </Unroll>
             )}
-            <ul className="list">
-                {state.items.map((url) => (
-                    <LinkRow key={url.id} url={url} list={address} onChange={links.change} />
-                ))}
-            </ul>
-            {state.cursor !== null && (
-                <div className="line center">
-                    <Button busy={state.phase === 'appending'} onClick={links.loadMore}>
-                        Show more
-                    </Button>
-                </div>
-            )}
+            <More next={list?.next ?? null} read={(next) => moreLinks(filters, next)} />
         </section>
     );
 };

@@ -4,19 +4,23 @@ import { ChevronLeft, LogOut } from 'lucide-react';
 import { CopyItem } from '#kit/Copy.tsx';
 import { Menu, MenuItem } from '#kit/Menu.tsx';
 import { Avatar } from '#kit/Tile.tsx';
+import { readAhead } from '#kit/useAnswer.ts';
 import { shortId } from '#kit/words.ts';
 import { authMode, currentUser } from '../auth/model';
 import { useAuth } from '../hooks/useAuth';
+import { sourcesOf } from '../sources';
+
+const ahead = (to: string) => readAhead(() => sourcesOf(new URL(to, window.location.origin)));
 
 export const Page = ({ back, children }: { back?: string; children: ReactNode }) => (
     <div className="page">
         <header>
             {back && (
-                <Link to={back} className="button icon back" title="Back" aria-label="Back">
+                <Link {...ahead(back)} to={back} className="button icon back" title="Back" aria-label="Back">
                     <ChevronLeft size={24} aria-hidden />
                 </Link>
             )}
-            <Link to="/" className="app">
+            <Link {...ahead('/')} to="/" className="app">
                 <img src="/favicon.svg" alt="" width={36} height={36} />
                 Lynx
             </Link>

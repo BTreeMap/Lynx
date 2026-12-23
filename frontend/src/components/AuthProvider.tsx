@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer } from 'react';
 import type { ReactNode } from 'react';
 import { isAxiosError } from 'axios';
+import { forgetAll, get } from '#kit/answers.ts';
 import { apiClient } from '../api';
 import {
     authReducer,
@@ -13,6 +14,7 @@ import {
 import { beginAuthorizationFlow, completeAuthorizationFlow, selectBearerToken } from '../auth/oidc';
 import { clearToken, readToken, writeToken } from '../auth/tokenStore';
 import { AuthContext, type AuthContextValue } from '../contexts/AuthContext';
+import { ME } from '../sources';
 
 const NO_CLIENT = 'This server has no OAuth settings. Ask the person who runs it to add them.';
 
@@ -50,6 +52,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const signOut = useCallback(() => {
         clearToken();
+        forgetAll();
         dispatch({ type: 'signedOut' });
     }, []);
 
@@ -69,13 +72,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     useEffect(() => {
         if (credentialKey === null) return;
-        const controller = new AbortController();
-        apiClient.getUserInfo({ signal: controller.signal }).then(
+        let left = false;
+        get(ME).then(
             (user) => {
-                if (!controller.signal.aborted) dispatch({ type: 'identified', user });
+                if (!left) dispatch({ type: 'identified', user });
             },
             (error: unknown) => {
-                if (controller.signal.aborted) return;
+                if (left) return;
                 console.error('Failed to fetch user info:', error);
                 // The server no longer takes this token, so only a new sign-in helps.
                 if (isAxiosError(error) && error.response?.status === 401) signOut();
@@ -85,7 +88,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 dispatch({ type: 'identified', user: null });
             },
         );
-        return () => controller.abort();
+        return () => {
+            left = true;
+        };
     }, [credentialKey, signOut]);
 
     const client = oauthClient(state);
@@ -111,6 +116,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             // Storage first: the interceptor reads it there, and the dispatch below is
             // what triggers the identity probe that will immediately need it.
             writeToken(token);
+            forgetAll();
             dispatch({ type: 'signedIn', token });
         },
         [client],

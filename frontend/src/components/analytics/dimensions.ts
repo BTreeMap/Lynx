@@ -29,12 +29,15 @@ export const placeOf = ({ city, region, country_code }: AnalyticsEntry): string 
     return parts.join(', ') || UNKNOWN;
 };
 
+// Clicks with something in common.
 export interface Group {
     readonly key: string;
     readonly name: string;
     readonly clicks: number;
     /** Length against the largest group, from 0 to 1. */
     readonly length: number;
+    // Unix seconds, for clicks of one hour.
+    readonly at?: number;
 }
 
 /**
@@ -61,3 +64,13 @@ export const toGroups = (
         ? [...groups, { key: 'other', name: 'Other', clicks: missing, length: missing / longest }]
         : groups;
 };
+
+// Latest hours with clicks, newest first. Ordered by time, so no bars.
+export const toHours = (entries: readonly AnalyticsEntry[]): readonly Group[] =>
+    entries.map((entry, i) => ({
+        key: String(i),
+        name: placeOf(entry),
+        clicks: entry.visit_count,
+        length: 0,
+        at: entry.time_bucket,
+    }));
