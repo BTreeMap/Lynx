@@ -16,8 +16,7 @@ export default defineConfig([
       reactRefresh.configs.vite,
     ],
     languageOptions: {
-      // The build targets current browsers (see tsconfig `target`/`lib`), so the parser
-      // is told the same thing rather than being pinned to a decade-old edition.
+      // Same as `target` in tsconfig.
       ecmaVersion: 'latest',
       sourceType: 'module',
       globals: globals.browser,

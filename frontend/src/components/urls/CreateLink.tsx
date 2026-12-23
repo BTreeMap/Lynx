@@ -53,7 +53,7 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
                 <Button type="submit" kind="main" busy={creating.tag === 'busy'}>
                     Create
                 </Button>
-                {/* Waits for a destination, so that the page starts with one field. */}
+                {/* Appears with destination: page starts with one field. */}
                 {(destination || code) && (
                     <label className="line code soft">
                         {base && withoutHttps(base).replace(/\/$/, '')}/

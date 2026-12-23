@@ -17,18 +17,13 @@ import type {
 import { readToken } from './auth/tokenStore';
 import { encodeShortCodeForApi, normalizeOriginalUrl } from './utils/url';
 
-/**
- * The app's only HTTP surface. Components never call `axios` or `fetch`: the base URL,
- * bearer injection, short-code encoding and destination normalisation all live here, so
- * a call site cannot get one of them wrong.
- */
+/** Only place that does HTTP. */
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
 const api = axios.create({ baseURL: API_BASE_URL });
 
-/** Separate instance: the identity provider is a third party and must not receive the
- *  Lynx bearer token that the interceptor below attaches. */
+/** Identity provider must not get our token, which interceptor below adds. */
 const oidcClient = axios.create();
 
 api.interceptors.request.use((config) => {
@@ -39,12 +34,7 @@ api.interceptors.request.use((config) => {
     return config;
 });
 
-/**
- * Every read accepts an `AbortSignal`. Reads are keyed on values the user changes while
- * they are still in flight — a route parameter, a search query, an analytics dimension —
- * and a response that outlives its key must be cancelled rather than allowed to land on
- * a screen that has moved on.
- */
+/** Answer that comes after key changed must not reach screen. */
 export interface RequestOptions {
     readonly signal?: AbortSignal;
 }
@@ -64,13 +54,7 @@ export interface AggregateOptions extends AnalyticsOptions {
     readonly groupBy?: string;
 }
 
-/*
-  Query parameters are passed as one object with `undefined` holes rather than assembled
-  by a chain of `if (x !== undefined) params.x = x`. Axios omits `undefined` entries when
-  it serialises (it renders `null` as an empty string, which is why absence is spelled
-  `undefined` throughout). The conditionals were re-implementing that rule once per
-  endpoint.
-*/
+/* Axios leaves `undefined` out, sends `null` as empty string. */
 
 export const apiClient = {
     async getAuthMode(options: RequestOptions = {}): Promise<AuthModeResponse> {

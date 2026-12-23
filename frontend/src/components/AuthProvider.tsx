@@ -18,18 +18,10 @@ import { ME } from '../sources';
 
 const NO_CLIENT = 'This server has no OAuth settings. Ask the person who runs it to add them.';
 
-/**
- * Interprets the authentication machine against the network and browser storage.
- *
- * The reducer decides which transitions exist; this decides when a request goes out.
- * Both effects below are *synchronisations* — "read the server's configuration", "read
- * the identity this credential names" — which is what an effect is for. Everything
- * caused by a user action happens instead inside the command that action invokes.
- */
+/** Reducer says which transitions exist, this says when a request goes out. */
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
     const [state, dispatch] = useReducer(authReducer, INITIALIZING);
 
-    // Read the server's auth configuration exactly once, on mount.
     useEffect(() => {
         const controller = new AbortController();
         apiClient.getAuthMode({ signal: controller.signal }).then(
@@ -56,12 +48,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         dispatch({ type: 'signedOut' });
     }, []);
 
-    /*
-      The identity probe's dependency is the credential itself, flattened to a string so
-      that the effect re-runs on a *different* credential and never merely on a new
-      object. `null` means no probe is outstanding — the machine is still configuring,
-      or anonymous, or already identified.
-    */
+    /* String, so effect runs for other credential, never for new object. `null`: nothing to ask. */
     const credential = pendingCredential(state);
     const credentialKey =
         credential === null
@@ -80,11 +67,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             (error: unknown) => {
                 if (left) return;
                 console.error('Failed to fetch user info:', error);
-                // The server no longer takes this token, so only a new sign-in helps.
+                // Server refuses token: only new sign-in helps.
                 if (isAxiosError(error) && error.response?.status === 401) signOut();
-                // Otherwise the credential stands even when the identity cannot be read:
-                // the API authorises every request on its own, so a failed probe degrades
-                // the header and the admin affordances, not access itself.
+                // API checks each request itself, so failed probe takes no access away.
                 dispatch({ type: 'identified', user: null });
             },
         );
@@ -113,8 +98,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 config: client,
             });
             const token = selectBearerToken(tokenResponse);
-            // Storage first: the interceptor reads it there, and the dispatch below is
-            // what triggers the identity probe that will immediately need it.
+            // Storage first: dispatch starts probe, which reads token there.
             writeToken(token);
             forgetAll();
             dispatch({ type: 'signedIn', token });

@@ -6,7 +6,6 @@ import { authMode } from '../auth/model';
 import { lynx } from '../face';
 import { useAuth } from '../hooks/useAuth';
 
-/** A sign-in that starts ends in leaving this page, or in a failure. */
 type SignInPhase =
     | { readonly tag: 'idle' }
     | { readonly tag: 'starting' }

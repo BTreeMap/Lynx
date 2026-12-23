@@ -4,12 +4,7 @@ import { linksPage } from '../../sources';
 import { extractErrorMessage } from '../../utils/errorHandling';
 import { NO_FILTERS } from './filters';
 
-/**
- * Export every link the caller can see as JSON.
- *
- * An export is of the whole collection, not of the current search or of however far the
- * user happened to have paged.
- */
+/** Whole collection, not what is on screen. */
 const collectAllLinks = async (signal: AbortSignal): Promise<readonly ShortenedUrl[]> => {
     const pages: ShortenedUrl[] = [];
     let cursor: string | null = null;
@@ -23,7 +18,6 @@ const collectAllLinks = async (signal: AbortSignal): Promise<readonly ShortenedU
     return pages;
 };
 
-/** Hand a blob to the browser's download machinery and release it again. */
 const downloadJson = (filename: string, payload: unknown): void => {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const objectUrl = URL.createObjectURL(blob);
@@ -31,12 +25,10 @@ const downloadJson = (filename: string, payload: unknown): void => {
         const anchor = document.createElement('a');
         anchor.href = objectUrl;
         anchor.download = filename;
-        // No need to attach it to the document: a detached anchor's `click()` starts the
-        // download in every browser this app targets.
+        // Works detached from document.
         anchor.click();
     } finally {
-        // Paired with `createObjectURL` unconditionally — an exception between the two
-        // would otherwise leak the blob for the lifetime of the document.
+        // Else blob stays until page closes.
         URL.revokeObjectURL(objectUrl);
     }
 };
@@ -55,7 +47,7 @@ export const useLinkExport = (): LinkExport => {
     useEffect(() => () => controllerRef.current?.abort(), []);
 
     const exportJson = useCallback(() => {
-        if (controllerRef.current !== null) return; // one export at a time
+        if (controllerRef.current !== null) return; // one at a time
         const controller = new AbortController();
         controllerRef.current = controller;
         setIsExporting(true);

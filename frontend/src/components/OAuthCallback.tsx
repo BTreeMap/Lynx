@@ -8,12 +8,7 @@ import { lynx } from '../face';
 import { useAuth } from '../hooks/useAuth';
 import { assertNever } from '../lib/assertNever';
 
-/**
- * What the identity provider sent back, parsed out of the query string before anything
- * acts on it. The three outcomes are mutually exclusive, so the exchange path receives
- * a code and a state that are known to be present instead of two nullable lookups it
- * has to re-check.
- */
+/** Exactly one of three, so exchange never checks for missing code again. */
 type CallbackParams =
     | { readonly tag: 'granted'; readonly code: string; readonly state: string }
     | { readonly tag: 'denied'; readonly message: string }
@@ -42,12 +37,7 @@ export const OAuthCallback = () => {
 
     const callback = useMemo(() => parseCallbackParams(searchParams), [searchParams]);
 
-    /*
-      The code is single-use: the exchange consumes the stored PKCE verifier, so a second
-      attempt with the same code cannot succeed. Keyed here rather than left to the
-      effect's identity, because React re-invokes effects on remount (deliberately so in
-      development) and the retry would surface as a spurious "missing OAuth state".
-    */
+    /* Code works once, but React runs effects twice in development. */
     const attempted = useRef<string | null>(null);
 
     useEffect(() => {

@@ -1,22 +1,12 @@
 import { assertNever } from '../lib/assertNever';
 import type { AuthModeResponse, OAuthFrontendConfig, UserInfo } from '../types';
 
-/* ---------------------------------------------------------------------------
-   Server-declared configuration — parsed, not merely received
---------------------------------------------------------------------------- */
-
-/**
- * How the server establishes the caller's identity. OAuth client configuration exists in
- * exactly one mode, so it is a field of that variant.
- *
- * `oauth: null` inside the `oauth` variant is a *reachable* state — an instance
- * advertising OAuth without publishing a client — and the sign-in path reports it.
- */
+/** `oauth: null`: server says OAuth but names no client. Sign-in reports it. */
 export type AuthConfig =
     | { readonly mode: 'none' }
     | { readonly mode: 'cloudflare' }
     | { readonly mode: 'oauth'; readonly oauth: OAuthFrontendConfig | null }
-    /** `/auth/mode` could not be read. Nobody gets in, since the server may be protected. */
+    /** `/auth/mode` failed. Nobody gets in: server may be protected. */
     | { readonly mode: 'unknown' };
 
 export interface ServerConfig {
@@ -40,18 +30,12 @@ const parseAuthConfig = (raw: AuthModeResponse): AuthConfig => {
         case 'oauth':
             return { mode: 'oauth', oauth: raw.oauth ?? null };
         default:
-            // An unrecognised mode is a server the client does not understand. Treat it
-            // as the restrictive mode rather than admitting the string into the domain,
-            // where every `mode === …` comparison would silently answer "no".
+            // Unknown mode: strictest one, else every `mode === …` says no.
             return { mode: 'oauth', oauth: raw.oauth ?? null };
     }
 };
 
-/**
- * The single boundary where the untrusted `/auth/mode` payload becomes a domain value.
- * The response is JSON: its `mode` is `string` and its length is `number`, and neither
- * is constrained by the type declarations the compiler erases.
- */
+/** Only place where `/auth/mode` becomes a type we trust. */
 export const parseServerConfig = (raw: AuthModeResponse): ServerConfig => ({
     auth: parseAuthConfig(raw),
     shortCodeMaxLength:
@@ -60,30 +44,17 @@ export const parseServerConfig = (raw: AuthModeResponse): ServerConfig => ({
             : DEFAULT_SHORT_CODE_MAX_LENGTH,
 });
 
-/* ---------------------------------------------------------------------------
-   Session state
---------------------------------------------------------------------------- */
-
-/**
- * What the client presents to the API.
- *
- * `ambient` covers `none` and `cloudflare`, where identity is established by the
- * transport (a proxy header, or nothing at all) and the client holds no secret. That
- * is a different thing from holding a token, and the two used to be conflated by
- * testing `authMode === 'none' || authMode === 'cloudflare' || token` at four call
- * sites — a disjunction that had to be re-derived correctly every time.
- */
+/** `ambient`: proxy or nothing says who user is, client holds no secret. */
 export type Credential =
     | { readonly tag: 'bearer'; readonly token: string }
     | { readonly tag: 'ambient' };
 
 export type Session =
-    /** OAuth mode with no token: the dashboard is withheld and sign-in is offered. */
+    /** Sign-in is offered. */
     | { readonly tag: 'anonymous' }
-    /** A credential exists; the identity it names is still being read. */
+    /** Who it names is still being read. */
     | { readonly tag: 'identifying'; readonly credential: Credential }
-    /** Authorized. `user === null` means the identity probe failed but the credential
-     *  stands — the API, not the client, is the authority on what it permits. */
+    /** `user` is `null`: probe failed, but API decides what token may do. */
     | { readonly tag: 'authorized'; readonly credential: Credential; readonly user: UserInfo | null };
 
 export type AuthState =
@@ -93,17 +64,11 @@ export type AuthState =
 export const INITIALIZING: AuthState = { tag: 'initializing' };
 
 export type AuthEvent =
-    /** `/auth/mode` settled (with the fallback config if it failed). */
     | { readonly type: 'configured'; readonly config: ServerConfig; readonly token: string | null }
     | { readonly type: 'identified'; readonly user: UserInfo | null }
     | { readonly type: 'signedIn'; readonly token: string }
     | { readonly type: 'signedOut' };
 
-/**
- * The initial session is a function of the parsed configuration and whatever token
- * survived the last visit — the one place the pass-through modes are turned into a
- * credential.
- */
 const openSession = (config: AuthConfig, token: string | null): Session => {
     switch (config.mode) {
         case 'none':
@@ -120,11 +85,7 @@ const openSession = (config: AuthConfig, token: string | null): Session => {
     }
 };
 
-/**
- * Total over every state × event pair, and free of React so it can be exercised
- * directly. Events that cannot apply to the current state return it unchanged: an
- * identity arriving after sign-out is stale and must not resurrect a closed session.
- */
+/** Event that does not fit state changes nothing: late identity must not reopen closed session. */
 export const authReducer = (state: AuthState, event: AuthEvent): AuthState => {
     switch (event.type) {
         case 'configured':
@@ -157,9 +118,7 @@ export const authReducer = (state: AuthState, event: AuthEvent): AuthState => {
                   }
                 : state;
         case 'signedOut':
-            // Only a bearer credential can be surrendered: there is nothing to drop in
-            // the pass-through modes, and dropping "nothing" would strand the app on a
-            // sign-in screen its server has no flow for.
+            // Else user ends at sign-in screen that server has no flow for.
             return state.tag === 'ready' && state.config.auth.mode === 'oauth'
                 ? { ...state, session: { tag: 'anonymous' } }
                 : state;
@@ -168,15 +127,9 @@ export const authReducer = (state: AuthState, event: AuthEvent): AuthState => {
     }
 };
 
-/* ---------------------------------------------------------------------------
-   Selectors — derived during render, never stored
---------------------------------------------------------------------------- */
-
-/** True while either the configuration or the identity is still unknown. */
 export const isBooting = (state: AuthState): boolean =>
     state.tag === 'initializing' || state.session.tag === 'identifying';
 
-/** True once the app may show the dashboard. */
 export const isAuthorized = (state: AuthState): boolean =>
     state.tag === 'ready' && state.session.tag === 'authorized';
 
@@ -191,13 +144,9 @@ export const authMode = (state: AuthState): AuthConfig['mode'] | null =>
 export const shortCodeMaxLength = (state: AuthState): number =>
     state.tag === 'ready' ? state.config.shortCodeMaxLength : DEFAULT_SHORT_CODE_MAX_LENGTH;
 
-/**
- * The OAuth client, or `null` when this instance has none to offer. Reached only from
- * the `oauth` variant, so no other mode can accidentally start a flow.
- */
 export const oauthClient = (state: AuthState): OAuthFrontendConfig | null =>
     state.tag === 'ready' && state.config.auth.mode === 'oauth' ? state.config.auth.oauth : null;
 
-/** The credential whose identity is being read, if any — the honest effect key. */
+/** Effect depends on it. */
 export const pendingCredential = (state: AuthState): Credential | null =>
     state.tag === 'ready' && state.session.tag === 'identifying' ? state.session.credential : null;

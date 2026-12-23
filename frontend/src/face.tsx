@@ -1,6 +1,6 @@
 import type { Face } from '#kit/Animal.tsx';
 
-/** The icon in `public/favicon.svg`, in parts, so that the lynx can close its eyes. */
+/** `public/favicon.svg` in parts, so that eyes can close. */
 export const lynx: Face = {
     name: 'Lynx',
     shape: (

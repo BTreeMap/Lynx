@@ -8,12 +8,12 @@ import type { AnalyticsAggregateResponse, ShortenedUrl, UrlHistoryEntry, UserInf
 import { extractErrorMessage } from './utils/errorHandling';
 import { decodeShortCodeFromApi } from './utils/url';
 
-// All that screens read. Failure: what server said, else `failure`.
+// Server's words, else `failure`.
 const readable = (failure: string) => (error: unknown): never => {
     throw new Error(extractErrorMessage(error, failure), { cause: error });
 };
 
-// Who is here. Failure passes as is: refused token means sign in again.
+// Error passes as it is: refused token means sign in again.
 export const ME: Source<UserInfo> = {
     key: 'me',
     read: (signal) => apiClient.getUserInfo({ signal }),
@@ -48,7 +48,7 @@ export const link = (code: string): Source<ShortenedUrl> => ({
         apiClient.getUrl(code, { signal }).catch(readable('Lynx could not load this link. Reload the page to try again.')),
 });
 
-// Link is now this, on its page and in every list.
+// On its page and in every list.
 export const showLink = (url: ShortenedUrl): void => {
     settle(link(url.short_code), url);
     amend<Pages<ShortenedUrl>>('links', (list) => ({
@@ -65,7 +65,7 @@ export const historyOf = (code: string): Source<readonly UrlHistoryEntry[]> => (
             .catch(readable('Lynx could not load the history. Reload the page to try again.')),
 });
 
-// Link leads elsewhere now: show it together with its history. If it fails, page says so.
+// With its history, together.
 export const showMoved = async (url: ShortenedUrl): Promise<void> => {
     await again(historyOf(url.short_code)).catch(() => {});
     showLink(url);
@@ -74,7 +74,6 @@ export const showMoved = async (url: ShortenedUrl): Promise<void> => {
 const noClicks = readable('Lynx could not load the clicks. Reload the page to try again.');
 const GROUPS = 20;
 
-// Clicks per hour, for chart's days.
 export const clicks = ({ short_code: code, created_at: created }: ShortenedUrl): Source<AnalyticsAggregateResponse> => ({
     key: `clicks:${code}:hour`,
     read: (signal) =>
@@ -88,7 +87,6 @@ export const clicks = ({ short_code: code, created_at: created }: ShortenedUrl):
             .catch(noClicks),
 });
 
-// Clicks by origin, or latest ones.
 export const groups = (code: string, by: Dimension | 'latest'): Source<readonly Group[]> => ({
     key: `clicks:${code}:${by}`,
     read: (signal) =>
@@ -99,7 +97,6 @@ export const groups = (code: string, by: Dimension | 'latest'): Source<readonly 
                   .then(({ aggregates, clicks }) => toGroups(aggregates, clicks, by), noClicks),
 });
 
-// What page at this address needs.
 export const sourcesOf = ({ pathname, search }: { pathname: string; search: string }): readonly Source<unknown>[] => {
     const [, page, encoded] = pathname.split('/');
     if (!page) return [links(readFilters(new URLSearchParams(search)))];

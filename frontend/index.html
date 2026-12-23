@@ -8,19 +8,13 @@
   <title>Lynx</title>
   <meta name="description" content="A URL shortener that counts clicks." />
 
-  <!--
-    One mark: public/favicon.svg. scripts/icons.sh draws the others from it.
-
-    Safari ignored SVG icons until 26.0 (Sept 2025) and takes the ICO instead. Browsers
-    that understand the SVG prefer it and never fetch the ICO. The PNGs cover the two
-    consumers that take neither: iOS home screens and installed-app icons.
-  -->
+  <!-- Safari before 26 needs ICO, iOS home screen and installed app need PNG. scripts/icons.sh draws all from favicon.svg. -->
   <link rel="icon" href="/favicon.ico" sizes="32x32" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/manifest.json" />
 
-  <!-- Browser chrome in the colour of the page (ground in src/kit/kit.css). -->
+  <!-- Ground colours of src/kit/kit.css. -->
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#f0eeea" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#22211f" media="(prefers-color-scheme: dark)" />

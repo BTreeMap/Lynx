@@ -1,12 +1,9 @@
 import type { AnalyticsAggregate } from '../../types';
 
-/**
- * The days a chart shows, as the millisecond each one starts for the user: since the
- * link was made, but at least a week and at most 30 days.
- */
+/** In user's own days, as ms each starts. Since link was made, 7 to 30. */
 export const daysSince = (created: number, now: number): readonly number[] => {
     const today = new Date(now);
-    // The calendar counts, not 24 hours, since a day can have 23 or 25.
+    // Calendar counts, not 24 hours: day can have 23 or 25.
     const day = (back: number) =>
         new Date(today.getFullYear(), today.getMonth(), today.getDate() - back).getTime();
     const days: number[] = [];
@@ -14,10 +11,7 @@ export const daysSince = (created: number, now: number): readonly number[] => {
     return days;
 };
 
-/**
- * Clicks on each of the days, from clicks per hour. Lynx groups a click under "Unknown"
- * for the moment before it has looked up where it came from, so those are from today.
- */
+/** "Unknown" = place not looked up yet, so from today. */
 export const clicksPerDay = (
     days: readonly number[],
     hours: readonly AnalyticsAggregate[],

@@ -10,7 +10,7 @@ import { buildShortLink, linkPath, withoutHttps } from '../../utils/url';
 import { LinkTile } from './LinkTile';
 import { useLinkActions } from './useLinkActions';
 
-// What link's page gets from row that led there.
+// Router state for link's page.
 export interface LinkState {
     readonly list: string;
     readonly url: ShortenedUrl;
@@ -18,11 +18,10 @@ export interface LinkState {
 
 export interface LinkRowProps {
     readonly url: ShortenedUrl;
-    /** Where Back on the page of the link leads. */
+    /** Where Back leads. */
     readonly list: string;
 }
 
-/** Redraws only when its own link changed. */
 export const LinkRow = memo(({ url, list }: LinkRowProps) => {
     const { short_code: code, is_active: active } = url;
     const navigate = useNavigate();

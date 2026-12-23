@@ -27,7 +27,6 @@ const response = (overrides: Partial<AuthModeResponse> = {}): AuthModeResponse =
     ...overrides,
 });
 
-/** Boot the machine to `ready` with the given config and stored token. */
 const boot = (raw: AuthModeResponse, token: string | null = null): AuthState =>
     authReducer(INITIALIZING, {
         type: 'configured',
@@ -48,8 +47,7 @@ describe('parseServerConfig', () => {
     });
 
     it('treats an unrecognised mode as the restrictive one', () => {
-        // A client that does not understand the server must not open the dashboard: every
-        // `mode === …` comparison would otherwise silently answer "no".
+        // Unknown mode must not open dashboard.
         expect(parseServerConfig(response({ mode: 'quantum' })).auth.mode).toBe('oauth');
     });
 
@@ -109,7 +107,7 @@ describe('session transitions', () => {
 
     it('leaves OAuth anonymous — and settled — without a token', () => {
         const state = boot(response({ mode: 'oauth', oauth: OAUTH_CLIENT }));
-        // Anonymous is a conclusion, not a wait: the sign-in screen must render at once.
+        // Sign-in screen shows at once.
         expect(isBooting(state)).toBe(false);
         expect(isAuthorized(state)).toBe(false);
         expect(pendingCredential(state)).toBeNull();
@@ -133,8 +131,7 @@ describe('session transitions', () => {
     });
 
     it('keeps the credential when the identity probe fails', () => {
-        // The API authorises each request on its own, so a failed probe degrades the
-        // header and the admin affordances — not access.
+        // API checks each request itself, so failed probe takes no access away.
         let state = boot(response({ mode: 'oauth', oauth: OAUTH_CLIENT }), 'tok');
         state = authReducer(state, { type: 'identified', user: null });
         expect(isAuthorized(state)).toBe(true);
@@ -155,8 +152,7 @@ describe('transitions that must not apply', () => {
     });
 
     it('ignores sign-out in a mode with no credential to surrender', () => {
-        // Dropping "nothing" would strand the app on a sign-in screen the server has no
-        // flow for.
+        // Else user ends at sign-in screen that server has no flow for.
         const state = authReducer(boot(response({ mode: 'cloudflare' })), {
             type: 'identified',
             user: null,
