@@ -4,7 +4,7 @@ import { day, shortId } from "./words.ts";
 test("only a UUID or a hash is shortened", () => {
     assert.equal(shortId("9c41e07b-5d2f-4a86-b1c3-7e0f4d9a2b68"), "9c41e07b");
     assert.equal(shortId("mKkGGCzcY7dD0b3q2kXwN8fPzL1aVtRe5sHuJi9oQmB4cW6xZgTyK0pE3nMdSv_-"), "mKkGGCzc");
-    for (const whole of ["local-dev", "9c41e07b-not-a-uuid", "auth0|5f7c8ec7c33c6c004bbafe82aabbccddeeff0011", "billing_at_shop.example_quiet-lake-42@duck.com", "docker compose --file deploy/compose.yml up"]) {
+    for (const whole of ["local-dev", "9c41e07b-not-a-uuid", "auth0|5f7c8ec7c33c6c004bbafe82aabbccddeeff0011", "billing_at_shop.example_quiet-lake-heron@duck.com", "docker compose --file deploy/compose.yml up"]) {
         assert.equal(shortId(whole), whole);
     }
 });
