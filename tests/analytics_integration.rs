@@ -128,7 +128,6 @@ async fn test_looked_up_visits_are_stored(db: PgPool) {
     // Create aggregator
     let agg = Arc::new(AnalyticsAggregator::new());
 
-    // Record analytics for multiple IPs - all with valid country codes to ensure proper aggregation
     // Using distinct IPs from different ASNs and locations to avoid over-aggregation
     let ips = vec![
         "8.8.8.8",              // Google US, AS15169
@@ -184,17 +183,12 @@ async fn test_looked_up_visits_are_stored(db: PgPool) {
     println!("Country aggregates: {:?}", agg_country);
     assert!(!agg_country.is_empty());
 
-    // Verify totals match (only counting entries with non-NULL country_code,
-    // since the aggregate query filters out NULL country codes)
+    // A visit whose country the database does not know counts as "Unknown"
     let total_agg: i64 = agg_country.iter().map(|a| a.visit_count).sum();
-    let total_detail_with_country: i64 = analytics
-        .iter()
-        .filter(|a| a.country_code.is_some())
-        .map(|a| a.visit_count)
-        .sum();
+    let total_detail: i64 = analytics.iter().map(|a| a.visit_count).sum();
     assert_eq!(
-        total_agg, total_detail_with_country,
-        "Aggregate total should match detail total for entries with country codes"
+        total_agg, total_detail,
+        "Aggregate total should match detail total"
     );
 }
 
@@ -271,22 +265,11 @@ async fn test_aggregation_dimensions(db: PgPool) {
         ("208.67.222.222", 2), // OpenDNS US, AS36692 (different ASN)
     ];
 
-    // Track expected counts per dimension based on actual GeoIP data availability
-    let mut expected_country_count: i64 = 0;
-    let mut expected_asn_count: i64 = 0;
     let total_visits: i64 = 10; // 5 + 3 + 2
 
     for (ip_str, count) in &tests {
         let ip: IpAddr = ip_str.parse().unwrap();
         let geo = geoip.lookup(ip);
-
-        // Track which dimension data is available
-        if geo.country_code.is_some() {
-            expected_country_count += *count as i64;
-        }
-        if geo.asn.is_some() {
-            expected_asn_count += *count as i64;
-        }
 
         // Reuse the same geo lookup for all iterations of this IP
         for _ in 0..*count {
@@ -300,41 +283,21 @@ async fn test_aggregation_dimensions(db: PgPool) {
         }
     }
 
-    println!(
-        "Expected counts - country: {}, asn: {}, hour: {}",
-        expected_country_count, expected_asn_count, total_visits
-    );
-
     db::visits::add(&db, &agg.drain()).await.unwrap();
 
-    // Test different dimensions with appropriate expected values
-    // The aggregate query filters out entries with NULL values for the dimension
-    let dimensions = vec![
-        (AnalyticsGroupBy::Country, expected_country_count),
-        (AnalyticsGroupBy::Asn, expected_asn_count),
-        (AnalyticsGroupBy::Hour, total_visits), // time_bucket is never NULL
-    ];
-
-    for (dim, expected) in dimensions {
+    // Every dimension counts every visit, with "Unknown" for what the databases do not know
+    for dim in [
+        AnalyticsGroupBy::Country,
+        AnalyticsGroupBy::Asn,
+        AnalyticsGroupBy::Hour,
+    ] {
         let agg_result = db::visits::summed(&db, "multi", Period::default(), dim, 10)
             .await
             .unwrap();
         println!("Aggregated by {:?}: {:?}", dim, agg_result);
 
-        // For dimensions with expected data, verify the aggregate is non-empty and totals match
-        if expected > 0 {
-            assert!(
-                !agg_result.is_empty(),
-                "Should have aggregates for {:?}",
-                dim
-            );
-            let total: i64 = agg_result.iter().map(|a| a.visit_count).sum();
-            assert_eq!(
-                total, expected,
-                "Total for {:?} should match expected (got {}, expected {})",
-                dim, total, expected
-            );
-        }
+        let total: i64 = agg_result.iter().map(|a| a.visit_count).sum();
+        assert_eq!(total, total_visits, "Total for {:?}", dim);
     }
 }
 

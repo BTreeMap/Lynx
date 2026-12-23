@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::analytics::models::{AnalyticsEvent, AnalyticsKey, AnalyticsRecord, AnalyticsValue};
-use crate::analytics::AnalyticsGroupBy;
+use crate::analytics::{AnalyticsGroupBy, Common};
 
 /// Message types for the AnalyticsActor
 enum ActorMessage {
@@ -480,47 +480,13 @@ impl AnalyticsAggregator {
                 continue;
             }
 
-            let dimension = match group_by {
-                AnalyticsGroupBy::Country => key
-                    .country_code
-                    .clone()
-                    .unwrap_or_else(|| "Unknown".to_string()),
-                AnalyticsGroupBy::Region => {
-                    // Format: "Region, Country" (e.g., "Ontario, CA")
-                    match (&key.region, &key.country_code) {
-                        (Some(region), Some(country)) => format!("{}, {}", region, country),
-                        (Some(region), None) => region.clone(),
-                        (None, Some(country)) => format!("Unknown, {}", country),
-                        (None, None) => "Unknown".to_string(),
-                    }
-                }
-                AnalyticsGroupBy::City => {
-                    // Format: "City, Region, Country" (e.g., "Toronto, Ontario, CA")
-                    match (&key.city, &key.region, &key.country_code) {
-                        (Some(city), Some(region), Some(country)) => {
-                            format!("{}, {}, {}", city, region, country)
-                        }
-                        (Some(city), Some(region), None) => format!("{}, {}", city, region),
-                        (Some(city), None, Some(country)) => {
-                            format!("{}, Unknown, {}", city, country)
-                        }
-                        (Some(city), None, None) => city.clone(),
-                        (None, Some(region), Some(country)) => {
-                            format!("Unknown, {}, {}", region, country)
-                        }
-                        (None, Some(region), None) => format!("Unknown, {}", region),
-                        (None, None, Some(country)) => format!("Unknown, Unknown, {}", country),
-                        (None, None, None) => "Unknown".to_string(),
-                    }
-                }
-                AnalyticsGroupBy::Asn => key
-                    .asn
-                    .map(|a| a.to_string())
-                    .unwrap_or_else(|| "Unknown".to_string()),
-                AnalyticsGroupBy::Hour => key.time_bucket.to_string(),
-                AnalyticsGroupBy::Day => ((key.time_bucket / 86400) * 86400).to_string(),
-            };
-
+            let dimension = group_by.name(&Common {
+                time_bucket: key.time_bucket,
+                country_code: key.country_code.as_deref(),
+                region: key.region.as_deref(),
+                city: key.city.as_deref(),
+                asn: key.asn.map(i64::from),
+            });
             *grouped.entry(dimension).or_insert(0) += entry.value().count;
         }
 

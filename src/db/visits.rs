@@ -1,8 +1,8 @@
 use clap::ValueEnum;
-use sqlx::{PgPool, Postgres, QueryBuilder, Result};
+use sqlx::{FromRow, PgPool, Postgres, QueryBuilder, Result};
 
 use crate::analytics::{
-    AnalyticsAggregate, AnalyticsEntry, AnalyticsGroupBy, AnalyticsKey, AnalyticsValue,
+    AnalyticsAggregate, AnalyticsEntry, AnalyticsGroupBy, AnalyticsKey, AnalyticsValue, Common,
 };
 
 /// Adds counted visits to what is stored. Keys must not repeat.
@@ -84,6 +84,18 @@ pub async fn recent(
     query.build_query_as().fetch_all(db).await
 }
 
+/// Holds the columns that a sum was grouped by; the others are absent.
+#[derive(Default, FromRow)]
+#[sqlx(default)]
+struct Sum {
+    time_bucket: i64,
+    country_code: Option<String>,
+    region: Option<String>,
+    city: Option<String>,
+    asn: Option<i64>,
+    visit_count: i64,
+}
+
 /// A link's visits summed over one dimension, most visited first.
 pub async fn summed(
     db: &PgPool,
@@ -92,30 +104,39 @@ pub async fn summed(
     group_by: AnalyticsGroupBy,
     limit: i64,
 ) -> Result<Vec<AnalyticsAggregate>> {
-    let dimension = match group_by {
-        AnalyticsGroupBy::Country => "country_code",
-        AnalyticsGroupBy::Region => {
-            "CONCAT(COALESCE(region, 'Unknown'), ', ', COALESCE(country_code, 'Unknown'))"
-        }
-        AnalyticsGroupBy::City => {
-            "CONCAT(COALESCE(city, 'Unknown'), ', ', COALESCE(region, 'Unknown'), ', ',
-                    COALESCE(country_code, 'Unknown'))"
-        }
-        AnalyticsGroupBy::Asn => "CAST(asn AS text)",
-        AnalyticsGroupBy::Hour => "CAST(time_bucket AS text)",
-        AnalyticsGroupBy::Day => "CAST((time_bucket / 86400) * 86400 AS text)",
+    // Grouped from the smallest part up: a sort then mostly ends at the first column.
+    let (columns, group) = match group_by {
+        AnalyticsGroupBy::Country => ("country_code", "1"),
+        AnalyticsGroupBy::Region => ("country_code, region", "2, 1"),
+        AnalyticsGroupBy::City => ("country_code, region, city", "3, 2, 1"),
+        AnalyticsGroupBy::Asn => ("asn", "1"),
+        AnalyticsGroupBy::Hour => ("time_bucket", "1"),
+        AnalyticsGroupBy::Day => ("time_bucket / 86400 * 86400 AS time_bucket", "1"),
     };
     let mut query = QueryBuilder::new("SELECT ");
     query
-        .push(dimension)
-        .push(" AS dimension, CAST(SUM(visit_count) AS bigint) AS visit_count");
+        .push(columns)
+        .push(", CAST(SUM(visit_count) AS bigint) AS visit_count");
     push_link(&mut query, short_code, period);
     query
-        .push(" AND ")
-        .push(dimension)
-        .push(" IS NOT NULL GROUP BY 1 ORDER BY visit_count DESC LIMIT ")
+        .push(" GROUP BY ")
+        .push(group)
+        .push(" ORDER BY visit_count DESC LIMIT ")
         .push_bind(limit);
-    query.build_query_as().fetch_all(db).await
+    let sums: Vec<Sum> = query.build_query_as().fetch_all(db).await?;
+    Ok(sums
+        .into_iter()
+        .map(|sum| AnalyticsAggregate {
+            dimension: group_by.name(&Common {
+                time_bucket: sum.time_bucket,
+                country_code: sum.country_code.as_deref(),
+                region: sum.region.as_deref(),
+                city: sum.city.as_deref(),
+                asn: sum.asn,
+            }),
+            visit_count: sum.visit_count,
+        })
+        .collect())
 }
 
 /// What Lynx knows about where a visit came from.
@@ -252,12 +273,12 @@ mod tests {
 
     #[sqlx::test]
     async fn sums_name_what_they_count(db: PgPool) {
-        let country = (Some("CA"), None, None);
+        let nowhere = (None, None, None);
         let visits = [
             visit(HOUR, TORONTO, Some(1), 20),
             visit(HOUR + 3_600, OTTAWA, Some(1), 10),
             visit(HOUR + 86_400, PORTLAND, Some(2), 4),
-            visit(HOUR, country, None, 1),
+            visit(HOUR, nowhere, None, 1),
         ];
         add(&db, &visits).await.unwrap();
 
@@ -268,11 +289,11 @@ mod tests {
         };
         assert_eq!(
             sums(&db, AnalyticsGroupBy::Country).await,
-            named(&[("CA", 31), ("US", 4)])
+            named(&[("CA", 30), ("US", 4), ("Unknown", 1)])
         );
         assert_eq!(
             sums(&db, AnalyticsGroupBy::Region).await,
-            named(&[("Ontario, CA", 30), ("Unknown, US", 4), ("Unknown, CA", 1)])
+            named(&[("Ontario, CA", 30), ("Unknown, US", 4), ("Unknown", 1)])
         );
         assert_eq!(
             sums(&db, AnalyticsGroupBy::City).await,
@@ -280,12 +301,12 @@ mod tests {
                 ("Toronto, Ontario, CA", 20),
                 ("Ottawa, Ontario, CA", 10),
                 ("Portland, Unknown, US", 4),
-                ("Unknown, Unknown, CA", 1)
+                ("Unknown", 1)
             ])
         );
         assert_eq!(
             sums(&db, AnalyticsGroupBy::Asn).await,
-            named(&[("1", 30), ("2", 4)])
+            named(&[("1", 30), ("2", 4), ("Unknown", 1)])
         );
         assert_eq!(
             sums(&db, AnalyticsGroupBy::Hour).await,
