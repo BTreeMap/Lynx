@@ -8,7 +8,9 @@
 //! - `DATABASE_BACKEND=postgres cargo test` - Run only PostgreSQL tests
 //! - By default, both backends are tested
 
-use lynx::storage::{CachedStorage, ClickIncrement, PostgresStorage, SqliteStorage, Storage};
+use lynx::storage::{
+    CachedStorage, ClickIncrement, PostgresStorage, SearchParams, SqliteStorage, Storage,
+};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use tokio::sync::OnceCell;
@@ -1034,5 +1036,83 @@ async fn test_simultaneous_edits_keep_history_postgres() {
             .await;
         let _guard = lock.lock().await;
         assert_simultaneous_edits_keep_history(storage).await;
+    }
+}
+
+/// Filters without text: every link they allow, newest first, page by page, and
+/// for a user who is not an admin only their own.
+async fn check_filters_alone(storage: Arc<dyn Storage>) {
+    let mine = format!("browse-{}", rand::random::<u32>());
+    let other = format!("{mine}-other");
+    for i in 0..25 {
+        let owner = if i % 5 == 0 { &other } else { &mine };
+        let code = format!("{mine}-{i}");
+        storage
+            .create_with_code(&code, "https://example.com", Some(owner))
+            .await
+            .unwrap();
+        if i % 3 == 0 {
+            storage.deactivate(&code).await.unwrap();
+        }
+    }
+    let codes = async |created_by: Option<&str>, is_active, is_admin, user: &str| {
+        let mut found = Vec::new();
+        let mut cursor = None;
+        loop {
+            let params = SearchParams {
+                q: String::new(),
+                created_by: created_by.map(str::to_owned),
+                created_from: Some(0),
+                created_to: Some(i64::MAX),
+                is_active,
+                limit: 4,
+                cursor,
+            };
+            let page = storage.search(&params, is_admin, Some(user)).await.unwrap();
+            found.extend(page.items.iter().map(|url| url.short_code.clone()));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return found;
+            }
+        }
+    };
+    let expected = |keep: fn(i32) -> bool| -> Vec<String> {
+        let newest_first = (0..25).rev().filter(|&i| keep(i));
+        newest_first.map(|i| format!("{mine}-{i}")).collect()
+    };
+
+    assert_eq!(
+        codes(Some(&mine), None, true, "admin").await,
+        expected(|i| i % 5 != 0)
+    );
+    assert_eq!(
+        codes(Some(&other), Some(false), true, "admin").await,
+        expected(|i| i % 5 == 0 && i % 3 == 0)
+    );
+    // Asking for someone else's links gives a user their own.
+    assert_eq!(
+        codes(Some(&other), Some(true), false, &mine).await,
+        expected(|i| i % 5 != 0 && i % 3 != 0)
+    );
+}
+
+#[tokio::test]
+async fn filters_alone_find_links_sqlite() {
+    if should_test_backend("sqlite") {
+        check_filters_alone(create_sqlite_storage().await).await;
+    }
+}
+
+#[tokio::test]
+async fn filters_alone_find_links_postgres() {
+    if !should_test_backend("postgres") {
+        return;
+    }
+    let lock = POSTGRES_TABLE_LOCK
+        .get_or_init(|| async { Arc::new(tokio::sync::Mutex::new(())) })
+        .await;
+    let _guard = lock.lock().await;
+    if let Some(storage) = create_postgres_storage().await {
+        check_filters_alone(storage).await;
     }
 }

@@ -62,6 +62,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 ## 4. Both databases behave the same
 
 - All persistence through `Storage` trait (`storage/trait_def.rs`). No pool or query in handlers.
+- Search without text = filters alone, one query for both databases (`storage/browse.rs`, `QueryBuilder`). Same order and cursor as list.
 - Schema or query change lands in `sqlite.rs` and `postgres.rs` together. Mind dialect: `?` vs `$1`, `AUTOINCREMENT` vs `BIGSERIAL`, FTS5 vs `pg_trgm` (optional; `LIKE` works without).
 - Integration tests run on both (`DATABASE_BACKEND`). Change touching storage: run both before commit.
 - CI database image: `postgres:18-alpine3.23`.

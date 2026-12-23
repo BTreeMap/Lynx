@@ -710,11 +710,14 @@ pub async fn search_urls(
     Extension(claims): Extension<Option<AuthClaims>>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<SearchResponse>, ApiError> {
-    // Validate query
     let q = query.q.trim();
-    if q.is_empty() {
+    let filtered = query.created_by.is_some()
+        || query.created_from.is_some()
+        || query.created_to.is_some()
+        || query.is_active.is_some();
+    if q.is_empty() && !filtered {
         return Err(ApiError::BadRequest(
-            "Search query 'q' cannot be empty".to_string(),
+            "Enter something to search for, or choose a filter.".to_string(),
         ));
     }
 

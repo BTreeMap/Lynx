@@ -3,7 +3,8 @@ use crate::analytics::{
 };
 use crate::models::{ShortenedUrl, UrlHistoryEntry};
 use crate::storage::{
-    forget_emails, ClickIncrement, SearchParams, SearchResult, Storage, StorageError, StorageResult,
+    browse::browse, forget_emails, ClickIncrement, SearchParams, SearchResult, Storage,
+    StorageError, StorageResult,
 };
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -1090,9 +1091,9 @@ impl Storage for PostgresStorage {
         .execute(self.pool.as_ref())
         .await?;
 
-        // Create admin_users table for manually promoted admins
         forget_emails::postgres(self.pool.as_ref()).await?;
 
+        // Create admin_users table for manually promoted admins
         sqlx::query(
             r#"
             CREATE TABLE IF NOT EXISTS admin_users (
@@ -2067,7 +2068,12 @@ impl Storage for PostgresStorage {
         let fetch_limit = params.limit + 1;
 
         // Build and execute the query using pg_trgm LIKE/ILIKE
-        let urls = if let Some((cursor_created_at, cursor_id)) = params.cursor {
+        let urls = if params.q.is_empty() {
+            browse::<sqlx::Postgres>(params, effective_created_by.as_deref())
+                .build_query_as()
+                .fetch_all(self.pool.as_ref())
+                .await?
+        } else if let Some((cursor_created_at, cursor_id)) = params.cursor {
             if let Some(ref created_by_filter) = effective_created_by {
                 if created_by_filter == "__null__" {
                     // Filter for NULL created_by with cursor

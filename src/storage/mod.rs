@@ -1,3 +1,4 @@
+mod browse;
 pub mod cached;
 mod forget_emails;
 pub mod postgres;
