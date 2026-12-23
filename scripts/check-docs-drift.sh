@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Drift-prevention: checks that README.md documents all API routes and
-# key environment variables that are defined in the source code.
+# Drift-prevention: checks that docs/api.md documents every API route and
+# docs/running.md every environment variable defined in the source code.
 #
 # Usage:
 #   bash scripts/check-docs-drift.sh
@@ -10,12 +10,14 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-README="$REPO_ROOT/README.md"
+API_DOC="$REPO_ROOT/docs/api.md"
+RUNNING_DOC="$REPO_ROOT/docs/running.md"
+DOCS=("$REPO_ROOT/README.md" "$API_DOC" "$RUNNING_DOC")
 DRIFT=0
 
 # ── 1. API route coverage ───────────────────────────────────────────
-# Extract route paths from Rust source and verify each appears in README.
-echo "=== Checking API route coverage in README ==="
+# Extract route paths from Rust source and verify each appears in docs/api.md.
+echo "=== Checking API route coverage in docs/api.md ==="
 
 # Extract route strings from api/routes.rs and redirect/routes.rs
 ROUTE_FILES=(
@@ -30,11 +32,11 @@ for rf in "${ROUTE_FILES[@]}"; do
   fi
   # Match .route("/path", ...) and extract the path
   while IFS= read -r route_path; do
-    if ! grep -qF "$route_path" "$README"; then
+    if ! grep -qF "$route_path" "$API_DOC"; then
       # Try with {param} converted to a grep-compatible regex
       alt_path=$(echo "$route_path" | sed 's|{[^}]*}|[^/]*|g')
-      if ! grep -qP "$alt_path" "$README" 2>/dev/null; then
-        echo "DRIFT: Route '$route_path' (from $(basename "$rf")) not found in README.md"
+      if ! grep -qP "$alt_path" "$API_DOC" 2>/dev/null; then
+        echo "DRIFT: Route '$route_path' (from $(basename "$rf")) not found in docs/api.md"
         DRIFT=1
       fi
     fi
@@ -43,8 +45,8 @@ done
 
 # ── 2. Environment variable coverage ────────────────────────────────
 # Check that key env vars read in config/mod.rs and main.rs appear in
-# README.md.
-echo "=== Checking env var coverage in README ==="
+# docs/running.md.
+echo "=== Checking env var coverage in docs/running.md ==="
 
 # Collect env var names from config source and main.rs
 ENV_SOURCES=(
@@ -64,8 +66,8 @@ done
 UNIQUE_VARS=($(printf '%s\n' "${KNOWN_VARS[@]}" | sort -u))
 
 for var in "${UNIQUE_VARS[@]}"; do
-  if ! grep -qF "$var" "$README"; then
-    echo "DRIFT: Env var '$var' (from source) not found in README.md"
+  if ! grep -qF "$var" "$RUNNING_DOC"; then
+    echo "DRIFT: Env var '$var' (from source) not found in docs/running.md"
     DRIFT=1
   fi
 done
@@ -73,17 +75,17 @@ done
 # ── 3. Redirect status code default ────────────────────────────────
 echo "=== Checking redirect status code documentation ==="
 # The default redirect code is 308 (RedirectMode::default() = Permanent).
-# README must not claim 301 as the default.
-if grep -qP '→\s*301\s+Redirect' "$README"; then
-  echo "DRIFT: README claims default redirect is 301 but code defaults to 308"
+# No document may claim 301 as the default.
+if grep -qP '→\s*301\s+Redirect' "${DOCS[@]}"; then
+  echo "DRIFT: a document claims default redirect is 301 but code defaults to 308"
   DRIFT=1
 fi
 
 # ── 4. Pagination parameter ────────────────────────────────────────
 echo "=== Checking pagination documentation ==="
 # The list endpoint uses cursor-based pagination, not offset-based.
-if grep -qP 'offset=\d+' "$README"; then
-  echo "DRIFT: README references offset-based pagination but API uses cursor-based"
+if grep -qP 'offset=\d+' "${DOCS[@]}"; then
+  echo "DRIFT: a document references offset-based pagination but API uses cursor-based"
   DRIFT=1
 fi
 

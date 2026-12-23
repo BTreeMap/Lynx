@@ -4,10 +4,11 @@ Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedd
 
 ## Docs
 
-- README: users and operators, humanized prose, no implementation detail. This file: what next code change needs, caveman. `docs/PERFORMANCE.md`: redirect server, caches, click and analytics paths. `docs/MEASURING.md`: how to measure, what a result proves. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
+- README = front page for users and operators, humanized prose: what app is, pictures, first start, what user cannot undo, limits. Commands, settings, analytics = `docs/running.md`. Endpoints = `docs/api.md`. No implementation detail in any of them. This file: what next code change needs, caveman. `docs/PERFORMANCE.md`: redirect server, caches, click and analytics paths. `docs/MEASURING.md`: how to measure, what a result proves. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
+- `docs/light.webp`, `docs/dark.webp` = README pictures: two phone screens (390x660 at 2x) side by side, rounded, transparent around, WebP quality 80. Example data only, and names from outside services in their real shape. Shown screen changes = both pictures change, same PR.
 - Docs and comments state current truth only. No history: no "was", "previously", "no longer", no decision dates, no story of how code got here. Git keeps history. Exception: dated snapshots in `docs/benchmarks/` are evidence, append-only while code they measured exists.
 - Line stays only while next change needs it. Settled or stale = delete. Change = edit line in place, never append correction.
-- README must name every route and every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
+- `docs/api.md` names every route, `docs/running.md` every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
 
 ## Principles
 
@@ -71,7 +72,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Binary uses mimalloc on every target (`main.rs`), Microsoft's own bindings pinned to a release tag: musl malloc holds one global lock, and all shipped artifacts share one allocator. Tests and benches link the library, so they keep system allocator.
 - Dependencies latest stable, no unused crate or feature. Test-only crate goes in `[dev-dependencies]`, never behind optional feature.
 - Current time = `clock::unix_now()`; no other clock reading code. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
-- Config = env vars only (`config/mod.rs`). New var: README table, same commit.
+- Config = env vars only (`config/mod.rs`). New var: table in `docs/running.md`, same commit.
 - Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
 
 ## 5. Dashboard state lives in types
