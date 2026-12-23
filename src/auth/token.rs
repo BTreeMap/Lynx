@@ -19,50 +19,62 @@ use crate::config::{CloudflareConfig, OAuthConfig};
 /// Forged key ids cause at most one fetch in this time, and new key may wait this long.
 const PAUSE: Duration = Duration::from_secs(30);
 
+/// Known key never waits: lock on `keys` is held for lookup and swap only, not for fetch.
 pub struct TokenValidator {
     issuer: String,
     audience: String,
-    keys_url: String,
+    /// `None`: issuer says.
+    keys_url: Option<String>,
     client: Client,
     keys: RwLock<HashMap<String, Arc<DecodingKey>>>,
-    /// Held during fetch: others wait for its result.
+    /// Held during fetch, so that others who miss a key wait for its result.
     fetched: Mutex<Option<Instant>>,
 }
 
 impl TokenValidator {
-    pub async fn oauth(config: &OAuthConfig) -> Result<Arc<Self>> {
-        let client = client()?;
-        let keys_url = match &config.jwks_url {
-            Some(url) => url.clone(),
-            None => discover_keys_url(&client, &config.issuer_url).await?,
-        };
-        let validator = Self::new(&config.issuer_url, &config.audience, keys_url, client);
-        validator.fetch_keys().await?;
-        validator.keep_keys_fresh(config.jwks_cache_ttl_secs.max(60));
-        Ok(validator)
+    pub fn oauth(config: &OAuthConfig) -> Result<Arc<Self>> {
+        let lifetime = config.jwks_cache_ttl_secs;
+        Self::start(
+            &config.issuer_url,
+            &config.audience,
+            config.jwks_url.clone(),
+            lifetime,
+        )
     }
 
-    pub async fn cloudflare(config: &CloudflareConfig) -> Result<Arc<Self>> {
+    pub fn cloudflare(config: &CloudflareConfig) -> Result<Arc<Self>> {
         let team = config.team_domain.trim_end_matches('/');
         let keys_url = format!("{team}/cdn-cgi/access/certs");
-        let validator = Self::new(team, &config.audience, keys_url, client()?);
-        validator.refresh().await;
-        validator.keep_keys_fresh(config.certs_cache_ttl_secs.max(3600));
-        Ok(validator)
+        let lifetime = config.certs_cache_ttl_secs;
+        Self::start(team, &config.audience, Some(keys_url), lifetime)
     }
 
-    fn new(issuer: &str, audience: &str, keys_url: String, client: Client) -> Arc<Self> {
-        Arc::new(Self {
+    /// Does not wait for provider: redirects must work without it.
+    fn start(
+        issuer: &str,
+        audience: &str,
+        keys_url: Option<String>,
+        lifetime: u64,
+    ) -> Result<Arc<Self>> {
+        let client = Client::builder()
+            .user_agent(concat!("lynx/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(5))
+            .build()
+            .context("failed to build HTTP client for token validation")?;
+        let validator = Arc::new(Self {
             issuer: issuer.to_owned(),
             audience: audience.to_owned(),
             keys_url,
             client,
             keys: RwLock::default(),
             fetched: Mutex::default(),
-        })
+        });
+        let lifetime = Duration::from_secs(lifetime.max(60));
+        tokio::spawn(Arc::clone(&validator).keep_keys_fresh(lifetime));
+        Ok(validator)
     }
 
-    pub async fn validate(&self, token: &str) -> Result<Value> {
+    pub async fn validate(self: &Arc<Self>, token: &str) -> Result<Value> {
         let header = decode_header(token).context("failed to parse token header")?;
         let id = header.kid.context("token header missing 'kid'")?;
         let key = self
@@ -81,39 +93,31 @@ impl TokenValidator {
         Ok(token.claims)
     }
 
-    async fn key(&self, id: &str) -> Option<Arc<DecodingKey>> {
+    async fn key(self: &Arc<Self>, id: &str) -> Option<Arc<DecodingKey>> {
         let known = || self.keys.read().unwrap().get(id).cloned();
         if let Some(key) = known() {
             return Some(key);
         }
-        // Provider may have new one.
-        self.refresh().await;
+        // Provider may have new one. Task: client that leaves must not cancel fetch for all.
+        let _ = tokio::spawn(Arc::clone(self).refresh(PAUSE)).await;
         known()
     }
 
-    async fn refresh(&self) {
-        let mut fetched = self.fetched.lock().await;
-        if fetched.is_none_or(|at| at.elapsed() >= PAUSE) {
-            *fetched = Some(Instant::now());
-            self.fetch_or_keep_keys().await;
+    /// Withdrawn key is gone after `lifetime`.
+    async fn keep_keys_fresh(self: Arc<Self>, lifetime: Duration) {
+        loop {
+            let fetched = Arc::clone(&self).refresh(Duration::ZERO).await;
+            tokio::time::sleep(if fetched { lifetime } else { PAUSE }).await;
         }
     }
 
-    /// No request waits for it, and key that provider withdrew is gone after `lifetime`.
-    fn keep_keys_fresh(self: &Arc<Self>, lifetime: u64) {
-        let this = Arc::clone(self);
-        let lifetime = Duration::from_secs(lifetime);
-        tokio::spawn(async move {
-            let mut wait = lifetime;
-            loop {
-                tokio::time::sleep(wait).await;
-                let fetched = this.fetch_or_keep_keys().await;
-                wait = if fetched { lifetime } else { PAUSE };
-            }
-        });
-    }
-
-    async fn fetch_or_keep_keys(&self) -> bool {
+    /// Unless last one began less than `pause` ago. Old keys stay if it fails.
+    async fn refresh(self: Arc<Self>, pause: Duration) -> bool {
+        let mut last = self.fetched.lock().await;
+        if last.is_some_and(|at| at.elapsed() < pause) {
+            return false;
+        }
+        *last = Some(Instant::now());
         let fetched = self.fetch_keys().await;
         if let Err(error) = &fetched {
             warn!("Could not fetch keys of identity provider: {error:#}");
@@ -122,7 +126,11 @@ impl TokenValidator {
     }
 
     async fn fetch_keys(&self) -> Result<()> {
-        let set: KeySet = get(&self.client, &self.keys_url).await?;
+        let url = match &self.keys_url {
+            Some(url) => url.clone(),
+            None => discover_keys_url(&self.client, &self.issuer).await?,
+        };
+        let set: KeySet = get(&self.client, &url).await?;
         let mut keys = HashMap::new();
         for key in set.keys {
             let Some(id) = key.kid else {
@@ -139,19 +147,11 @@ impl TokenValidator {
             }
         }
         if keys.is_empty() {
-            bail!("{} has no usable key", self.keys_url);
+            bail!("{url} has no usable key");
         }
         *self.keys.write().unwrap() = keys;
         Ok(())
     }
-}
-
-fn client() -> Result<Client> {
-    Client::builder()
-        .user_agent(concat!("lynx/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(10))
-        .build()
-        .context("failed to build HTTP client for token validation")
 }
 
 async fn get<T: serde::de::DeserializeOwned>(client: &Client, url: &str) -> Result<T> {

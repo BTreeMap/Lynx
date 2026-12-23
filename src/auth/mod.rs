@@ -116,7 +116,7 @@ impl AuthService {
                 let oauth_config = config.oauth.ok_or_else(|| {
                     anyhow::anyhow!("AUTH_MODE=oauth but no OAuth configuration was provided")
                 })?;
-                AuthStrategy::OAuth(TokenValidator::oauth(&oauth_config).await?)
+                AuthStrategy::OAuth(TokenValidator::oauth(&oauth_config)?)
             }
             AuthMode::Cloudflare => {
                 let cloudflare_config = config.cloudflare.ok_or_else(|| {
@@ -124,7 +124,7 @@ impl AuthService {
                         "AUTH_MODE=cloudflare but no Cloudflare configuration was provided"
                     )
                 })?;
-                AuthStrategy::Cloudflare(TokenValidator::cloudflare(&cloudflare_config).await?)
+                AuthStrategy::Cloudflare(TokenValidator::cloudflare(&cloudflare_config)?)
             }
         };
 

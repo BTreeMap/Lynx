@@ -266,7 +266,7 @@ impl AnalyticsConfig {
 
 impl OAuthConfig {
     const fn default_cache_ttl_secs() -> u64 {
-        300
+        3600
     }
 
     fn default_scopes() -> String {
@@ -276,7 +276,7 @@ impl OAuthConfig {
 
 impl CloudflareConfig {
     const fn default_cache_ttl_secs() -> u64 {
-        86400
+        3600
     }
 }
 
