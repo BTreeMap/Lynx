@@ -621,7 +621,7 @@ async fn run_server() -> Result<()> {
             analytics: analytics_aggregator
                 .as_ref()
                 .map(|aggregator| (config.analytics.clone(), Arc::clone(aggregator))),
-            flush_interval: std::time::Duration::from_millis(config.cache.actor_flush_interval_ms),
+            flush_interval: Duration::from_millis(config.cache.actor_flush_interval_ms),
             cores: std::thread::available_parallelism().map_or(1, usize::from),
         },
     )?;

@@ -57,7 +57,7 @@ clap = { version = "4", features = ["derive"] }
 
 maxminddb = { version = "0.34", features = ["mmap"] }
 
-ipnet = "2"
+ipnet = { version = "2", features = ["serde"] }
 
 [profile.release]
 opt-level = 3

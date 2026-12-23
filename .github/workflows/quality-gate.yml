@@ -38,6 +38,9 @@ jobs:
           cache-bin: false
           save-if: false
 
+      - name: Check docs against routes and settings
+        run: bash scripts/check-docs-drift.sh
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 

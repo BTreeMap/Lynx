@@ -31,7 +31,7 @@ The image contains one static binary and a CA bundle, and runs as uid 1000 with 
 | `oauth` | JWT in `Authorization: Bearer` | Any OpenID Connect provider, such as Keycloak, Auth0 or Okta |
 | `cloudflare` | JWT in `Cf-Access-Jwt-Assertion` | A dashboard behind Cloudflare Access |
 
-Lynx logs the mode at startup. Check this line after a change, because a value that Lynx does not know falls back to `none` with only a warning.
+Lynx logs the mode at startup.
 
 In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set, and refuses a token that lacks one of these claims. Some providers leave the audience out of access tokens; configure them to include the value of `OAUTH_AUDIENCE`. Lynx uses the RSA keys in the set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256.
 
@@ -142,7 +142,7 @@ Lynx applies its schema migrations when it starts and records them in the databa
 
 ## Configuration
 
-The compose file sets `DATABASE_URL` and passes every other variable in `.env` to Lynx. `docker compose up -d` applies a change. Without Docker, Lynx reads environment variables, and a `.env` file in its working directory if there is one.
+The compose file sets `DATABASE_URL` and passes every other variable in `.env` to Lynx. `docker compose up -d` applies a change. Without Docker, Lynx reads environment variables, and a `.env` file in its working directory if there is one. An empty variable counts as unset. Lynx does not start with a value it cannot use, and names the variable.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -172,7 +172,7 @@ The compose file sets `DATABASE_URL` and passes every other variable in `.env` t
 | `ANALYTICS_GEOIP_ASN_DB_PATH` | none | MaxMind ASN database (`.mmdb`) |
 | `ANALYTICS_TRUSTED_PROXY_MODE` | `none` | `none`, `standard` or `cloudflare` |
 | `ANALYTICS_TRUSTED_PROXIES` | none | CIDR ranges, separated by commas, such as `10.0.0.0/8,172.16.0.0/12` |
-| `ANALYTICS_NUM_TRUSTED_PROXIES` | none | Number of proxies in front of Lynx |
+| `ANALYTICS_NUM_TRUSTED_PROXIES` | none | Addresses to skip at the end of the header: one for each proxy in front of Lynx, except the one that connects to it |
 | `ANALYTICS_IP_ANONYMIZATION` | `false` | Truncate addresses before the lookup |
 | `ANALYTICS_FLUSH_INTERVAL_SECS` | `60` | Interval between writes of analytics |
 | `CACHE_MAX_ENTRIES` | `500000` | Links in the shared cache |

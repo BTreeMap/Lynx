@@ -1,8 +1,6 @@
 //! Headers are believed only as far as config trusts proxies. Else socket address.
 
-use ipnet::IpNet;
 use std::net::IpAddr;
-use std::str::FromStr;
 use tracing::warn;
 
 use crate::config::{AnalyticsConfig, TrustedProxyMode};
@@ -107,28 +105,12 @@ fn apply_trust_chain_validation(ips: &[IpAddr], config: &AnalyticsConfig) -> Opt
     }
 
     if !config.trusted_proxies.is_empty() {
-        let trusted_ranges: Vec<IpNet> = config
-            .trusted_proxies
-            .iter()
-            .filter_map(|cidr_str| match IpNet::from_str(cidr_str) {
-                Ok(net) => Some(net),
-                Err(e) => {
-                    warn!(
-                        "Invalid CIDR range '{}' in trusted_proxies: {}",
-                        cidr_str, e
-                    );
-                    None
-                }
-            })
-            .collect();
-
-        if trusted_ranges.is_empty() {
-            // No range parses: rightmost, written by proxy next to us.
-            return ips.last().copied();
-        }
-
         for ip in ips.iter().rev() {
-            if !is_ip_in_trusted_ranges(*ip, &trusted_ranges) {
+            if !config
+                .trusted_proxies
+                .iter()
+                .any(|range| range.contains(ip))
+            {
                 return Some(*ip);
             }
         }
@@ -139,10 +121,6 @@ fn apply_trust_chain_validation(ips: &[IpAddr], config: &AnalyticsConfig) -> Opt
 
     // Nothing trusted: rightmost, written by proxy next to us.
     ips.last().copied()
-}
-
-fn is_ip_in_trusted_ranges(ip: IpAddr, trusted_ranges: &[IpNet]) -> bool {
-    trusted_ranges.iter().any(|range| range.contains(&ip))
 }
 
 /// IPv4 keeps /24, IPv6 /48.
@@ -269,7 +247,7 @@ mod tests {
         let socket_addr: IpAddr = "192.168.1.1".parse().unwrap();
 
         let mut config = create_config(TrustedProxyMode::Standard);
-        config.trusted_proxies = vec!["192.168.0.0/16".to_string()];
+        config.trusted_proxies = vec!["192.168.0.0/16".parse().unwrap()];
 
         let result = extract_client_ip(&headers, socket_addr, &config);
         assert_eq!(result, "198.51.100.1".parse::<IpAddr>().unwrap());
@@ -285,7 +263,7 @@ mod tests {
         let socket_addr: IpAddr = "192.168.1.1".parse().unwrap();
 
         let mut config = create_config(TrustedProxyMode::Standard);
-        config.trusted_proxies = vec!["192.168.0.0/16".to_string()];
+        config.trusted_proxies = vec!["192.168.0.0/16".parse().unwrap()];
 
         let result = extract_client_ip(&headers, socket_addr, &config);
         assert_eq!(result, "192.168.1.100".parse::<IpAddr>().unwrap());
@@ -301,7 +279,7 @@ mod tests {
         let socket_addr: IpAddr = "192.168.1.1".parse().unwrap();
 
         let mut config = create_config(TrustedProxyMode::Standard);
-        config.trusted_proxies = vec!["192.168.0.0/16".to_string()];
+        config.trusted_proxies = vec!["192.168.0.0/16".parse().unwrap()];
 
         let result = extract_client_ip(&headers, socket_addr, &config);
         assert_eq!(result, "203.0.113.1".parse::<IpAddr>().unwrap());

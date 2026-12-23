@@ -19,6 +19,34 @@ fn lynx(settings: &[(&str, &str)]) -> Command {
     command
 }
 
+#[test]
+fn a_wrong_setting_stops_the_start_and_is_named() {
+    for (name, value) in [
+        ("AUTH_MODE", "cloudfare"),
+        ("DISABLE_AUTH", "maybe"),
+        ("REDIRECT_STATUS_CODE", "370"),
+        ("DATABASE_MAX_CONNECTIONS", "0"),
+        ("CACHE_MAX_ENTRIES", "-1"),
+        ("CACHE_FLUSH_INTERVAL_SECS", "0"),
+        ("ACTOR_BUFFER_SIZE", "0"),
+        ("ACTOR_FLUSH_INTERVAL_MS", "0"),
+        ("SHORT_CODE_MAX_LENGTH", "ten"),
+        ("ANALYTICS_FLUSH_INTERVAL_SECS", "0"),
+        ("ANALYTICS_TRUSTED_PROXY_MODE", "nginx"),
+        ("ANALYTICS_TRUSTED_PROXIES", "10.0.0.0/8, home"),
+        ("ANALYTICS_NUM_TRUSTED_PROXIES", "one"),
+    ] {
+        let mut settings = vec![("DATABASE_URL", "postgres://unused"), (name, value)];
+        if name.starts_with("ANALYTICS") {
+            settings.push(("ANALYTICS_ENABLED", "true"));
+        }
+        let ended = lynx(&settings).output().unwrap();
+        assert!(!ended.status.success(), "{name}");
+        let said = String::from_utf8_lossy(&ended.stderr).into_owned();
+        assert!(said.starts_with(&format!("Error: {name}")), "{said}");
+    }
+}
+
 fn free_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap().port()
