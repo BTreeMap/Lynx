@@ -8,7 +8,7 @@ import { Made } from '#kit/Made.tsx';
 import { Note } from '#kit/Note.tsx';
 import { lynx } from '../face';
 import type { ShortenedUrl } from '../types';
-import { buildShortLink, withoutScheme } from '../utils/url';
+import { buildShortLink, withoutHttps } from '../utils/url';
 import { Page } from './Page';
 import { CreateLink } from './urls/CreateLink';
 import { useLinkExport } from './urls/exportLinks';
@@ -52,8 +52,8 @@ const Created = ({ url, onAgain }: { url: ShortenedUrl; onAgain: () => void }) =
     return (
         <Made
             tile={<LinkTile url={url} large />}
-            name={link ? withoutScheme(link) : url.short_code}
-            sub={withoutScheme(url.original_url)}
+            name={link ? withoutHttps(link) : url.short_code}
+            sub={withoutHttps(url.original_url)}
             again="New link"
             onAgain={onAgain}
         >

@@ -63,6 +63,9 @@ export const linkPath = (code: string): string => `/url/${encodeShortCodeForApi(
 export const decodeShortCodeFromApi = (value: string): string | null =>
     decodeBase64UrlToUtf8(value);
 
-/** A destination as people say it: `https://example.org/` is "example.org". */
-export const withoutScheme = (url: string): string =>
-    url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+/**
+ * A link as people read it: `https://example.org/` is "example.org". What could lead
+ * elsewhere stays, so `http` and the slash after a path show.
+ */
+export const withoutHttps = (url: string): string =>
+    url.replace(/^https:\/\//i, '').replace(/^([^/]+)\/$/, '$1');

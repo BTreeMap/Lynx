@@ -6,7 +6,7 @@ import { Menu } from '#kit/Menu.tsx';
 import { Note } from '#kit/Note.tsx';
 import type { ShortenedUrl } from '../../types';
 import { formatCount } from '../../utils/format';
-import { buildShortLink, linkPath, withoutScheme } from '../../utils/url';
+import { buildShortLink, linkPath, withoutHttps } from '../../utils/url';
 import { LinkTile } from './LinkTile';
 import { useLinkActions } from './useLinkActions';
 
@@ -32,7 +32,7 @@ export const LinkRow = memo(({ url, list, onChange }: LinkRowProps) => {
                 <Link to={linkPath(code)} state={{ list }} className="what">
                     <span className="cut">{code}</span>
                     {active ? (
-                        <span className="soft small cut">{withoutScheme(url.original_url)}</span>
+                        <span className="soft small cut">{withoutHttps(url.original_url)}</span>
                     ) : (
                         <span className="warn small">Inactive</span>
                     )}

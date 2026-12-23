@@ -7,7 +7,7 @@ import { shortCodeMaxLength } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
 import type { ShortenedUrl } from '../../types';
 import { extractErrorMessage } from '../../utils/errorHandling';
-import { withoutScheme } from '../../utils/url';
+import { withoutHttps } from '../../utils/url';
 
 type Creating =
     | { readonly tag: 'idle' }
@@ -56,7 +56,7 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
                 {/* Waits for a destination, so that the page starts with one field. */}
                 {(destination || code) && (
                     <label className="line code soft">
-                        {base && withoutScheme(base)}/
+                        {base && withoutHttps(base).replace(/\/$/, '')}/
                         <input
                             aria-label="Short code"
                             placeholder="my-link"

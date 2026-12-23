@@ -5,7 +5,7 @@ import { Avatar } from '#kit/Tile.tsx';
 import { day } from '#kit/words.ts';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
-import { withoutScheme } from '../../utils/url';
+import { withoutHttps } from '../../utils/url';
 import type { Destination } from './destinations';
 
 /** Every place the link has led to. A restore can be undone the same way, so it never asks. */
@@ -19,7 +19,7 @@ export const History = ({ destinations, busy, onRestore }: { destinations: reado
                     <li key={key} className="time">
                         {by ? <Avatar id={by} /> : <span className="avatar" />}
                         <div className="grow">
-                            <p className="cut">{withoutScheme(url)}</p>
+                            <p className="cut">{withoutHttps(url)}</p>
                             <div className="line soft small">
                                 {by && by !== user?.user_id && <UserId id={by} />}
                                 {by && by === user?.user_id && 'You, '}
@@ -28,7 +28,7 @@ export const History = ({ destinations, busy, onRestore }: { destinations: reado
                         </div>
                         {i > 0 && (
                             <span className="ends">
-                                <IconButton label={`Restore ${withoutScheme(url)}`} icon={Undo2} disabled={busy} onClick={() => onRestore(url)} />
+                                <IconButton label={`Restore ${withoutHttps(url)}`} icon={Undo2} disabled={busy} onClick={() => onRestore(url)} />
                             </span>
                         )}
                     </li>

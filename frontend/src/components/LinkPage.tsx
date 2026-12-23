@@ -12,7 +12,7 @@ import { useRemoteQuery, type Fetcher } from '../hooks/useRemoteQuery';
 import { messageOf, valueOf } from '../lib/remoteData';
 import type { ShortenedUrl, UrlHistoryEntry } from '../types';
 import { extractErrorMessage } from '../utils/errorHandling';
-import { buildShortLink, decodeShortCodeFromApi, linkPath, withoutScheme } from '../utils/url';
+import { buildShortLink, decodeShortCodeFromApi, linkPath, withoutHttps } from '../utils/url';
 import { Breakdown } from './analytics/Breakdown';
 import { Clicks } from './analytics/Clicks';
 import { Page } from './Page';
@@ -95,7 +95,7 @@ const Loaded = ({ url, onChange }: { url: ShortenedUrl; onChange: (url: Shortene
                         <div className="grow">
                             <h1 className="cut">{code}</h1>
                             {url.is_active ? (
-                                <p className="soft cut">{withoutScheme(url.original_url)}</p>
+                                <p className="soft cut">{withoutHttps(url.original_url)}</p>
                             ) : (
                                 <p className="warn">Inactive</p>
                             )}
