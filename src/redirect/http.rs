@@ -33,8 +33,8 @@ impl Reply {
     pub const NOT_FOUND: Self = Self {
         line: b"HTTP/1.1 404 Not Found\r\n",
         extra: Self::TEXT,
-        length: b"13",
-        body: b"URL not found",
+        length: b"33",
+        body: b"There is no link at this address.",
     };
     pub const METHOD_NOT_ALLOWED: Self = Self {
         line: b"HTTP/1.1 405 Method Not Allowed\r\n",
@@ -46,7 +46,7 @@ impl Reply {
         line: b"HTTP/1.1 410 Gone\r\n",
         extra: Self::TEXT,
         length: b"30",
-        body: b"This link has been deactivated",
+        body: b"This link is no longer active.",
     };
     pub const TOO_LARGE: Self = Self {
         line: b"HTTP/1.1 431 Request Header Fields Too Large\r\n",

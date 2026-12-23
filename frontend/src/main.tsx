@@ -1,9 +1,9 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
+import '#kit/kit.css';
 import './index.css';
-import App from './App.tsx';
-import { ThemeProvider } from './components/ThemeProvider';
+import { App } from './App.tsx';
 
 /**
  * The mount point is a precondition of the whole app, so it is checked once here rather
@@ -17,10 +17,8 @@ if (container === null) {
 
 createRoot(container).render(
     <StrictMode>
-        <ThemeProvider>
-            <BrowserRouter>
-                <App />
-            </BrowserRouter>
-        </ThemeProvider>
+        <BrowserRouter>
+            <App />
+        </BrowserRouter>
     </StrictMode>,
 );

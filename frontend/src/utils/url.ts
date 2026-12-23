@@ -52,6 +52,9 @@ export const normalizeOriginalUrl = (value: string): string => {
  */
 export const encodeShortCodeForApi = (value: string): string => encodeUtf8Base64Url(value);
 
+/** The page of a link in this dashboard. */
+export const linkPath = (code: string): string => `/url/${encodeShortCodeForApi(code)}`;
+
 /**
  * The inverse, over untrusted input: the encoded code arrives from the address bar and
  * may be anything at all. `null` is the parse failure, which the route renders as an
@@ -59,3 +62,10 @@ export const encodeShortCodeForApi = (value: string): string => encodeUtf8Base64
  */
 export const decodeShortCodeFromApi = (value: string): string | null =>
     decodeBase64UrlToUtf8(value);
+
+/**
+ * A link as people read it: `https://example.org/` is "example.org". What could lead
+ * elsewhere stays, so `http` and the slash after a path show.
+ */
+export const withoutHttps = (url: string): string =>
+    url.replace(/^https:\/\//i, '').replace(/^([^/]+)\/$/, '$1');

@@ -1,193 +1,92 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { apiClient } from '../../api';
+import type { ShortenedUrl } from '../../types';
 import { extractErrorMessage } from '../../utils/errorHandling';
+import { isFiltered, toSearchParams, type Filters } from './filters';
 import {
-    ALL_LINKS,
     collectionReducer,
     initialCollection,
     listPage,
     searchPage,
     type CollectionState,
     type LinkPage,
-    type LinkQuery,
 } from './linkCollection';
 
-/** Rows per request. The virtualiser bounds what is rendered, not what is fetched. */
-export const PAGE_SIZE = 50;
-
-/**
- * Pause between pages while draining. "Load all" is the one control that can issue an
- * unbounded number of requests, so it paces itself rather than emitting them as fast as
- * the server answers.
- */
-const DRAIN_PACE_MS = 200;
-
-/** An abortable pause: a new query must not have to wait out the previous one's pacing. */
-const pause = (ms: number, signal: AbortSignal): Promise<void> =>
-    new Promise((resolve) => {
-        const timer = setTimeout(resolve, ms);
-        signal.addEventListener(
-            'abort',
-            () => {
-                clearTimeout(timer);
-                resolve();
-            },
-            { once: true },
-        );
-    });
+const PAGE_SIZE = 50;
 
 export const fetchLinkPage = (
-    query: LinkQuery,
+    filters: Filters,
     cursor: string | null,
     signal: AbortSignal,
-): Promise<LinkPage> =>
-    query.tag === 'search'
-        ? apiClient
-              .searchUrls(
-                  { ...query.filters, limit: PAGE_SIZE, cursor: cursor ?? undefined },
-                  { signal },
-              )
-              .then(searchPage)
-        : apiClient
-              .listUrls({ limit: PAGE_SIZE, cursor: cursor ?? undefined, signal })
-              .then(listPage);
+): Promise<LinkPage> => {
+    const page = { limit: PAGE_SIZE, cursor: cursor ?? undefined };
+    return isFiltered(filters)
+        ? apiClient.searchUrls({ ...toSearchParams(filters), ...page }, { signal }).then(searchPage)
+        : apiClient.listUrls({ ...page, signal }).then(listPage);
+};
 
 export interface LinkCollection {
     readonly state: CollectionState;
-    /** Start a new query, discarding the current result set. */
-    readonly load: (query: LinkQuery) => void;
-    /** Re-run the current query in place — after a mutation changed a row. */
+    /** Read the first page again, after a new link. */
     readonly refresh: () => void;
     readonly loadMore: () => void;
-    /** Page until the collection is exhausted. */
-    readonly loadAll: () => void;
+    /** Show a link as it is now, without another read. */
+    readonly change: (url: ShortenedUrl) => void;
 }
 
 /**
- * Interprets the collection machine against the API.
+ * Interprets the collection machine against the API. Other `filters` are another
+ * question, so callers keep their identity stable.
  *
- * One `AbortController` per query: starting a new one cancels the in-flight page *and*
- * any pacing pause, so a search issued during a drain stops the drain instead of racing
- * it. The request id carried through every event is the second half of that guarantee —
- * it rejects a settlement that was already in the network when the abort landed.
+ * One `AbortController` per question cancels a page in flight. The request id carried
+ * through every event rejects a page that was already here when the abort landed.
  */
-export const useLinkCollection = (): LinkCollection => {
+export const useLinkCollection = (filters: Filters): LinkCollection => {
     const [state, dispatch] = useReducer(collectionReducer, initialCollection);
-    const requestIdRef = useRef(initialCollection.requestId);
-    const controllerRef = useRef<AbortController | null>(null);
+    const lastRequest = useRef(initialCollection.requestId);
+    const controller = useRef<AbortController | null>(null);
 
-    // The last controller is aborted on unmount; nothing may settle into a dead tree.
-    useEffect(() => () => controllerRef.current?.abort(), []);
-
-    /**
-     * Start serving a query: cancel whatever the previous one had in flight, claim a new
-     * request id, announce the transition, and fetch the first page under it.
-     *
-     * `announce` is the only difference between a fresh query and a refresh — the first
-     * discards the rows on screen, the second keeps them — so the effect itself is
-     * written once.
-     */
-    const start = useCallback(
-        (query: LinkQuery, announce: (requestId: number) => void) => {
-            controllerRef.current?.abort();
-            const controller = new AbortController();
-            controllerRef.current = controller;
-            const requestId = requestIdRef.current + 1;
-            requestIdRef.current = requestId;
-
-            announce(requestId);
-            fetchLinkPage(query, null, controller.signal).then(
-                (page) => {
-                    if (!controller.signal.aborted) {
-                        dispatch({ type: 'firstPageLoaded', requestId, page });
-                    }
-                },
+    const read = useCallback(
+        (requestId: number, cursor: string | null, signal: AbortSignal) => {
+            const failure = cursor
+                ? 'Lynx could not load more links. Try again.'
+                : 'Lynx could not load your links. Reload the page to try again.';
+            fetchLinkPage(filters, cursor, signal).then(
+                (page) => dispatch({ type: 'loaded', requestId, page }),
                 (error: unknown) => {
-                    if (controller.signal.aborted) return;
-                    dispatch({
-                        type: 'failed',
-                        requestId,
-                        message: extractErrorMessage(
-                            error,
-                            query.tag === 'search' ? 'Search failed' : 'Failed to load URLs',
-                        ),
-                    });
+                    if (signal.aborted) return;
+                    dispatch({ type: 'failed', requestId, message: extractErrorMessage(error, failure) });
                 },
             );
         },
-        [],
+        [filters],
     );
 
-    const load = useCallback(
-        (query: LinkQuery) =>
-            start(query, (requestId) => dispatch({ type: 'queried', requestId, query })),
-        [start],
+    const start = useCallback(
+        (phase: 'asking' | 'refreshing') => {
+            controller.current?.abort();
+            controller.current = new AbortController();
+            const requestId = ++lastRequest.current;
+            dispatch({ type: 'started', requestId, phase });
+            read(requestId, null, controller.current.signal);
+        },
+        [read],
     );
 
-    const { phase, cursor, query, requestId } = state;
-
-    const loadMore = useCallback(() => {
-        const controller = controllerRef.current;
-        if (phase.tag !== 'ready' || cursor === null || controller === null) return;
-
-        dispatch({ type: 'appendRequested' });
-        fetchLinkPage(query, cursor, controller.signal).then(
-            (page) => {
-                if (!controller.signal.aborted) {
-                    dispatch({ type: 'pageAppended', requestId, page });
-                }
-            },
-            (error: unknown) => {
-                if (controller.signal.aborted) return;
-                dispatch({
-                    type: 'failed',
-                    requestId,
-                    message: extractErrorMessage(error, 'Failed to load more URLs'),
-                });
-            },
-        );
-    }, [phase, cursor, query, requestId]);
-
-    const loadAll = useCallback(() => {
-        const controller = controllerRef.current;
-        if (phase.tag !== 'ready' || cursor === null || controller === null) return;
-        const { signal } = controller;
-
-        dispatch({ type: 'drainRequested' });
-
-        // Sequential by construction: each page's cursor is the previous page's answer,
-        // so this is a dependent chain and cannot be widened into a parallel fan-out.
-        void (async () => {
-            let next: string | null = cursor;
-            try {
-                while (next !== null && !signal.aborted) {
-                    const page: LinkPage = await fetchLinkPage(query, next, signal);
-                    if (signal.aborted) return;
-                    dispatch({ type: 'pageAppended', requestId, page });
-                    next = page.nextCursor;
-                    if (next !== null) await pause(DRAIN_PACE_MS, signal);
-                }
-                if (!signal.aborted) dispatch({ type: 'drainFinished', requestId });
-            } catch (error: unknown) {
-                if (signal.aborted) return;
-                dispatch({
-                    type: 'failed',
-                    requestId,
-                    message: extractErrorMessage(error, 'Failed to load all URLs'),
-                });
-            }
-        })();
-    }, [phase, cursor, query, requestId]);
-
-    const refresh = useCallback(
-        () => start(query, (requestId) => dispatch({ type: 'refreshed', requestId })),
-        [start, query],
-    );
-
-    // The initial query. Depends on `load`, which is stable, so it runs exactly once.
     useEffect(() => {
-        load(ALL_LINKS);
-    }, [load]);
+        start('asking');
+        return () => controller.current?.abort();
+    }, [start]);
 
-    return { state, load, refresh, loadMore, loadAll };
+    const { requestId, cursor, phase } = state;
+    const loadMore = useCallback(() => {
+        if (phase !== 'ready' || cursor === null || controller.current === null) return;
+        dispatch({ type: 'appendRequested' });
+        read(requestId, cursor, controller.current.signal);
+    }, [phase, cursor, requestId, read]);
+
+    const refresh = useCallback(() => start('refreshing'), [start]);
+    const change = useCallback((url: ShortenedUrl) => dispatch({ type: 'changed', url }), []);
+
+    return { state, refresh, loadMore, change };
 };

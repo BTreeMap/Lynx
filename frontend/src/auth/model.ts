@@ -5,14 +5,9 @@ import type { AuthModeResponse, OAuthFrontendConfig, UserInfo } from '../types';
    Server-declared configuration — parsed, not merely received
 --------------------------------------------------------------------------- */
 
-/** How the server establishes the caller's identity. Closed set; see `src/auth/`. */
-export type AuthMode = 'none' | 'cloudflare' | 'oauth';
-
 /**
- * OAuth client configuration exists in exactly one mode, so it is a field of that
- * variant rather than a nullable field of every configuration. Previously the pair
- * `(mode, oauthConfig)` admitted "cloudflare with an OAuth client", which no branch
- * could act on but every branch had to consider.
+ * How the server establishes the caller's identity. OAuth client configuration exists in
+ * exactly one mode, so it is a field of that variant.
  *
  * `oauth: null` inside the `oauth` variant is a *reachable* state — an instance
  * advertising OAuth without publishing a client — and the sign-in path reports it.
@@ -20,7 +15,9 @@ export type AuthMode = 'none' | 'cloudflare' | 'oauth';
 export type AuthConfig =
     | { readonly mode: 'none' }
     | { readonly mode: 'cloudflare' }
-    | { readonly mode: 'oauth'; readonly oauth: OAuthFrontendConfig | null };
+    | { readonly mode: 'oauth'; readonly oauth: OAuthFrontendConfig | null }
+    /** `/auth/mode` could not be read. Nobody gets in, since the server may be protected. */
+    | { readonly mode: 'unknown' };
 
 export interface ServerConfig {
     readonly auth: AuthConfig;
@@ -29,13 +26,8 @@ export interface ServerConfig {
 
 export const DEFAULT_SHORT_CODE_MAX_LENGTH = 50;
 
-/**
- * Used when `/auth/mode` cannot be read at all. OAuth is the safe default: it is the
- * only mode that withholds the dashboard until a credential exists, so a failed probe
- * cannot open an instance that is actually protected.
- */
-export const FALLBACK_SERVER_CONFIG: ServerConfig = {
-    auth: { mode: 'oauth', oauth: null },
+export const UNREACHABLE_SERVER: ServerConfig = {
+    auth: { mode: 'unknown' },
     shortCodeMaxLength: DEFAULT_SHORT_CODE_MAX_LENGTH,
 };
 
@@ -121,6 +113,8 @@ const openSession = (config: AuthConfig, token: string | null): Session => {
             return token === null
                 ? { tag: 'anonymous' }
                 : { tag: 'identifying', credential: { tag: 'bearer', token } };
+        case 'unknown':
+            return { tag: 'anonymous' };
         default:
             return assertNever(config);
     }
@@ -191,7 +185,7 @@ export const currentUser = (state: AuthState): UserInfo | null =>
 
 export const isAdmin = (state: AuthState): boolean => currentUser(state)?.is_admin ?? false;
 
-export const authMode = (state: AuthState): AuthMode | null =>
+export const authMode = (state: AuthState): AuthConfig['mode'] | null =>
     state.tag === 'ready' ? state.config.auth.mode : null;
 
 export const shortCodeMaxLength = (state: AuthState): number =>

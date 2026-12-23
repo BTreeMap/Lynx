@@ -3,17 +3,15 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 
-  <title>Lynx — URL Shortener</title>
-  <meta name="description" content="Lynx — a fast, modern URL shortener with privacy-first analytics." />
+  <title>Lynx</title>
+  <meta name="description" content="A URL shortener that counts clicks." />
 
   <!--
-    One mark, four declarations, all generated from the paths in
-    src/components/layout/Logo.tsx by scripts/render-icons.py.
+    One mark: public/favicon.svg. scripts/icons.sh draws the others from it.
 
-    The ICO is not legacy baggage: Safari ignored SVG favicons entirely until 26.0
-    (Sept 2025), so every Safari still inside normal support falls back to it. Browsers
+    Safari ignored SVG icons until 26.0 (Sept 2025) and takes the ICO instead. Browsers
     that understand the SVG prefer it and never fetch the ICO. The PNGs cover the two
     consumers that take neither: iOS home screens and installed-app icons.
   -->
@@ -22,9 +20,10 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/manifest.json" />
 
-  <!-- Browser chrome follows the app's own background in each theme (the bg token in src/index.css). -->
-  <meta name="theme-color" content="#f5f6f9" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#141e27" media="(prefers-color-scheme: dark)" />
+  <!-- Browser chrome in the colour of the page (ground in src/kit/kit.css). -->
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f0eeea" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#22211f" media="(prefers-color-scheme: dark)" />
 </head>
 
 <body>

@@ -1,304 +1,49 @@
-@import "tailwindcss";
+/* What only Lynx needs. Everything else comes from kit/kit.css. */
 
-/* Dark mode is class-based, toggled on <html> by the ThemeProvider. */
-@custom-variant dark (&:where(.dark, .dark *));
+/* The short code, on a second line of the field, starts where the destination does. */
+.field > .code {
+    flex: 1 0 100%;
+    gap: 0;
+    padding: 0 10px 8px 32px;
 
-/* ----------------------------------------------------------------------------
-   Brand palettes — exposed as Tailwind color utilities (bg-*, text-*, border-*)
----------------------------------------------------------------------------- */
-@theme {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
-    "Liberation Mono", monospace;
-
-  /* Primary brand: Baltic Blue — muted, zen blue (anchor 500 = #416788) */
-  --color-baltic-blue-50: #eef2f6;
-  --color-baltic-blue-100: #dde5ed;
-  --color-baltic-blue-200: #c0cedd;
-  --color-baltic-blue-300: #9bb1c8;
-  --color-baltic-blue-400: #6e8eab;
-  --color-baltic-blue-500: #416788;
-  --color-baltic-blue-600: #395a76;
-  --color-baltic-blue-700: #314c63;
-  --color-baltic-blue-800: #293d4f;
-  --color-baltic-blue-900: #1f2e3b;
-  --color-baltic-blue-950: #141e27;
-
-  /* Accent / success: Pearl Aqua — soft teal (anchor 300 = #81d2c7) */
-  --color-pearl-aqua-50: #eff9f7;
-  --color-pearl-aqua-100: #d8f1ec;
-  --color-pearl-aqua-200: #b4e3da;
-  --color-pearl-aqua-300: #81d2c7;
-  --color-pearl-aqua-400: #57bdb0;
-  --color-pearl-aqua-500: #3aa295;
-  --color-pearl-aqua-600: #2f8378;
-  --color-pearl-aqua-700: #296a61;
-  --color-pearl-aqua-800: #25544e;
-  --color-pearl-aqua-900: #1f4540;
-  --color-pearl-aqua-950: #122927;
-
-  /* Neutral: Slate — cool greys (Pale Slate #b5bad0 = 300, Alabaster ≈ 100) */
-  --color-slate-50: #f5f6f9;
-  --color-slate-100: #e8eaf0;
-  --color-slate-200: #d4d8e3;
-  --color-slate-300: #b5bad0;
-  --color-slate-400: #969cb8;
-  --color-slate-500: #79809f;
-  --color-slate-600: #626885;
-  --color-slate-700: #50546b;
-  --color-slate-800: #3b3f4f;
-  --color-slate-900: #292c37;
-  --color-slate-950: #1b1d24;
+    > input { flex: 1; color: var(--ink); }
 }
 
-/* ----------------------------------------------------------------------------
-   Semantic, theme-aware tokens (flip between light and dark)
----------------------------------------------------------------------------- */
-:root {
-  --bg: #f5f6f9;
-  --bg-accent-1: rgba(65, 103, 136, 0.10);
-  --bg-accent-2: rgba(58, 162, 149, 0.08);
-  --surface: #ffffff;
-  --surface-2: #eef0f5;
-  --elevated: #ffffff;
-  --border: #dfe2ea;
-  --border-strong: #cdd2de;
+.chips { display: flex; flex-wrap: wrap; gap: var(--inside); }
+.chip > .avatar { width: 20px; height: 20px; margin-left: -4px; }
 
-  --fg: #1f2e3b;
-  --fg-muted: #586b81;
-  --fg-subtle: #8a92a6;
+.clicks { align-items: baseline; }
 
-  --primary: #416788;
-  --primary-hover: #395a76;
-  --primary-active: #314c63;
-  --primary-fg: #ffffff;
-  --primary-soft: #dde5ed;
-  --primary-soft-fg: #314c63;
+.chart {
+    position: relative;
+    touch-action: pan-y;
 
-  --accent: #3aa295;
-  --accent-fg: #ffffff;
-
-  --success: #2f8378;
-  --success-fg: #ffffff;
-  --success-soft: #d8f1ec;
-  --success-soft-fg: #296a61;
-
-  --danger: #34506b;
-  --danger-fg: #ffffff;
-  --danger-soft: #dde5ed;
-  --danger-soft-fg: #293d4f;
-
-  --ring: #6e8eab;
-  --shadow-color: 212deg 25% 35%;
-
-  /* Chart series — single source of truth for Recharts. Theme-independent
-     mid-tones drawn from the brand palette so they read on light and dark. */
-  --chart-1: #416788;
-  --chart-2: #57bdb0;
-  --chart-3: #6e8eab;
-  --chart-4: #2f8378;
-  --chart-5: #9bb1c8;
-  --chart-6: #81d2c7;
-  --chart-7: #314c63;
-  --chart-8: #3aa295;
-  --chart-9: #c0cedd;
-  --chart-10: #296a61;
-  --chart-other: #969cb8;
-  --chart-cursor: rgba(65, 103, 136, 0.08);
-
-  color-scheme: light;
+    > svg { width: 100%; }
+    > i { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: var(--main); box-shadow: 0 0 0 3px var(--ground); }
 }
 
-.dark {
-  --bg: #141e27;
-  --bg-accent-1: rgba(110, 142, 171, 0.16);
-  --bg-accent-2: rgba(87, 189, 176, 0.10);
-  --surface: #1f2e3b;
-  --surface-2: #293d4f;
-  --elevated: #1f2e3b;
-  --border: #314c63;
-  --border-strong: #395a76;
+.tabs {
+    display: flex;
+    gap: 20px;
+    overflow-x: auto;
+    scrollbar-width: none;
 
-  --fg: #dde5ed;
-  --fg-muted: #9bb1c8;
-  --fg-subtle: #6e8eab;
-
-  --primary: #6e8eab;
-  --primary-hover: #9bb1c8;
-  --primary-active: #c0cedd;
-  --primary-fg: #141e27;
-  --primary-soft: #293d4f;
-  --primary-soft-fg: #c0cedd;
-
-  --accent: #57bdb0;
-  --accent-fg: #122927;
-
-  --success: #57bdb0;
-  --success-fg: #122927;
-  --success-soft: #1f4540;
-  --success-soft-fg: #b4e3da;
-
-  --danger: #9bb1c8;
-  --danger-fg: #141e27;
-  --danger-soft: #293d4f;
-  --danger-soft-fg: #c0cedd;
-
-  --ring: #6e8eab;
-  --shadow-color: 210deg 50% 4%;
-
-  color-scheme: dark;
+    > .button { margin: 0; height: 22px; }
 }
 
-/* Register semantic tokens as Tailwind utilities (bg-surface, text-fg, …) */
-@theme inline {
-  --color-bg: var(--bg);
-  --color-surface: var(--surface);
-  --color-surface-2: var(--surface-2);
-  --color-elevated: var(--elevated);
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
+/* As long as its share, with the name on it. */
+.bars { display: grid; gap: 4px; }
+.bars[aria-busy="true"] { min-height: 196px; }
+.bar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 0.875rem;
 
-  --color-fg: var(--fg);
-  --color-fg-muted: var(--fg-muted);
-  --color-fg-subtle: var(--fg-subtle);
-
-  --color-primary: var(--primary);
-  --color-primary-hover: var(--primary-hover);
-  --color-primary-active: var(--primary-active);
-  --color-primary-fg: var(--primary-fg);
-  --color-primary-soft: var(--primary-soft);
-  --color-primary-soft-fg: var(--primary-soft-fg);
-
-  --color-accent: var(--accent);
-  --color-accent-fg: var(--accent-fg);
-
-  --color-success: var(--success);
-  --color-success-fg: var(--success-fg);
-  --color-success-soft: var(--success-soft);
-  --color-success-soft-fg: var(--success-soft-fg);
-
-  --color-danger: var(--danger);
-  --color-danger-fg: var(--danger-fg);
-  --color-danger-soft: var(--danger-soft);
-  --color-danger-soft-fg: var(--danger-soft-fg);
-
-  --color-ring: var(--ring);
+    > i { position: absolute; inset: 0 auto 0 0; border-radius: 8px; background: var(--press); }
+    > span { position: relative; }
 }
-
-/* ----------------------------------------------------------------------------
-   Base layer
----------------------------------------------------------------------------- */
-@layer base {
-  html {
-    -webkit-text-size-adjust: 100%;
-  }
-
-  body {
-    margin: 0;
-    min-height: 100vh;
-    background-color: var(--bg);
-    background-image:
-      radial-gradient(1200px 620px at 8% -10%, var(--bg-accent-1), transparent 58%),
-      radial-gradient(900px 560px at 100% -18%, var(--bg-accent-2), transparent 54%);
-    background-attachment: fixed;
-    color: var(--fg);
-    font-family: var(--font-sans);
-    line-height: 1.5;
-    font-synthesis: none;
-    text-rendering: optimizeLegibility;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-  }
-
-  #root {
-    min-height: 100vh;
-  }
-
-  ::selection {
-    background-color: color-mix(in srgb, var(--primary) 28%, transparent);
-  }
-
-  :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-
-  /* Themed scrollbars */
-  * {
-    scrollbar-color: var(--border-strong) transparent;
-  }
-
-  *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-
-  *::-webkit-scrollbar-thumb {
-    background-color: var(--border-strong);
-    border-radius: 9999px;
-    border: 2px solid transparent;
-    background-clip: content-box;
-  }
-}
-
-/* ----------------------------------------------------------------------------
-   Utilities & keyframes
----------------------------------------------------------------------------- */
-@utility shadow-soft {
-  box-shadow:
-    0 1px 2px hsl(var(--shadow-color) / 0.04),
-    0 2px 8px hsl(var(--shadow-color) / 0.05);
-}
-
-@utility shadow-elevated {
-  box-shadow:
-    0 1px 3px hsl(var(--shadow-color) / 0.05),
-    0 8px 24px hsl(var(--shadow-color) / 0.10);
-}
-
-@keyframes pulse-skeleton {
-
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.45;
-  }
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes scale-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@utility animate-skeleton {
-  animation: pulse-skeleton 1.5s ease-in-out infinite;
-}
-
-@utility animate-fade-in {
-  animation: fade-in 0.18s ease-out;
-}
-
-@utility animate-scale-in {
-  animation: scale-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
+.bar > .count { min-width: 2ch; text-align: right; }

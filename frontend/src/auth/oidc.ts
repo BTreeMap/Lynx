@@ -148,11 +148,11 @@ export const completeAuthorizationFlow = async (params: {
     const expectedNonce = sessionStorage.getItem(OAUTH_NONCE_KEY);
 
     if (!expectedState || !codeVerifier) {
-        throw new Error('Missing OAuth state. Please retry login.');
+        throw new Error('This sign-in could not be checked, because its OAuth state is missing. Sign in again.');
     }
 
     if (expectedState !== params.state) {
-        throw new Error('OAuth state mismatch. Please retry login.');
+        throw new Error('This sign-in could not be checked, because its OAuth state does not match. Sign in again.');
     }
 
     const discovery = await getDiscoveryDocument(params.config.issuer_url);
@@ -166,7 +166,7 @@ export const completeAuthorizationFlow = async (params: {
 
     const actualNonce = extractNonce(tokenResponse.id_token);
     if (expectedNonce && actualNonce && expectedNonce !== actualNonce) {
-        throw new Error('OAuth nonce mismatch. Please retry login.');
+        throw new Error('This sign-in could not be checked, because its OAuth nonce does not match. Sign in again.');
     }
 
     // Single-use by construction: the flow's secrets are dropped as soon as they have

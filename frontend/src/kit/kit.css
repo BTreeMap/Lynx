@@ -1,0 +1,462 @@
+/* Plain CSS, so any page can use it: with React, without React, under a strict content policy.
+   It sits in its own layer. An app's own rules, written outside any layer, always win. */
+@layer kit {
+    /* Pure black and white belong to the app icon alone. The rest is warm paper and ink; colour marks a state. */
+    :root {
+        color-scheme: light;
+        --ground: #f0eeea;
+        --raised: #f9f8f5;
+        --press: #e4e1dd;
+        --line: #e0ddd9;
+        --edge: #c5c2bd;
+        --soft: #68645e;
+        --ink: #2c2a26;
+        --main: #3d3a35;
+        --on: #f9f8f5;
+        --ok: #426449;
+        --warn: #7b592d;
+        --bad: #944537;
+        --shade: #2b28240a;
+        --ring: #2b28241a;
+        --veil: #2b282466;
+
+        /* Lightness and strength of the eight tones: a tile, the mark on it, an avatar's two ends, and a patch. */
+        --tile-l: 0.87;
+        --tile-c: 0.0225;
+        --mark-l: 0.4;
+        --mark-c: 0.04;
+        --from-l: 0.84;
+        --to-l: 0.62;
+        --patch-l: 0.76;
+
+        --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+        --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "TeX Gyre Pagella", Georgia, serif;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+        /* Distance says what belongs together. */
+        --inside: 8px;
+        --between: 16px;
+        --groups: 48px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+        :root {
+            color-scheme: dark;
+            --ground: #22211f;
+            --raised: #2b2a27;
+            --press: #363431;
+            --line: #383633;
+            --edge: #514f4c;
+            --soft: #a6a39e;
+            --ink: #e5e3df;
+            --main: #d3d1cd;
+            --on: #22211f;
+            --ok: #a0c6a7;
+            --warn: #d9b887;
+            --bad: #e49d89;
+            --shade: #0f0e0c26;
+            --ring: #f2efe91f;
+            --veil: #0f0e0c99;
+
+            --tile-l: 0.37;
+            --tile-c: 0.024;
+            --mark-l: 0.87;
+            --mark-c: 0.028;
+            --from-l: 0.8;
+            --to-l: 0.54;
+            --patch-l: 0.7;
+        }
+    }
+
+    @media (max-width: 639px) {
+        :root {
+            --groups: 40px;
+        }
+    }
+
+    /* The numbers tone.ts gives: a hue, and a step in lightness so that colour-blind eyes can tell them apart too.
+       A tone is a hint. A letter, an icon or an ID always stands beside it. */
+    [data-tone="0"] { --hue: 40; --step: -0.02; }
+    [data-tone="1"] { --hue: 85; --step: 0; }
+    [data-tone="2"] { --hue: 130; --step: 0.02; }
+    [data-tone="3"] { --hue: 175; --step: -0.02; }
+    [data-tone="4"] { --hue: 220; --step: 0.02; }
+    [data-tone="5"] { --hue: 265; --step: 0; }
+    [data-tone="6"] { --hue: 310; --step: -0.02; }
+    [data-tone="7"] { --hue: 355; --step: 0.02; }
+
+    /* Start every element from nothing. */
+    *, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; border: 0; }
+    ul, ol { list-style: none; }
+    a { color: inherit; text-decoration: none; }
+    img, svg { display: block; flex: none; }
+    button, input, textarea, select { font: inherit; color: inherit; background: none; border-radius: 0; letter-spacing: inherit; }
+    button:enabled, select:enabled, label:has(input:enabled) { cursor: pointer; }
+    input, textarea { display: block; width: 100%; min-width: 0; outline: 0; resize: none; }
+    input:not([type="checkbox"]) { appearance: none; }
+    [type="checkbox"] { flex: none; width: 16px; height: 16px; accent-color: var(--main); }
+    ::placeholder { color: var(--soft); opacity: 1; }
+    ::-webkit-search-cancel-button { display: none; }
+    :is(a, button, summary, [tabindex]):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+    /* Type: a serif gives names a voice, and the system's own face says the rest. */
+    html { -webkit-text-size-adjust: 100%; }
+    body { font: 0.9375rem/1.375rem var(--sans); color: var(--ink); background: var(--ground); }
+    h1, .serif, .number { font-family: var(--serif); font-weight: 400; font-variant-numeric: lining-nums; letter-spacing: -0.012em; }
+    h1 { font-size: 1.875rem; line-height: 2.25rem; }
+    h2 { font-size: 0.875rem; font-weight: 500; line-height: 1.25rem; color: var(--soft); }
+    .serif { font-size: 1.375rem; line-height: 1.75rem; }
+    .number { font-size: 3.5rem; line-height: 1; letter-spacing: -0.02em; }
+    .mono { font: 0.875rem/1.375rem var(--mono); }
+    .soft { color: var(--soft); }
+    .small { font-size: 0.875rem; line-height: 1.25rem; }
+    .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+    /* Lucide draws 24 units with a line of 2. Here every line is 1.5 px, whatever the icon's size. */
+    .lucide { stroke-width: 1.8; }
+    .lucide[width="12"] { stroke-width: 2.5; } /* and lighter beside small type */
+    .lucide[width="16"] { stroke-width: 2.25; }
+    .lucide[width="18"] { stroke-width: 2; }
+    .lucide[width="24"] { stroke-width: 1.5; }
+    .lucide[width="28"] { stroke-width: 1.3; }
+
+    /* Layout: a page holds groups, a group holds things, a line holds the parts of one. */
+    .page {
+        display: flex;
+        flex-direction: column;
+        gap: var(--groups);
+        max-width: 648px;
+        min-height: 100dvh;
+        margin: 0 auto;
+        padding: 40px 24px 56px;
+
+        > header {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            min-height: 36px;
+
+            > .back { margin: 0 -4px 0 -10px; color: var(--ink); }
+            > .app { display: flex; flex: 1; align-items: center; gap: 12px; font-weight: 500; }
+        }
+        > main { display: flex; flex-direction: column; gap: var(--groups); min-width: 0; }
+    }
+    .group { display: flex; flex-direction: column; gap: var(--between); min-width: 0; }
+    .line { display: flex; align-items: center; gap: var(--inside); min-width: 0; min-height: 1lh; }
+    .line.center { justify-content: center; }
+    .line.top { align-items: flex-start; }
+    .grow { flex: 1; min-width: 0; }
+    .ends { display: flex; margin-right: -8px; } /* icons, not their boxes, end on the edge */
+    h2 ~ .ends { margin-block: -8px; } /* and leave a title its own height */
+
+    /* One main action a screen. Others get a thin ring, and the rest go under the menu. */
+    .button {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        gap: var(--inside);
+        height: 40px;
+        padding: 0 16px;
+        border-radius: 10px;
+        box-shadow: inset 0 0 0 1px var(--ring);
+        font-weight: 500;
+        white-space: nowrap;
+        transition: background 0.1s, color 0.1s;
+
+        &:hover { background: var(--press); }
+        &:is(:disabled, [aria-disabled="true"]) { opacity: 0.45; }
+        &[aria-busy="true"] { opacity: 0.7; cursor: progress; }
+
+        &.main { color: var(--on); background: var(--main); box-shadow: none; }
+        &.main:is(a, :enabled):hover { background: var(--ink); }
+        &.danger { color: var(--bad); }
+
+        &.icon, &.quiet { padding: 0; color: var(--soft); box-shadow: none; }
+        &.icon { width: 36px; height: 36px; }
+        &.icon.ring { width: 40px; height: 40px; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ring); }
+        &.icon > .avatar { width: 32px; height: 32px; }
+        &.icon:has(> .avatar) { margin-right: -2px; }
+        &.icon:is(:hover, [aria-expanded="true"], [aria-current], [aria-pressed="true"]) { color: var(--ink); background: var(--press); }
+        &.quiet { height: 36px; margin: -7px 0; background: none; }
+        &.quiet:is(:hover, [aria-current], [aria-pressed="true"]) { color: var(--ink); }
+    }
+
+    /* Paper: what the user writes on, and what floats above the page. */
+    .field, .paper, .menu, .dialog {
+        min-width: 0;
+        background: var(--raised);
+        box-shadow: 0 0 0 1px var(--ring), 0 1px 2px var(--shade), 0 4px 8px var(--shade), 0 12px 24px var(--shade);
+    }
+    .menu, .dialog { box-shadow: 0 0 0 1px var(--ring), 0 2px 4px var(--shade), 0 8px 16px var(--shade), 0 24px 48px var(--shade); }
+    .paper { padding: 20px; border-radius: 16px; }
+    .field {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: 12px;
+
+        > .lucide { color: var(--soft); }
+        > input { flex: 1; align-self: stretch; }
+        /* The one field a page starts from. */
+        &.first { flex-wrap: wrap; min-height: 60px; padding: 10px 10px 10px 18px; border-radius: 16px; }
+    }
+    .field, .paper { transition: box-shadow 0.2s var(--ease); }
+    .field:focus-within, .paper:has(:is(input, textarea):focus) { box-shadow: 0 0 0 1.5px var(--ink), 0 12px 24px var(--shade); }
+
+    /* A slip of the same paper, with a value to take along. It is as high as its line of text, whatever the size,
+       so a sentence keeps its rhythm. Pressed, it lies flat. */
+    .slip {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4em;
+        min-width: 0;
+        max-width: calc(100% - 4px);
+        height: 1.4em;
+        margin: -0.1em 2px;
+        padding: 0 0.45em;
+        border-radius: 0.4em;
+        color: var(--ink);
+        background: var(--raised);
+        box-shadow: inset 0 0 0 1px var(--ring), 0 1px 1px var(--shade), 0 2px 3px var(--shade);
+        white-space: nowrap;
+        transition: background 0.1s;
+
+        &:hover { background: var(--press); }
+        &:active { box-shadow: inset 0 0 0 1px var(--ring); }
+        &::after { content: ""; position: absolute; inset: -2px 0; } /* 24 px to tap */
+        .line > & { max-width: 100%; margin-inline: 0; } /* a line has its own distance */
+        > code { align-self: baseline; overflow: hidden; font: 0.875em/1.6 var(--mono); text-overflow: ellipsis; }
+        > .lucide { color: var(--soft); }
+        > .avatar { width: 12px; height: 12px; }
+    }
+
+    .menu {
+        position: absolute;
+        z-index: 1;
+        top: calc(100% + 4px);
+        right: 0;
+        width: 200px;
+        padding: 6px;
+        border-radius: 14px;
+        animation: arrive 0.15s var(--ease);
+
+        &[data-up] { top: auto; bottom: calc(100% + 4px); }
+        &:has(> .who) { width: 232px; }
+        [role="menuitem"] {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            width: 100%;
+            height: 40px;
+            padding: 0 12px;
+            border-radius: 9px;
+            white-space: nowrap;
+            outline: 0;
+
+            &:is(:hover, :focus-visible) { background: var(--press); }
+            .lucide { color: var(--soft); }
+            &.danger, &.danger .lucide { color: var(--bad); }
+        }
+    }
+    .menu > .who { display: flex; flex-direction: column; align-items: center; padding: 20px 12px 12px; font-weight: 500; }
+    .menu > .who > .cut { max-width: 100%; margin-top: 12px; }
+    .menu-root { position: relative; display: flex; }
+    .menu-root:has(> .menu) { z-index: 2; }
+
+    .dialog {
+        width: min(100% - 32px, 360px);
+        margin: auto;
+        padding: 28px 20px 20px;
+        border-radius: 18px;
+        color: var(--ink);
+        text-align: center;
+        overflow-wrap: anywhere;
+        animation: arrive 0.2s var(--ease);
+
+        &::backdrop { background: var(--veil); }
+        .serif { color: inherit; }
+        .choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--inside); }
+    }
+
+    /* A square is a thing. */
+    .tile {
+        position: relative;
+        display: flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        font: 400 1.25rem/1 var(--serif);
+        color: var(--soft);
+        background: var(--press);
+
+        &[data-tone] {
+            color: oklch(var(--mark-l) var(--mark-c) var(--hue));
+            background: oklch(calc(var(--tile-l) + var(--step)) var(--tile-c) var(--hue));
+        }
+        &.large { width: 60px; height: 60px; border-radius: 15px; font-size: 1.875rem; }
+        > b { font-weight: 400; text-box: trim-both cap alphabetic; }
+        > .avatar { position: absolute; right: -5px; bottom: -5px; width: 18px; height: 18px; box-shadow: 0 0 0 2px var(--ground); }
+    }
+
+    /* Four patches are a piece of content. The corners are round one by one, because hidden overflow would cut the circle. */
+    .patches {
+        position: relative;
+        display: grid;
+        flex: none;
+        grid-template-columns: 1fr 1fr;
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+
+        > i { background: oklch(calc(var(--patch-l) + var(--step)) 0.055 var(--hue)); }
+        > i:nth-child(1) { border-top-left-radius: inherit; }
+        > i:nth-child(2) { border-top-right-radius: inherit; }
+        > i:nth-child(3) { border-bottom-left-radius: inherit; }
+        > i:nth-child(4) { border-bottom-right-radius: inherit; }
+        > .avatar { position: absolute; right: -5px; bottom: -5px; width: 14px; height: 14px; box-shadow: 0 0 0 2px var(--ground); }
+    }
+
+    /* A circle is a person. The inner layer fades the second tone in over the first. */
+    .avatar {
+        display: block;
+        flex: none;
+        overflow: hidden;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: oklch(calc(var(--from-l) + var(--step)) 0.05 var(--hue));
+
+        > i { display: block; height: 100%; background: linear-gradient(135deg, transparent, oklch(calc(var(--to-l) + var(--step)) 0.062 var(--hue))); }
+        &.large { width: 56px; height: 56px; }
+    }
+
+    /* A list has no lines: 60 px a row keeps things apart. */
+    .list { margin: -10px 0; }
+    .row {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-height: 60px;
+
+        > .what { display: flex; flex: 1; flex-direction: column; align-self: stretch; justify-content: center; min-width: 0; text-align: left; }
+        > .what > :first-child { font-weight: 500; }
+        > :is(a, button).what:hover > :first-child { text-decoration: underline var(--edge); text-underline-offset: 3px; }
+        &.off .tile { opacity: 0.5; }
+        &.off > .what > :first-child { color: var(--soft); }
+    }
+
+    /* The page's one thing: its tile, its name, and what can be done with it. */
+    .head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 20px 16px;
+
+        > :first-child { display: flex; flex: 1 1 260px; align-items: center; gap: 16px; min-width: 0; }
+    }
+
+    .made {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 20px;
+        padding: 36px 20px;
+        text-align: center;
+        overflow-wrap: anywhere;
+
+        > div { max-width: 100%; }
+        > .again { position: absolute; top: 12px; right: 12px; }
+    }
+
+    .chip {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: var(--inside);
+        max-width: 100%;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 17px;
+        box-shadow: inset 0 0 0 1px var(--ring);
+        font-size: 0.875rem;
+        transition: background 0.1s;
+
+        &:hover { background: var(--press); }
+        &:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+        > .lucide { color: var(--soft); }
+        > select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+    }
+
+    /* What happened, newest first, with a thread between. */
+    .time {
+        position: relative;
+        display: flex;
+        gap: 14px;
+
+        &:not(:last-child) { padding-bottom: 14px; }
+        > .patches { margin-top: 9px; }
+        .ends { margin-top: 5px; }
+        p:nth-child(2) { margin-top: 4px; }
+        &:not(:last-child)::before { content: ""; position: absolute; top: 41px; bottom: -5px; left: 13px; width: 2px; border-radius: 1px; background: var(--line); }
+    }
+
+    .note { display: flex; gap: 12px; overflow-wrap: anywhere; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .bad { color: var(--bad); }
+
+    .empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 0; color: var(--soft); }
+
+    /* A screen with one thing to do. Lifted by the padding, the weight of icon, name and button rests in the middle. */
+    .gate {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 28px;
+        min-height: 100dvh;
+        padding: 40px 24px 139px;
+        text-align: center;
+
+        > .name { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+        h1 { font-size: 2.125rem; line-height: 2.5rem; }
+        > .button.main { width: 200px; height: 44px; border-radius: 11px; }
+        > .foot { position: absolute; right: 0; bottom: calc(32px + env(safe-area-inset-bottom)); left: 0; display: flex; justify-content: center; }
+    }
+
+    /* The animal sleeps while an app waits, and wakes when someone is about to come in. */
+    .shut, .awake { transition: opacity 0.2s var(--ease); }
+    .asleep .awake, .gate:has(.main:is(:hover, :focus-visible)) .shut { opacity: 0; }
+    .gate:has(.main:is(:hover, :focus-visible)) .awake { opacity: 1; }
+
+    .spin { animation: spin 1s linear infinite; }
+
+    @media (max-width: 639px) {
+        .page { padding: 16px 16px calc(56px + env(safe-area-inset-bottom)); }
+        .gate { padding-bottom: 125px; }
+        input, textarea, select { font-size: 1rem; } /* iOS zooms into smaller ones */
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, ::before, ::after { transition: none !important; animation: none !important; }
+    }
+}
+
+@keyframes arrive {
+    from { opacity: 0; transform: translateY(4px) scale(0.98); }
+}
+@keyframes spin {
+    to { transform: rotate(1turn); }
+}

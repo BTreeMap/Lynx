@@ -71,7 +71,7 @@ CLOUDFLARE_AUDIENCE=<Application Audience (AUD) tag>
 
 Create a self-hosted Access application for the hostname that serves port 8080, and copy its AUD tag from the application's settings. Cloudflare signs each request it lets through, and Lynx verifies that signature, so a request that reaches the port without passing through Access is refused.
 
-Lynx knows a person by the `sub` claim alone. It never stores an email address. If your database still holds some, Lynx erases them when it starts; backups you made before keep them.
+Lynx knows a person by the `sub` claim alone. The dashboard shows you the email address in your token, and Lynx never stores it. If your database still holds some, Lynx erases them when it starts; backups you made before keep them.
 
 ### Admins
 
@@ -180,7 +180,7 @@ GET   /api/analytics/{code}                             ?start_time=&end_time=&l
 GET   /api/analytics/{code}/aggregate                   ?group_by=country|region|city|asn|hour|day
 ```
 
-In a path, `{code}` is the short code in base64url without padding, so that a code may hold any character. A destination must be visible ASCII, because the redirect sends it as an HTTP header: percent-encode anything else, as the dashboard does. Create and update answer `400` otherwise. To restore an earlier destination, send it back with `PATCH`; the dashboard's Restore button does that. Times are Unix seconds. List and search return a `next_cursor` to pass back for the next page.
+In a path, `{code}` is the short code in base64url without padding, so that a code may hold any character. A destination must be visible ASCII, because the redirect sends it as an HTTP header: percent-encode anything else, as the dashboard does. Create and update answer `400` otherwise. To restore an earlier destination, send it back with `PATCH`; the dashboard's Restore button does that. Times are Unix seconds. List and search return a `next_cursor` to pass back for the next page. Search needs `q`, a filter, or both.
 
 ```bash
 curl -X POST http://localhost:8080/api/urls \

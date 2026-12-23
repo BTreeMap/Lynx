@@ -1,12 +1,12 @@
 {
-  "name": "Lynx — URL Shortener",
+  "name": "Lynx",
   "short_name": "Lynx",
-  "description": "A fast, modern URL shortener with privacy-first analytics.",
+  "description": "A URL shortener that counts clicks.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f5f6f9",
-  "theme_color": "#416788",
+  "background_color": "#f0eeea",
+  "theme_color": "#f0eeea",
   "icons": [
     { "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any", "purpose": "any" },
     { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },

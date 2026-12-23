@@ -66,7 +66,11 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, m),
             ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
-            ApiError::Internal(m) => (StatusCode::INTERNAL_SERVER_ERROR, m),
+            ApiError::Internal(cause) => {
+                tracing::error!("{cause}");
+                let told = "Lynx could not finish this. Try again.".to_string();
+                (StatusCode::INTERNAL_SERVER_ERROR, told)
+            }
         };
         (status, Json(ErrorResponse { error })).into_response()
     }
@@ -156,12 +160,17 @@ fn validated_short_code_max_length(max_length: usize) -> usize {
     max_length.max(MIN_SHORT_CODE_LENGTH)
 }
 
+fn no_such_link() -> ApiError {
+    ApiError::NotFound("Lynx has no link with this short code.".to_string())
+}
+
 /// Refuses a destination the redirect server could not send as `Location`.
 fn require_servable(destination: &str) -> Result<(), ApiError> {
     match location_header(destination) {
         Some(_) => Ok(()),
         None => Err(ApiError::BadRequest(
-            "URL may contain only visible ASCII characters; percent-encode the rest".to_string(),
+            "A destination can have only visible ASCII characters. Percent-encode the rest."
+                .to_string(),
         )),
     }
 }
@@ -211,7 +220,7 @@ pub async fn create_url(
     let max_short_code_length = validated_short_code_max_length(state.config.short_code_max_length);
 
     if url.is_empty() {
-        return Err(ApiError::BadRequest("URL cannot be empty".to_string()));
+        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
     }
     require_servable(&url)?;
 
@@ -221,7 +230,7 @@ pub async fn create_url(
     let created = if let Some(custom) = custom_code {
         if custom.is_empty() || custom.len() > max_short_code_length {
             return Err(ApiError::BadRequest(format!(
-                "Custom code must be 1-{} characters",
+                "A short code can have 1 to {} bytes.",
                 max_short_code_length
             )));
         }
@@ -232,7 +241,7 @@ pub async fn create_url(
             .map_err(|e| {
                 ApiError::Internal(format!("Failed to create URL with custom code: {}", e))
             })?
-            .ok_or_else(|| ApiError::Conflict("Short code already exists".to_string()))?
+            .ok_or_else(|| ApiError::Conflict("This short code is taken.".to_string()))?
     } else {
         create_with_random_code(
             &state.links,
@@ -265,7 +274,7 @@ pub async fn get_url(
             url,
             Some(state.config.redirect_base_url.as_str()),
         ))),
-        Ok(None) => Err(ApiError::NotFound("URL not found".to_string())),
+        Ok(None) => Err(no_such_link()),
         Err(e) => Err(ApiError::Internal(format!("Failed to get URL: {}", e))),
     }
 }
@@ -281,7 +290,7 @@ pub async fn deactivate_url(
     let is_admin = is_user_admin(&state.db, &claims).await;
     if !is_admin {
         return Err(ApiError::Forbidden(
-            "Only administrators can deactivate URLs".to_string(),
+            "Only an admin can deactivate a link.".to_string(),
         ));
     }
 
@@ -290,7 +299,7 @@ pub async fn deactivate_url(
         Ok(true) => Ok(Json(SuccessResponse {
             message: "URL deactivated successfully".to_string(),
         })),
-        Ok(false) => Err(ApiError::NotFound("URL not found".to_string())),
+        Ok(false) => Err(no_such_link()),
         Err(e) => Err(ApiError::Internal(format!(
             "Failed to deactivate URL: {}",
             e
@@ -309,7 +318,7 @@ pub async fn reactivate_url(
     let is_admin = is_user_admin(&state.db, &claims).await;
     if !is_admin {
         return Err(ApiError::Forbidden(
-            "Only administrators can reactivate URLs".to_string(),
+            "Only an admin can reactivate a link.".to_string(),
         ));
     }
 
@@ -318,7 +327,7 @@ pub async fn reactivate_url(
         Ok(true) => Ok(Json(SuccessResponse {
             message: "URL reactivated successfully".to_string(),
         })),
-        Ok(false) => Err(ApiError::NotFound("URL not found".to_string())),
+        Ok(false) => Err(no_such_link()),
         Err(e) => Err(ApiError::Internal(format!(
             "Failed to reactivate URL: {}",
             e
@@ -337,7 +346,7 @@ async fn authorize_url_mutation(
     let url = match links.get(code).await {
         Ok(Some(url)) => url,
         Ok(None) => {
-            return Err(ApiError::NotFound("URL not found".to_string()));
+            return Err(no_such_link());
         }
         Err(e) => {
             return Err(ApiError::Internal(format!("Failed to load URL: {}", e)));
@@ -356,7 +365,7 @@ async fn authorize_url_mutation(
     }
 
     Err(ApiError::Forbidden(
-        "You do not have permission to modify this URL".to_string(),
+        "Only an admin or the user who created this link can change it.".to_string(),
     ))
 }
 
@@ -372,7 +381,7 @@ pub async fn update_url(
 
     let new_url = payload.url.trim();
     if new_url.is_empty() {
-        return Err(ApiError::BadRequest("URL cannot be empty".to_string()));
+        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
     }
     require_servable(new_url)?;
 
@@ -388,7 +397,7 @@ pub async fn update_url(
             url,
             Some(state.config.redirect_base_url.as_str()),
         ))),
-        Ok(None) => Err(ApiError::NotFound("URL not found".to_string())),
+        Ok(None) => Err(no_such_link()),
         Err(e) => Err(ApiError::Internal(format!("Failed to update URL: {}", e))),
     }
 }
@@ -451,13 +460,16 @@ async fn visible_owner(
         .as_ref()
         .and_then(AuthClaims::user_id)
         .map(Owner::User)
-        .ok_or_else(|| ApiError::Forbidden("Your sign-in token carries no user id".to_string()))
+        .ok_or_else(|| {
+            ApiError::Forbidden("Your sign-in names no user. Sign in again.".to_string())
+        })
 }
 
 /// Where a page starts, from the cursor the previous page returned.
 fn position(cursor: &str) -> Result<(i64, i64), ApiError> {
-    let CursorData { created_at, id } = verify_cursor(cursor)
-        .map_err(|e| ApiError::BadRequest(format!("Invalid cursor: {}", e)))?;
+    let CursorData { created_at, id } = verify_cursor(cursor).map_err(|_| {
+        ApiError::BadRequest("This list is out of date. Reload the page.".to_string())
+    })?;
     Ok((created_at, id))
 }
 
@@ -496,6 +508,8 @@ pub async fn health_check() -> Json<SuccessResponse> {
 #[derive(Serialize)]
 pub struct UserInfo {
     pub user_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub is_admin: bool,
 }
 
@@ -514,7 +528,11 @@ pub async fn get_user_info(
         }
     }
 
-    Json(UserInfo { user_id, is_admin })
+    Json(UserInfo {
+        user_id,
+        email: claims.as_ref().and_then(AuthClaims::email),
+        is_admin,
+    })
 }
 
 #[derive(Serialize)]
@@ -679,7 +697,8 @@ mod authorization_tests {
 /// Query parameters for search endpoint
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {
-    /// Search query string (required, min 1 character)
+    /// Search query string; may be absent if there is a filter
+    #[serde(default)]
     pub q: String,
     /// Filter by creator (use "__null__" for NULL created_by)
     pub created_by: Option<String>,
@@ -715,11 +734,14 @@ pub async fn search_urls(
     Extension(claims): Extension<Option<AuthClaims>>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<SearchResponse>, ApiError> {
-    // Validate query
     let q = query.q.trim();
-    if q.is_empty() {
+    let filtered = query.created_by.is_some()
+        || query.created_from.is_some()
+        || query.created_to.is_some()
+        || query.is_active.is_some();
+    if q.is_empty() && !filtered {
         return Err(ApiError::BadRequest(
-            "Search query 'q' cannot be empty".to_string(),
+            "Enter something to search for, or choose a filter.".to_string(),
         ));
     }
 
@@ -728,7 +750,7 @@ pub async fn search_urls(
 
     let filter = Filter {
         owner: visible_owner(&state.db, &claims, query.created_by).await?,
-        text: Some(q.to_string()),
+        text: (!q.is_empty()).then(|| q.to_string()),
         created_from: query.created_from,
         created_to: query.created_to,
         active: query.is_active,

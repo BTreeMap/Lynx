@@ -2,8 +2,6 @@
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
     Json,
 };
 use serde::{Deserialize, Serialize};
@@ -13,6 +11,7 @@ use std::sync::Arc;
 use crate::analytics::{AnalyticsAggregate, AnalyticsAggregator, AnalyticsEntry, AnalyticsGroupBy};
 
 use super::code_param::decode_code_path_param;
+use super::handlers::ApiError;
 use crate::cache::LinkCache;
 use crate::db::visits::{self, Period};
 
@@ -71,11 +70,8 @@ pub async fn get_analytics(
     State(state): State<Arc<AnalyticsState>>,
     Path(encoded_code): Path<String>,
     Query(params): Query<AnalyticsQueryParams>,
-) -> impl IntoResponse {
-    let short_code = match decode_code_path_param(&encoded_code) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
+) -> Result<Json<AnalyticsResponse>, ApiError> {
+    let short_code = decode_code_path_param(&encoded_code)?;
 
     let limit = params.limit.clamp(1, 1000);
 
@@ -85,25 +81,14 @@ pub async fn get_analytics(
         _ => 0,
     };
 
-    match visits::recent(&state.db, &short_code, params.period(), limit).await {
-        Ok(entries) => {
-            let total = entries.len();
-            Json(AnalyticsResponse {
-                entries,
-                total,
-                clicks,
-            })
-            .into_response()
-        }
-        Err(e) => {
-            tracing::error!("Failed to get analytics: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to retrieve analytics",
-            )
-                .into_response()
-        }
-    }
+    let entries = visits::recent(&state.db, &short_code, params.period(), limit)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to get analytics: {}", e)))?;
+    Ok(Json(AnalyticsResponse {
+        total: entries.len(),
+        entries,
+        clicks,
+    }))
 }
 
 /// Get aggregated analytics for a specific short code
@@ -111,28 +96,16 @@ pub async fn get_analytics_aggregate(
     State(state): State<Arc<AnalyticsState>>,
     Path(encoded_code): Path<String>,
     Query(params): Query<AnalyticsQueryParams>,
-) -> impl IntoResponse {
-    let short_code = match decode_code_path_param(&encoded_code) {
-        Ok(value) => value,
-        Err(err) => return err.into_response(),
-    };
+) -> Result<Json<AnalyticsAggregateResponse>, ApiError> {
+    let short_code = decode_code_path_param(&encoded_code)?;
 
     let limit = params.limit.clamp(1, 1000);
     let group_by = params.group_by.unwrap_or(AnalyticsGroupBy::Country);
 
     // Get aggregates from database
-    let stored = visits::summed(&state.db, &short_code, params.period(), group_by, limit).await;
-    let db_aggregates = match stored {
-        Ok(agg) => agg,
-        Err(e) => {
-            tracing::error!("Failed to get analytics aggregate: {}", e);
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to retrieve analytics aggregate",
-            )
-                .into_response();
-        }
-    };
+    let db_aggregates = visits::summed(&state.db, &short_code, params.period(), group_by, limit)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to sum analytics: {}", e)))?;
 
     // If we have an analytics aggregator, get in-memory data for near real-time display
     let combined_aggregates = if let Some(aggregator) = &state.aggregator {
@@ -179,11 +152,9 @@ pub async fn get_analytics_aggregate(
         _ => 0,
     };
 
-    let total = combined_aggregates.len();
-    Json(AnalyticsAggregateResponse {
+    Ok(Json(AnalyticsAggregateResponse {
+        total: combined_aggregates.len(),
         aggregates: combined_aggregates,
-        total,
         clicks,
-    })
-    .into_response()
+    }))
 }

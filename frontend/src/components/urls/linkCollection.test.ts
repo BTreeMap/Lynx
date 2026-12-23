@@ -1,52 +1,44 @@
 import { describe, expect, it } from 'vitest';
 import type { ShortenedUrl } from '../../types';
 import {
-    activeFilters,
-    ALL_LINKS,
     collectionReducer,
-    hasMorePages,
     initialCollection,
-    isDraining,
-    isLoadingList,
-    isPaging,
-    isSearching,
     listPage,
     searchPage,
-    summarise,
+    type CollectionEvent,
     type CollectionState,
     type LinkPage,
-    type LinkQuery,
 } from './linkCollection';
 
-const link = (id: number, overrides: Partial<ShortenedUrl> = {}): ShortenedUrl => ({
+const link = (id: number): ShortenedUrl => ({
     id,
     short_code: `c${id}`,
     original_url: `https://example.com/${id}`,
     created_at: 1_700_000_000 + id,
     created_by: null,
     clicks: id,
-    is_active: id % 2 === 0,
-    ...overrides,
+    is_active: true,
 });
 
 const pageOf = (ids: readonly number[], nextCursor: string | null): LinkPage => ({
-    items: ids.map((id) => link(id)),
+    items: ids.map(link),
     nextCursor,
 });
 
-const SEARCH: LinkQuery = { tag: 'search', filters: { q: 'promo' } };
+const run = (state: CollectionState, ...events: readonly CollectionEvent[]) =>
+    events.reduce(collectionReducer, state);
 
-/** Drive the machine to a settled first page. */
-const loaded = (query: LinkQuery, page: LinkPage, requestId = 1): CollectionState =>
-    collectionReducer(
-        collectionReducer(initialCollection, { type: 'queried', requestId, query }),
-        { type: 'firstPageLoaded', requestId, page },
+const ids = (state: CollectionState) => state.items.map((item) => item.id);
+
+const loaded = (page: LinkPage) =>
+    run(
+        initialCollection,
+        { type: 'started', requestId: 1, phase: 'asking' },
+        { type: 'loaded', requestId: 1, page },
     );
 
 describe('page normalisation', () => {
     it('treats "more pages" without a cursor as the end', () => {
-        // The pair (has_more, next_cursor) admits a state that rendered a Load more
-        // control whose handler could only return immediately.
         expect(listPage({ urls: [], has_more: true, next_cursor: null }).nextCursor).toBeNull();
         expect(searchPage({ items: [], has_more: true }).nextCursor).toBeNull();
     });
@@ -61,158 +53,71 @@ describe('page normalisation', () => {
     });
 });
 
-describe('starting a query', () => {
-    it('distinguishes a loading list from a loading search', () => {
-        const listing = collectionReducer(initialCollection, {
-            type: 'queried',
-            requestId: 1,
-            query: ALL_LINKS,
-        });
-        expect(isLoadingList(listing)).toBe(true);
-        expect(isSearching(listing)).toBe(false);
-        expect(activeFilters(listing)).toBeNull();
+describe('a new question', () => {
+    const asked = run(loaded(pageOf([1, 2], 'k')), { type: 'started', requestId: 2, phase: 'asking' });
 
-        const searching = collectionReducer(initialCollection, {
-            type: 'queried',
-            requestId: 2,
-            query: SEARCH,
-        });
-        expect(isSearching(searching)).toBe(true);
-        expect(isLoadingList(searching)).toBe(false);
-        expect(activeFilters(searching)).toEqual({ q: 'promo' });
+    it('keeps the rows until its answer replaces them', () => {
+        expect(ids(asked)).toEqual([1, 2]);
+        expect(ids(run(asked, { type: 'loaded', requestId: 2, page: pageOf([9], null) }))).toEqual([9]);
     });
 
-    it('discards the previous answer', () => {
-        const state = loaded(ALL_LINKS, pageOf([1, 2], 'k'));
-        const searching = collectionReducer(state, { type: 'queried', requestId: 2, query: SEARCH });
-        expect(searching.items).toHaveLength(0);
-        expect(searching.cursor).toBeNull();
+    it('does not let the old rows pass for an answer when it fails', () => {
+        const failed = run(asked, { type: 'failed', requestId: 2, message: 'boom' });
+        expect(failed).toMatchObject({ items: [], cursor: null, phase: 'ready', error: 'boom' });
     });
 
-    it('keeps the rows on screen across a refresh of the same query', () => {
-        // Blanking here would, under an active search, briefly claim there were no
-        // matches for a query that has some.
-        const state = loaded(SEARCH, pageOf([1, 2, 3], null));
-        const refreshed = collectionReducer(state, { type: 'refreshed', requestId: 2 });
-        expect(refreshed.items).toHaveLength(3);
-        expect(refreshed.phase).toEqual({ tag: 'first' });
+    it('discards what still arrives for the one before', () => {
+        expect(run(asked, { type: 'loaded', requestId: 1, page: pageOf([7], 'k') })).toBe(asked);
+        expect(run(asked, { type: 'failed', requestId: 1, message: 'old' })).toBe(asked);
+    });
 
-        const settled = collectionReducer(refreshed, {
-            type: 'firstPageLoaded',
-            requestId: 2,
-            page: pageOf([9], null),
-        });
-        expect(settled.items.map((item) => item.id)).toEqual([9]);
+    it('cannot be paged before it is answered', () => {
+        expect(run(asked, { type: 'appendRequested' })).toBe(asked);
     });
 });
 
-describe('stale settlements', () => {
-    it('discards a page belonging to a superseded query', () => {
-        const state = collectionReducer(loaded(ALL_LINKS, pageOf([1, 2], 'k')), {
-            type: 'queried',
-            requestId: 2,
-            query: SEARCH,
-        });
-        const stale = collectionReducer(state, {
-            type: 'firstPageLoaded',
-            requestId: 1,
-            page: pageOf([7, 8], 'k'),
-        });
-        expect(stale).toBe(state);
-    });
-
-    it('discards a stale append and a stale failure', () => {
-        const state = loaded(ALL_LINKS, pageOf([1], 'k'));
-        expect(collectionReducer(state, { type: 'pageAppended', requestId: 0, page: pageOf([2], null) })).toBe(state);
-        expect(collectionReducer(state, { type: 'failed', requestId: 0, message: 'old' })).toBe(state);
-    });
+it('a failed refresh keeps the rows, which still answer the same question', () => {
+    const failed = run(
+        loaded(pageOf([1, 2], 'k')),
+        { type: 'started', requestId: 2, phase: 'refreshing' },
+        { type: 'failed', requestId: 2, message: 'boom' },
+    );
+    expect(ids(failed)).toEqual([1, 2]);
+    expect(failed.error).toBe('boom');
 });
 
 describe('paging', () => {
-    it('appends one page and settles', () => {
-        let state = loaded(ALL_LINKS, pageOf([1, 2], 'a'));
-        expect(hasMorePages(state)).toBe(true);
-
-        state = collectionReducer(state, { type: 'appendRequested' });
-        expect(isPaging(state)).toBe(true);
-        state = collectionReducer(state, { type: 'pageAppended', requestId: 1, page: pageOf([3], 'b') });
-        expect(state.items.map((item) => item.id)).toEqual([1, 2, 3]);
-        expect(state.phase).toEqual({ tag: 'ready' });
-        expect(state.cursor).toBe('b');
-    });
-
-    it('refuses a second request while one is in flight', () => {
-        const appending = collectionReducer(loaded(ALL_LINKS, pageOf([1], 'a')), {
-            type: 'appendRequested',
-        });
-        expect(collectionReducer(appending, { type: 'appendRequested' })).toBe(appending);
-        expect(collectionReducer(appending, { type: 'drainRequested' })).toBe(appending);
-    });
-
-    it('refuses to page when there is nothing left', () => {
-        const complete = loaded(ALL_LINKS, pageOf([1], null));
-        expect(hasMorePages(complete)).toBe(false);
-        expect(collectionReducer(complete, { type: 'appendRequested' })).toBe(complete);
-        expect(collectionReducer(complete, { type: 'drainRequested' })).toBe(complete);
-    });
-
-    it('drains until the cursor runs out', () => {
-        let state = collectionReducer(loaded(ALL_LINKS, pageOf([1], 'a')), {
-            type: 'drainRequested',
-        });
-        expect(isDraining(state)).toBe(true);
-
-        state = collectionReducer(state, { type: 'pageAppended', requestId: 1, page: pageOf([2], 'b') });
-        expect(isDraining(state)).toBe(true);
-
-        state = collectionReducer(state, { type: 'pageAppended', requestId: 1, page: pageOf([3], null) });
-        expect(isDraining(state)).toBe(false);
-        expect(state.phase).toEqual({ tag: 'ready' });
-        expect(state.items.map((item) => item.id)).toEqual([1, 2, 3]);
-    });
-
-    it('closes out a drain that stopped early', () => {
-        const draining = collectionReducer(loaded(ALL_LINKS, pageOf([1], 'a')), {
-            type: 'drainRequested',
-        });
-        const finished = collectionReducer(draining, { type: 'drainFinished', requestId: 1 });
-        expect(finished.phase).toEqual({ tag: 'ready' });
-        // ...but only from `draining`.
-        expect(collectionReducer(finished, { type: 'drainFinished', requestId: 1 })).toBe(finished);
-    });
-});
-
-describe('failure', () => {
-    it('settles the phase and reports the message', () => {
-        const state = collectionReducer(
-            collectionReducer(initialCollection, { type: 'queried', requestId: 1, query: ALL_LINKS }),
-            { type: 'failed', requestId: 1, message: 'Failed to load URLs' },
+    it('appends until the cursor runs out', () => {
+        const state = run(
+            loaded(pageOf([1, 2], 'a')),
+            { type: 'appendRequested' },
+            { type: 'loaded', requestId: 1, page: pageOf([3], null) },
         );
-        expect(state.phase).toEqual({ tag: 'ready' });
-        expect(state.error).toBe('Failed to load URLs');
+        expect(ids(state)).toEqual([1, 2, 3]);
+        expect(state.phase).toBe('ready');
+        expect(run(state, { type: 'appendRequested' })).toBe(state);
     });
 
-    it('clears when the next page is requested', () => {
-        const failed = collectionReducer(loaded(ALL_LINKS, pageOf([1], 'a')), {
-            type: 'failed',
-            requestId: 1,
-            message: 'boom',
-        });
-        expect(collectionReducer(failed, { type: 'appendRequested' }).error).toBeNull();
+    it('asks for one page at a time', () => {
+        const appending = run(loaded(pageOf([1], 'a')), { type: 'appendRequested' });
+        expect(run(appending, { type: 'appendRequested' })).toBe(appending);
+    });
+
+    it('can be tried again after a failure', () => {
+        const failed = run(
+            loaded(pageOf([1], 'a')),
+            { type: 'appendRequested' },
+            { type: 'failed', requestId: 1, message: 'boom' },
+        );
+        expect(ids(failed)).toEqual([1]);
+        expect(run(failed, { type: 'appendRequested' })).toMatchObject({ phase: 'appending', error: null });
     });
 });
 
-describe('summarise', () => {
-    it('is the identity fold over an empty collection', () => {
-        expect(summarise([])).toEqual({ count: 0, totalClicks: 0, active: 0, inactive: 0 });
+it('a changed link keeps its place', () => {
+    const state = run(loaded(pageOf([1, 2, 3], null)), {
+        type: 'changed',
+        url: { ...link(2), is_active: false },
     });
-
-    it('counts clicks and statuses in one pass', () => {
-        expect(summarise([1, 2, 3, 4, 5].map((id) => link(id)))).toEqual({
-            count: 5,
-            totalClicks: 1 + 2 + 3 + 4 + 5,
-            active: 2, // ids 2 and 4
-            inactive: 3,
-        });
-    });
+    expect(state.items.map((item) => item.is_active)).toEqual([true, false, true]);
 });
