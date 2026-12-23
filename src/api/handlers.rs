@@ -508,6 +508,8 @@ pub async fn health_check() -> Json<SuccessResponse> {
 #[derive(Serialize)]
 pub struct UserInfo {
     pub user_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub is_admin: bool,
 }
 
@@ -522,15 +524,15 @@ pub async fn get_user_info(
     // Upsert user metadata if authenticated
     if let (Some(ref uid), Some(ref c)) = (&user_id, &claims) {
         if let Some(auth_method) = c.auth_method() {
-            let email = c.email();
-            let _ = state
-                .storage
-                .upsert_user(uid, email.as_deref(), &auth_method)
-                .await;
+            let _ = state.storage.upsert_user(uid, &auth_method).await;
         }
     }
 
-    Json(UserInfo { user_id, is_admin })
+    Json(UserInfo {
+        user_id,
+        email: claims.and_then(|c| c.email()),
+        is_admin,
+    })
 }
 
 #[derive(Serialize)]

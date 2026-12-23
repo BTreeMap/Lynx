@@ -50,7 +50,7 @@ impl AuthClaims {
             .map(|s| s.to_string())
     }
 
-    /// Get user's email if available
+    /// The email the token names, for display only: never an identity, never stored.
     pub fn email(&self) -> Option<String> {
         self.0
             .get("email")
@@ -149,10 +149,6 @@ impl AuthService {
                 claims.insert(
                     "sub".to_string(),
                     Value::String("00000000-0000-0000-0000-000000000000".to_string()),
-                );
-                claims.insert(
-                    "email".to_string(),
-                    Value::String("legacy@nonexistent.joefang.org".to_string()),
                 );
                 claims.insert("is_admin".to_string(), Value::Bool(true));
                 claims.insert("auth_method".to_string(), Value::String("none".to_string()));
@@ -258,7 +254,7 @@ mod tests {
             claims.user_id().unwrap(),
             "00000000-0000-0000-0000-000000000000"
         );
-        assert_eq!(claims.email().unwrap(), "legacy@nonexistent.joefang.org");
+        assert_eq!(claims.email(), None);
         assert!(claims.is_admin());
         assert_eq!(claims.auth_method().unwrap(), "none");
     }

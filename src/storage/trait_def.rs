@@ -171,12 +171,7 @@ pub trait Storage: Send + Sync {
     ) -> Result<Vec<Arc<ShortenedUrl>>>;
 
     /// Register or update user metadata
-    async fn upsert_user(
-        &self,
-        user_id: &str,
-        email: Option<&str>,
-        auth_method: &str,
-    ) -> Result<()>;
+    async fn upsert_user(&self, user_id: &str, auth_method: &str) -> Result<()>;
 
     /// Check if a user is manually promoted to admin
     async fn is_manual_admin(&self, user_id: &str, auth_method: &str) -> Result<bool>;
@@ -188,7 +183,7 @@ pub trait Storage: Send + Sync {
     async fn demote_from_admin(&self, user_id: &str, auth_method: &str) -> Result<bool>;
 
     /// List all manually promoted admins
-    async fn list_manual_admins(&self) -> Result<Vec<(String, String, String)>>; // (user_id, auth_method, email)
+    async fn list_manual_admins(&self) -> Result<Vec<(String, String)>>; // (user_id, auth_method)
 
     /// Patch created_by for a specific short code
     async fn patch_created_by(&self, short_code: &str, new_created_by: &str) -> Result<bool>;
@@ -200,11 +195,7 @@ pub trait Storage: Send + Sync {
     /// List all users with pagination support
     /// Returns users ordered by created_at DESC
     /// Returns up to limit results
-    async fn list_all_users(
-        &self,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<(String, String, String, i64)>>; // (user_id, auth_method, email, created_at)
+    async fn list_all_users(&self, limit: i64, offset: i64) -> Result<Vec<(String, String, i64)>>; // (user_id, auth_method, created_at)
 
     /// List all links created by a specific user with pagination
     /// Returns links ordered by created_at DESC

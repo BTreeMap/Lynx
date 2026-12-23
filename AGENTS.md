@@ -24,7 +24,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 - Live deployments exist. Any schema or stored-format change keeps existing rows valid and readable.
 - `urls` rows never deleted. Trigger `prevent_urls_delete` (SQLite) / `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` (PostgreSQL) refuses DELETE and TRUNCATE. Keep them. Retire link = `is_active` false; redirect answers 410.
-- No migration files. Each backend's `init()` (`src/storage/sqlite.rs`, `src/storage/postgres.rs`) creates schema at every boot: must stay idempotent (`IF NOT EXISTS`, guarded `ALTER`). New column = default or backfill. Never drop or rename column holding data without copying it first.
+- No migration files. Each backend's `init()` (`src/storage/sqlite.rs`, `src/storage/postgres.rs`) creates schema at every boot: must stay idempotent (`IF NOT EXISTS`, guarded `ALTER`). New column = default or backfill. Never drop or rename column holding data without copying it first. Only exception: `users.email`, erased on purpose (`storage/forget_emails.rs`): dropping column alone leaves its bytes in file, so SQLite empties table under `secure_delete`, PostgreSQL rewrites it. `tests/user_emails.rs` reads database files byte by byte.
 - Tables: `urls`, `url_history`, `users`, `admin_users`, `analytics`; SQLite adds FTS5 tables `urls_fts_code`, `urls_fts_url` kept in step by triggers. `init()` = authoritative column list.
 - Destination change = `update_url` only; writes old destination to `url_history` first. History only grows. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
 - Destination stored only if `models::location_header` accepts it (visible ASCII, tab): create, update handlers check, answer 400. Redirect cache builds `Location` with same function. Storage layer does not check; old rows may hold raw bytes, redirect answers 500 for them.
@@ -38,7 +38,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - `AUTH_MODE=none` for tests and trials only. Never weaken a check to make a test pass.
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
 - Admin = claim (`is_admin`, `roles`, `role`) or row in `admin_users` (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin.
-- User id = `sub` claim. `/user/info` upserts `users`.
+- User id = `sub` claim, only identity anywhere. `/user/info` upserts `users`, and gives `email` claim back for display. Email never stored, never logged, never in query: `users` has no column for it.
 - Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `LYNX_SERVER_SECRET`. Client never builds one.
 - Never log `DATABASE_URL`, tokens, secrets.
 - sqlx takes static SQL only. Dynamic SQL needs `AssertSqlSafe`: allowed only when every interpolated piece comes from code (enum match, constant, integer), never from request.

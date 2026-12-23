@@ -215,10 +215,10 @@ async fn handle_admin_command(command: AdminCommands) -> Result<()> {
                 println!("No manually promoted admins found.");
             } else {
                 println!("Manually promoted admins:");
-                println!("{:<40} {:<15} Email", "User ID", "Auth Method");
-                println!("{}", "-".repeat(80));
-                for (user_id, auth_method, email) in admins {
-                    println!("{:<40} {:<15} {}", user_id, auth_method, email);
+                println!("{:<40} Auth Method", "User ID");
+                println!("{}", "-".repeat(56));
+                for (user_id, auth_method) in admins {
+                    println!("{:<40} {}", user_id, auth_method);
                 }
             }
         }
@@ -330,17 +330,11 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                 }
             } else {
                 println!("Users (page {}, showing {} results):", page, users.len());
-                println!(
-                    "{:<40} {:<15} {:<40} Created At",
-                    "User ID", "Auth Method", "Email"
-                );
-                println!("{}", "-".repeat(127));
-                for (user_id, auth_method, email, created_at) in users {
+                println!("{:<40} {:<15} Created At", "User ID", "Auth Method");
+                println!("{}", "-".repeat(80));
+                for (user_id, auth_method, created_at) in users {
                     let datetime = format_time(created_at);
-                    println!(
-                        "{:<40} {:<15} {:<40} {}",
-                        user_id, auth_method, email, datetime
-                    );
+                    println!("{:<40} {:<15} {}", user_id, auth_method, datetime);
                 }
                 println!();
                 println!("To see more results, use: --page {}", page + 1);
@@ -352,10 +346,10 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                 println!("No manually promoted admins found.");
             } else {
                 println!("Manually promoted admins:");
-                println!("{:<40} {:<15} Email", "User ID", "Auth Method");
-                println!("{}", "-".repeat(80));
-                for (user_id, auth_method, email) in admins {
-                    println!("{:<40} {:<15} {}", user_id, auth_method, email);
+                println!("{:<40} Auth Method", "User ID");
+                println!("{}", "-".repeat(56));
+                for (user_id, auth_method) in admins {
+                    println!("{:<40} {}", user_id, auth_method);
                 }
             }
         }

@@ -98,25 +98,17 @@ async fn test_user_management_lifecycle_sqlite() {
     let storage = create_sqlite_storage().await;
 
     // Create user
-    storage
-        .upsert_user("user123", Some("user@example.com"), "oauth")
-        .await
-        .unwrap();
+    storage.upsert_user("user123", "oauth").await.unwrap();
 
     // List users
     let users = storage.list_all_users(10, 0).await.unwrap();
     assert_eq!(users.len(), 1);
     assert_eq!(users[0].0, "user123");
-    assert_eq!(users[0].2, "user@example.com");
+    assert_eq!(users[0].1, "oauth");
 
-    // Update user email
-    storage
-        .upsert_user("user123", Some("newemail@example.com"), "oauth")
-        .await
-        .unwrap();
-
-    let users = storage.list_all_users(10, 0).await.unwrap();
-    assert_eq!(users[0].2, "newemail@example.com");
+    // Signing in again keeps one row
+    storage.upsert_user("user123", "oauth").await.unwrap();
+    assert_eq!(storage.list_all_users(10, 0).await.unwrap(), users);
 
     // Promote to admin
     assert!(!storage.is_manual_admin("user123", "oauth").await.unwrap());

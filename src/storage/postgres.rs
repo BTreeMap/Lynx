@@ -3,7 +3,7 @@ use crate::analytics::{
 };
 use crate::models::{ShortenedUrl, UrlHistoryEntry};
 use crate::storage::{
-    ClickIncrement, SearchParams, SearchResult, Storage, StorageError, StorageResult,
+    forget_emails, ClickIncrement, SearchParams, SearchResult, Storage, StorageError, StorageResult,
 };
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -1081,7 +1081,6 @@ impl Storage for PostgresStorage {
             CREATE TABLE IF NOT EXISTS users (
                 user_id TEXT NOT NULL,
                 auth_method TEXT NOT NULL,
-                email TEXT,
                 created_at BIGINT NOT NULL,
                 updated_at BIGINT NOT NULL,
                 PRIMARY KEY (user_id, auth_method)
@@ -1092,6 +1091,8 @@ impl Storage for PostgresStorage {
         .await?;
 
         // Create admin_users table for manually promoted admins
+        forget_emails::postgres(self.pool.as_ref()).await?;
+
         sqlx::query(
             r#"
             CREATE TABLE IF NOT EXISTS admin_users (
@@ -1555,26 +1556,18 @@ impl Storage for PostgresStorage {
         Ok(urls.into_iter().map(Arc::new).collect())
     }
 
-    async fn upsert_user(
-        &self,
-        user_id: &str,
-        email: Option<&str>,
-        auth_method: &str,
-    ) -> Result<()> {
+    async fn upsert_user(&self, user_id: &str, auth_method: &str) -> Result<()> {
         let now = crate::clock::unix_now();
 
         sqlx::query(
             r#"
-            INSERT INTO users (user_id, auth_method, email, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT (user_id, auth_method) DO UPDATE SET
-                email = COALESCE(EXCLUDED.email, users.email),
-                updated_at = EXCLUDED.updated_at
+            INSERT INTO users (user_id, auth_method, created_at, updated_at)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (user_id, auth_method) DO UPDATE SET updated_at = EXCLUDED.updated_at
             "#,
         )
         .bind(user_id)
         .bind(auth_method)
-        .bind(email)
         .bind(now)
         .bind(now)
         .execute(self.pool.as_ref())
@@ -1632,26 +1625,12 @@ impl Storage for PostgresStorage {
         Ok(result.rows_affected() > 0)
     }
 
-    async fn list_manual_admins(&self) -> Result<Vec<(String, String, String)>> {
-        let admins = sqlx::query_as::<_, (String, String, Option<String>)>(
-            r#"
-            SELECT a.user_id, a.auth_method, u.email
-            FROM admin_users a
-            LEFT JOIN users u ON a.user_id = u.user_id AND a.auth_method = u.auth_method
-            ORDER BY a.promoted_at DESC
-            "#,
+    async fn list_manual_admins(&self) -> Result<Vec<(String, String)>> {
+        let admins = sqlx::query_as(
+            "SELECT user_id, auth_method FROM admin_users ORDER BY promoted_at DESC",
         )
         .fetch_all(self.pool.as_ref())
-        .await?
-        .into_iter()
-        .map(|(user_id, auth_method, email)| {
-            (
-                user_id,
-                auth_method,
-                email.unwrap_or_else(|| "N/A".to_string()),
-            )
-        })
-        .collect();
+        .await?;
 
         Ok(admins)
     }
@@ -1689,14 +1668,10 @@ impl Storage for PostgresStorage {
         Ok(result.rows_affected() as i64)
     }
 
-    async fn list_all_users(
-        &self,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<(String, String, String, i64)>> {
-        let users = sqlx::query_as::<_, (String, String, Option<String>, i64)>(
+    async fn list_all_users(&self, limit: i64, offset: i64) -> Result<Vec<(String, String, i64)>> {
+        let users = sqlx::query_as(
             r#"
-            SELECT user_id, auth_method, email, created_at
+            SELECT user_id, auth_method, created_at
             FROM users
             ORDER BY created_at DESC
             LIMIT $1 OFFSET $2
@@ -1705,17 +1680,7 @@ impl Storage for PostgresStorage {
         .bind(limit)
         .bind(offset)
         .fetch_all(self.pool.as_ref())
-        .await?
-        .into_iter()
-        .map(|(user_id, auth_method, email, created_at)| {
-            (
-                user_id,
-                auth_method,
-                email.unwrap_or_else(|| "N/A".to_string()),
-                created_at,
-            )
-        })
-        .collect();
+        .await?;
 
         Ok(users)
     }

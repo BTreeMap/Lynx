@@ -90,6 +90,8 @@ Lynx creates the tables it needs when it starts. It is tested against PostgreSQL
 
 Check the startup log for the mode in effect. A value Lynx does not recognize is treated as `none`, with a warning.
 
+The dashboard shows you the email address in your token. Lynx identifies you by `sub` alone and never stores the email. If your database still holds email addresses, Lynx erases them when it starts; backups you made before keep them.
+
 ### OpenID Connect
 
 ```bash

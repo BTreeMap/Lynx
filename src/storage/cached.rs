@@ -606,13 +606,8 @@ impl Storage for CachedStorage {
         Ok(urls)
     }
 
-    async fn upsert_user(
-        &self,
-        user_id: &str,
-        email: Option<&str>,
-        auth_method: &str,
-    ) -> Result<()> {
-        self.inner.upsert_user(user_id, email, auth_method).await
+    async fn upsert_user(&self, user_id: &str, auth_method: &str) -> Result<()> {
+        self.inner.upsert_user(user_id, auth_method).await
     }
 
     async fn is_manual_admin(&self, user_id: &str, auth_method: &str) -> Result<bool> {
@@ -627,7 +622,7 @@ impl Storage for CachedStorage {
         self.inner.demote_from_admin(user_id, auth_method).await
     }
 
-    async fn list_manual_admins(&self) -> Result<Vec<(String, String, String)>> {
+    async fn list_manual_admins(&self) -> Result<Vec<(String, String)>> {
         self.inner.list_manual_admins().await
     }
 
@@ -645,11 +640,7 @@ impl Storage for CachedStorage {
             .await
     }
 
-    async fn list_all_users(
-        &self,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<(String, String, String, i64)>> {
+    async fn list_all_users(&self, limit: i64, offset: i64) -> Result<Vec<(String, String, i64)>> {
         self.inner.list_all_users(limit, offset).await
     }
 
