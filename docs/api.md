@@ -44,7 +44,7 @@ A search needs at least one of these conditions:
 | `created_from`, `created_to` | The time of creation, from inclusive, to exclusive |
 | `created_by` | The creator's id. Only admins can name another user |
 
-A destination may contain visible ASCII only, because the redirect sends it as an HTTP header. Lynx refuses other characters with 400, so the client has to percent-encode them. To restore an earlier destination, send it with `PATCH`, which records the change like any other.
+A destination is an absolute URL with any scheme, such as `https:` or `mailto:`. It may contain visible ASCII only, because the redirect sends it as an HTTP header, so the client has to percent-encode other characters. Lynx refuses anything else with 400. To restore an earlier destination, send it with `PATCH`, which records the change like any other.
 
 A change takes effect before the call returns, so the next redirect that reaches Lynx goes to the new destination.
 

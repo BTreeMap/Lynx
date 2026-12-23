@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use rand::distr::{Alphanumeric, Distribution};
+use reqwest::Url;
 
 use crate::api::code_param::decode_code_path_param;
 use crate::api::finish::finish;
@@ -156,15 +157,27 @@ pub(super) fn no_such_link() -> ApiError {
     ApiError::NotFound("Lynx has no link with this short code.".to_string())
 }
 
-/// Redirect server could not send it as `Location`.
-fn require_servable(destination: &str) -> Result<(), ApiError> {
-    match location_header(destination) {
-        Some(_) => Ok(()),
-        None => Err(ApiError::BadRequest(
+/// What browser can follow, wherever short link is opened.
+fn destination(text: &str) -> Result<&str, ApiError> {
+    let destination = text.trim();
+    if destination.is_empty() {
+        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
+    }
+    if location_header(destination).is_none() {
+        return Err(ApiError::BadRequest(
             "A destination can have only visible ASCII characters. Percent-encode the rest."
                 .to_string(),
-        )),
+        ));
     }
+    // `example.com:80` parses: scheme with dot, then no slash.
+    let absolute = Url::parse(destination)
+        .is_ok_and(|url| !(url.cannot_be_a_base() && url.scheme().contains('.')));
+    if !absolute {
+        return Err(ApiError::BadRequest(
+            "Enter the whole destination, starting with https://.".to_string(),
+        ));
+    }
+    Ok(destination)
 }
 
 /// `None`: every code it drew was taken.
@@ -208,10 +221,7 @@ pub async fn create_url(
     let CreateUrlRequest { url, custom_code } = payload;
     let max_short_code_length = validated_short_code_max_length(state.config.short_code_max_length);
 
-    if url.is_empty() {
-        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
-    }
-    require_servable(&url)?;
+    let url = destination(&url)?.to_owned();
 
     let created_by = claims.as_ref().and_then(|c| c.user_id());
 
@@ -362,11 +372,7 @@ pub async fn update_url(
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
-    let new_url = payload.url.trim();
-    if new_url.is_empty() {
-        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
-    }
-    require_servable(new_url)?;
+    let new_url = destination(&payload.url)?;
 
     authorize_url_mutation(&state.db, &state.links, &claims, &code).await?;
 

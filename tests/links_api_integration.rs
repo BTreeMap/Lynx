@@ -156,6 +156,45 @@ async fn test_create_refuses_a_destination_http_cannot_carry(db: PgPool) {
     create_url(&app, "encoded", ENCODED).await;
 }
 
+/// Browser would look for it below short link's own host.
+#[sqlx::test]
+async fn test_a_destination_names_its_scheme(db: PgPool) {
+    let app = api(&db, config(), None).await;
+    create_url(&app, "link", "https://example.com").await;
+    let link = format!("/api/urls/{}", encoded("link"));
+    let ask = |method: &'static str, uri: &str, url: &str| {
+        let (app, uri, body) = (app.clone(), uri.to_owned(), json!({ "url": url }));
+        async move { send(&app, method, &uri, Some(body)).await }
+    };
+
+    for url in [
+        " ",
+        "example.com",
+        "/path",
+        "//example.com",
+        "example.com:80/x",
+        "https://",
+    ] {
+        for (method, uri) in [("POST", "/api/urls"), ("PATCH", &link)] {
+            let (status, _) = ask(method, uri, url).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {url:?}");
+        }
+    }
+    for url in [
+        "HTTP://localhost:3000/a?b#c",
+        "mailto:ann@example.com",
+        "tel:123",
+        "magnet:?xt=urn:x",
+        "com.example.app:/open",
+        " https://example.com ",
+    ] {
+        for (method, uri) in [("POST", "/api/urls"), ("PATCH", &link)] {
+            let (_, saved) = ask(method, uri, url).await;
+            assert_eq!(saved["original_url"], url.trim(), "{method}");
+        }
+    }
+}
+
 #[sqlx::test]
 async fn test_update_refuses_a_destination_http_cannot_carry(db: PgPool) {
     let app = api(&db, config(), None).await;
