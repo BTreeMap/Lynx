@@ -12,6 +12,18 @@ export function Tile({ id, name = id ?? "", icon: Icon, large = false, by }: { i
     );
 }
 
+// A piece of content, from four tones of its hash or address: same content, same patches.
+export function Patches({ id, by }: { id: string; by?: string }) {
+    return (
+        <span className="patches">
+            {tones(id, 4).map((t) => (
+                <i key={t} data-tone={t} />
+            ))}
+            {by && <Avatar id={by} />}
+        </span>
+    );
+}
+
 // A person, from two tones of their user ID.
 export function Avatar({ id, large = false }: { id: string; large?: boolean }) {
     const [from, to] = tones(id, 2);

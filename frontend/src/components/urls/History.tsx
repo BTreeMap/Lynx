@@ -1,7 +1,7 @@
 import { Undo2 } from 'lucide-react';
 import { IconButton } from '#kit/Button.tsx';
 import { UserId } from '#kit/Copy.tsx';
-import { Avatar } from '#kit/Tile.tsx';
+import { Patches } from '#kit/Tile.tsx';
 import { day } from '#kit/words.ts';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
@@ -17,7 +17,7 @@ export const History = ({ destinations, busy, onRestore }: { destinations: reado
             <ol>
                 {destinations.map(({ key, url, by, at }, i) => (
                     <li key={key} className="time">
-                        {by ? <Avatar id={by} /> : <span className="avatar" />}
+                        <Patches id={url} by={by && by !== user?.user_id ? by : undefined} />
                         <div className="grow">
                             <p className="cut">{withoutHttps(url)}</p>
                             <div className="line soft small">

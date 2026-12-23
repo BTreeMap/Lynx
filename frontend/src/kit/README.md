@@ -22,7 +22,9 @@ It has three layers, and each works without the one above it.
 
 `tone(id)` gives one of eight tones, and `tones(id, n)` gives up to eight that never repeat. The first tone stays the same however many you ask for. `data-tone` on an element sets `--hue` and `--step`, and the theme in `kit.css` sets how light and how strong the colour is.
 
-Pass what identifies the thing: the full UUID of a user, the ID of a snippet, the short code of a link, the site of an alias. Two things out of eight share a tone, so a letter, an icon or an ID always stands beside the colour.
+Pass what identifies the thing: the full UUID of a user, the ID of a snippet, the short code of a link, the site of an alias, the hash of a version's text, the destination of a link. Two things out of eight share a tone, so a letter, an icon or an ID always stands beside the colour.
+
+One tone stands behind an icon or a letter (`Tile`). Two make a person (`Avatar`). Four make a piece of content, such as the text of a version or an old destination of a link (`Patches`), so that the same content is easy to find again. Two different contents look the same once in 1,680.
 
 `tone-cases.json` holds fixed answers. An app that gives others would show the same user in other colours.
 

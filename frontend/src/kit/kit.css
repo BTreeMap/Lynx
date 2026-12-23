@@ -20,13 +20,14 @@
         --ring: #2b28241a;
         --veil: #2b282466;
 
-        /* Lightness and strength of the eight tones: a tile, the mark on it, and an avatar's two ends. */
+        /* Lightness and strength of the eight tones: a tile, the mark on it, an avatar's two ends, and a patch. */
         --tile-l: 0.87;
         --tile-c: 0.0225;
         --mark-l: 0.4;
         --mark-c: 0.04;
         --from-l: 0.84;
         --to-l: 0.62;
+        --patch-l: 0.76;
 
         --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
         --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "TeX Gyre Pagella", Georgia, serif;
@@ -64,6 +65,7 @@
             --mark-c: 0.028;
             --from-l: 0.8;
             --to-l: 0.54;
+            --patch-l: 0.7;
         }
     }
 
@@ -276,6 +278,24 @@
         > .avatar { position: absolute; right: -5px; bottom: -5px; width: 18px; height: 18px; box-shadow: 0 0 0 2px var(--ground); }
     }
 
+    /* Four patches are a piece of content. The corners are round one by one, because hidden overflow would cut the circle. */
+    .patches {
+        position: relative;
+        display: grid;
+        flex: none;
+        grid-template-columns: 1fr 1fr;
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+
+        > i { background: oklch(calc(var(--patch-l) + var(--step)) 0.055 var(--hue)); }
+        > i:nth-child(1) { border-top-left-radius: inherit; }
+        > i:nth-child(2) { border-top-right-radius: inherit; }
+        > i:nth-child(3) { border-bottom-left-radius: inherit; }
+        > i:nth-child(4) { border-bottom-right-radius: inherit; }
+        > .avatar { position: absolute; right: -5px; bottom: -5px; width: 14px; height: 14px; box-shadow: 0 0 0 2px var(--ground); }
+    }
+
     /* A circle is a person. The inner layer fades the second tone in over the first. */
     .avatar {
         display: block;
@@ -356,7 +376,7 @@
         gap: 14px;
         min-height: 60px;
 
-        > .avatar { margin-top: 4px; }
+        > .patches { margin-top: 4px; }
         &:not(:last-child)::before { content: ""; position: absolute; top: 36px; bottom: 0; left: 13px; width: 2px; border-radius: 1px; background: var(--line); }
     }
 

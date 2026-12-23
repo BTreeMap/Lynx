@@ -3,7 +3,7 @@ import cases from './tone-cases.json';
 import { hash, tone, tones, TONES } from './tone.ts';
 
 it('gives a string the same tones as every other app', () => {
-    expect(cases.map(([s]) => [s, hash(s as string), tones(s as string, 3)])).toEqual(cases);
+    expect(cases.map(([s]) => [s, hash(s as string), tones(s as string, 4)])).toEqual(cases);
 });
 
 it('starts many tones with the one, and repeats none', () => {

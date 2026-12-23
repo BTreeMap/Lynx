@@ -12,9 +12,6 @@
 .chips { display: flex; flex-wrap: wrap; gap: var(--inside); }
 .chip > .avatar { width: 20px; height: 20px; margin-left: -4px; }
 
-/* Nobody: a link made without a sign-in. */
-.avatar:not([data-tone]) { background: var(--press); }
-
 .clicks { align-items: baseline; }
 
 .chart {
