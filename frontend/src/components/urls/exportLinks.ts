@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ShortenedUrl } from '../../types';
+import { linksPage } from '../../sources';
 import { extractErrorMessage } from '../../utils/errorHandling';
 import { NO_FILTERS } from './filters';
-import { fetchLinkPage } from './useLinkCollection';
 
 /**
  * Export every link the caller can see as JSON.
@@ -15,9 +15,9 @@ const collectAllLinks = async (signal: AbortSignal): Promise<readonly ShortenedU
     let cursor: string | null = null;
 
     do {
-        const page = await fetchLinkPage(NO_FILTERS, cursor, signal);
+        const page = await linksPage(NO_FILTERS, cursor, signal);
         pages.push(...page.items);
-        cursor = page.nextCursor;
+        cursor = page.next;
     } while (cursor !== null && !signal.aborted);
 
     return pages;

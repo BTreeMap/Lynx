@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Question, type Ask } from "./Question.tsx";
 
-// One question at a time. Escape, the backdrop and Cancel all say no.
+// One question at a time. Escape, backdrop, Cancel: no.
 export function useConfirm(): [ReactNode, (ask: Ask) => Promise<boolean>] {
     const [ask, setAsk] = useState<Ask | null>(null);
     const answer = useRef<(yes: boolean) => void>(() => {});

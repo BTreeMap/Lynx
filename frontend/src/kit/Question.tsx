@@ -6,9 +6,9 @@ export interface Ask {
     title: string;
     body: string;
     action: string;
-    // Cannot be undone: the action is red and the focus starts on Cancel.
+    // No undo: action red, focus starts on Cancel.
     danger?: boolean;
-    // Offers "Do not ask again", and runs when the user agrees with it ticked.
+    // Offers "Do not ask again". Runs on yes with it ticked.
     onStop?: () => void;
 }
 

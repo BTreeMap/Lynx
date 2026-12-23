@@ -2,7 +2,7 @@ import { use, useCallback, useEffect, useRef, useState, type KeyboardEvent, type
 import { Ellipsis, type LucideIcon } from "lucide-react";
 import { CloseMenu } from "./menu.ts";
 
-// Kept free under an open menu, so that a phone's bottom bar never covers it.
+// px free below open menu: phone's bottom bar.
 const BELOW = 80;
 
 const itemsIn = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
@@ -13,12 +13,12 @@ function flip(menu: HTMLDivElement | null) {
     if (bottom > innerHeight - BELOW && top > height) menu.dataset.up = "";
 }
 
-// The button that does many things. Its actions open below it, or above it near the end of the page.
-export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden />, ring = false, head, children }: { label?: string; trigger?: ReactNode; ring?: boolean; head?: ReactNode; children: ReactNode }) {
+// Button that does many things. Opens below, or above near page end. `onOpen` can read ahead.
+export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden />, ring = false, head, onOpen, children }: { label?: string; trigger?: ReactNode; ring?: boolean; head?: ReactNode; onOpen?: () => void; children: ReactNode }) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
-    // The button takes the focus back, unless that has already moved on.
+    // Focus back to button, unless it moved on.
     const close = useCallback(() => {
         if (root.current?.contains(document.activeElement)) button.current?.focus();
         setOpen(false);
@@ -36,6 +36,10 @@ export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden
         };
     }, [open, close]);
 
+    const toggle = () => {
+        if (!open) onOpen?.();
+        setOpen(!open);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
         if (!open) return;
         if (e.key === "Escape") return close();
@@ -49,7 +53,7 @@ export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden
 
     return (
         <div ref={root} className="menu-root" onKeyDown={onKeyDown}>
-            <button ref={button} type="button" className={ring ? "button icon ring" : "button icon"} title={label} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <button ref={button} type="button" className={ring ? "button icon ring" : "button icon"} title={label} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
                 {trigger}
             </button>
             {open && (
@@ -62,7 +66,7 @@ export function Menu({ label = "More", trigger = <Ellipsis size={20} aria-hidden
     );
 }
 
-// Runs onSelect, or opens href in a new tab, and closes the menu unless told to stay.
+// Runs onSelect or opens href in new tab. Closes menu unless told to stay.
 export function MenuItem({ icon: Icon, href, danger = false, stay = false, onSelect, children }: { icon: LucideIcon; href?: string; danger?: boolean; stay?: boolean; onSelect?: () => void; children: ReactNode }) {
     const close = use(CloseMenu);
     const props = {

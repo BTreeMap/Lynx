@@ -64,7 +64,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Runs on Linux only. No code, CI job or binary for another system.
 - First check problem exists, then simplest design. Prefer deleting to adding. One implementation per concern. Abstraction only for second real use.
 - Invalid states unrepresentable; push invariants into types. Errors via `Result`, `?`, `thiserror`; `anyhow` at boundaries. Never swallow.
-- Comments rare: only what code cannot say. No doc comments restating names.
+- Comments rare, caveman, one line if possible: only what code cannot say. No doc comments restating names.
 - New code in small single-purpose files. `analytics/aggregator.rs`, `api/handlers.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
 - No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<LinkCache>`) fine.
 - Image = `scratch` plus static musl `/lynx` plus CA bundle. No shell, no loader, no shared library. Runs as uid 1000, read-only, with no capabilities and `no-new-privileges`; external harness starts it that way. Writes no file. New runtime file only if binary cannot run without it. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
@@ -76,14 +76,16 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 ## 5. Dashboard state lives in types
 
-- Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`; `components/urls/` `linkCollection.ts`, `filters.ts`, `destinations.ts`; `components/analytics/` `days.ts`, `dimensions.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of derivable state.
+- Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`; `components/urls/` `filters.ts`, `destinations.ts`; `components/analytics/` `days.ts`, `dimensions.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of derivable state.
 - Exclusive states = `readonly` discriminated union, matched exhaustively, closed with `assertNever`. No bag of booleans.
-- Reads via `useRemoteQuery` → `RemoteData<T>`; aborts on key change. No hand-rolled loading flags.
+- Every read = `Source` in `src/sources.ts`, shown by `useAnswer`. No hand-rolled loading flags. Rules for old and fresh answers and for parts of unknown height: kit README, "What takes time".
+- Link page stands from first frame: head and number from pressed row (router `state`), chart from days alone, its line lies flat until clicks are here. First page's sources (`sourcesOf`) are read before first render, beside sign-in check: new page = add it there.
+- Changed link: `showLink` puts it on its page and in every remembered list.
 - HTTP only through `apiClient` (`src/api.ts`): base URL, bearer token, code encoding, typing. Never `fetch`/`axios` in components. Wire types in `src/types.ts`. Token only via `auth/tokenStore.ts`.
 - Parse untrusted input once at boundary (`parseServerConfig`, `decodeShortCodeFromApi`).
 - Tests: `x.test.ts` beside `x.ts`, node environment, pure modules only. New union variant, refused transition, parser rejection each get a case.
 - Platform APIs must be Baseline widely available. Never patch built-in prototypes.
-- Look and small controls = `frontend/src/kit/`, same files as in Serval and Eider (its tests differ: vitest here). Read its `README.md` before any screen work. Change there = same change in all three. App's own CSS (`src/index.css`) stays tiny: new class only when kit has none. No Tailwind, no web font, no chart library, no second icon set. Import through `#kit/` (`imports` in `package.json`).
+- Look and small controls = `frontend/src/kit/`, same files as in Serval, Eider and Nuthatch (its tests differ: vitest here). Read its `README.md` before any screen work. Change there = same change in all four. App's own CSS (`src/index.css`) stays tiny: new class only when kit has none. No Tailwind, no web font, no chart library, no second icon set. Import through `#kit/` (`imports` in `package.json`).
 - History mark = `Patches` from whole destination URL: same destination, same mark. Editor shows on it, and by `UserId` after date, only when someone else. Restore shows only where destination differs from live one.
 - Light and dark follow device. No switch.
 - Search and filters live in address (`filters.ts`), so Back, reload and bookmark keep them. Link page gets that address in router state for its back arrow.

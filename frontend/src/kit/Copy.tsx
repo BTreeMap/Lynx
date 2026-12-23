@@ -11,7 +11,7 @@ type Text = string | (() => Promise<string>);
 
 const shown = (state: Copying, icon: LucideIcon) => ({ idle: icon, busy: icon, done: Check, failed: CircleAlert })[state];
 
-// Read aloud to people who cannot see the icon change.
+// For screen readers: icon change is silent.
 const Said = ({ state }: { state: Copying }) => (
     <span role="status" className="said">
         {{ idle: "", busy: "", done: "Copied", failed: "Your browser did not allow the copy" }[state]}
@@ -40,7 +40,7 @@ export function CopyButton({ text, icon = Copy, kind = "main", children, autoFoc
     );
 }
 
-// Says so in the menu for a moment, then closes it.
+// Says so in menu, then closes it.
 export function CopyItem({ text, icon = Copy, children }: { text: Text; icon?: LucideIcon; children: string }) {
     const [state, copy] = useCopy(text, 900, use(CloseMenu));
     return (
@@ -50,8 +50,7 @@ export function CopyItem({ text, icon = Copy, children }: { text: Text; icon?: L
     );
 }
 
-// A slip of paper with a value to take along: an ID, a hash, an address, a command.
-// It shows as much as tells it apart and fits. A click copies all of it.
+// Slip of paper with value to take along: ID, hash, address, command. Shows what fits, copies all.
 export function Slip({ text, what, mark }: { text: string; what: string; mark?: ReactNode }) {
     const [state, copy] = useCopy(text);
     return (

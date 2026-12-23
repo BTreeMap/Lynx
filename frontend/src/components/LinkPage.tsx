@@ -1,16 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { Pencil } from 'lucide-react';
 import { Empty } from '#kit/Animal.tsx';
+import type { Answer } from '#kit/answers.ts';
 import { Button } from '#kit/Button.tsx';
 import { CopyButton } from '#kit/Copy.tsx';
 import { Menu } from '#kit/Menu.tsx';
 import { Note } from '#kit/Note.tsx';
+import { Unroll } from '#kit/Unroll.tsx';
+import { useAnswer, useStart } from '#kit/useAnswer.ts';
 import { apiClient } from '../api';
 import { lynx } from '../face';
-import { useRemoteQuery, type Fetcher } from '../hooks/useRemoteQuery';
-import { messageOf, valueOf } from '../lib/remoteData';
-import type { ShortenedUrl, UrlHistoryEntry } from '../types';
+import { historyOf, link, showMoved } from '../sources';
+import type { ShortenedUrl } from '../types';
 import { extractErrorMessage } from '../utils/errorHandling';
 import { buildShortLink, decodeShortCodeFromApi, linkPath, withoutHttps } from '../utils/url';
 import { Breakdown } from './analytics/Breakdown';
@@ -19,51 +21,36 @@ import { Page } from './Page';
 import { destinationsOf } from './urls/destinations';
 import { EditLink } from './urls/EditLink';
 import { History } from './urls/History';
+import type { LinkState } from './urls/LinkRow';
 import { LinkTile } from './urls/LinkTile';
 import { useLinkActions } from './urls/useLinkActions';
 
-const NO_SUCH_LINK = 'Lynx has no link with this short code.';
-const LINK_NOT_LOADED = 'Lynx could not load this link. Reload the page to try again.';
-const HISTORY_NOT_LOADED = 'Lynx could not load the history. Reload the page to try again.';
-
-/** The list this page was opened from, searched and filtered as it was. */
-const listOf = (state: unknown): string => (state as { list?: string } | null)?.list ?? '';
-
 export const LinkPage = () => {
     const { shortCode = '' } = useParams();
-    const location = useLocation();
-    const code = useMemo(() => decodeShortCodeFromApi(shortCode), [shortCode]);
-    const fetcher = useMemo<Fetcher<ShortenedUrl> | null>(
-        () => (code === null ? null : (signal) => apiClient.getUrl(code, { signal })),
-        [code],
-    );
-    const { state, replace } = useRemoteQuery(fetcher, LINK_NOT_LOADED);
-    const url = valueOf(state);
-    const error = code === null ? NO_SUCH_LINK : messageOf(state);
+    // Pressed row says enough for page to stand before first answer.
+    const from = useLocation().state as LinkState | null;
+    const code = decodeShortCodeFromApi(shortCode);
+    const answer = useAnswer(code === null ? null : link(code));
+    const url = answer.value ?? from?.url;
+    const error = code === null ? 'Lynx has no link with this short code.' : answer.error;
     return (
-        <Page back={`/${listOf(location.state)}`}>
+        <Page back={`/${from?.list ?? ''}`}>
             {error && <Note>{error}</Note>}
-            {url && <Loaded key={url.id} url={url} onChange={replace} />}
+            {url && <Loaded key={url.id} url={url} answer={answer} />}
+            {!url && !error && <Unroll ready={false} />}
         </Page>
     );
 };
 
-const Loaded = ({ url, onChange }: { url: ShortenedUrl; onChange: (url: ShortenedUrl) => void }) => {
+const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUrl> }) => {
     const { short_code: code } = url;
     const navigate = useNavigate();
     const location = useLocation();
     const editing = useMatch('/url/:shortCode/edit') !== null;
     const edit = (open: boolean) =>
         navigate(open ? `${linkPath(code)}/edit` : linkPath(code), { replace: true, state: location.state as unknown });
-    const { items, question, error } = useLinkActions(url, onChange);
-
-    const history = useRemoteQuery(
-        useMemo<Fetcher<readonly UrlHistoryEntry[]>>(() => (signal) => apiClient.getUrlHistory(code, { signal }), [code]),
-        HISTORY_NOT_LOADED,
-    );
-    const entries = valueOf(history.state);
-    const destinations = useMemo(() => entries && destinationsOf(url, entries), [url, entries]);
-    const historyError = messageOf(history.state);
+    const { items, question, error } = useLinkActions(url);
+    const { value: entries, error: historyError } = useAnswer(historyOf(code));
 
     const [busy, setBusy] = useState(false);
     const [saveError, setSaveError] = useState<string | null>(null);
@@ -71,11 +58,7 @@ const Loaded = ({ url, onChange }: { url: ShortenedUrl; onChange: (url: Shortene
         setBusy(true);
         setSaveError(null);
         try {
-            const updated = await apiClient.updateUrl(code, destination);
-            // The link and its history change on screen together.
-            const after = await apiClient.getUrlHistory(code).catch(() => null);
-            if (after) history.replace(after);
-            onChange(updated);
+            await showMoved(await apiClient.updateUrl(code, destination));
             if (editing) edit(false);
         } catch (cause) {
             setSaveError(extractErrorMessage(cause, failure));
@@ -84,7 +67,7 @@ const Loaded = ({ url, onChange }: { url: ShortenedUrl; onChange: (url: Shortene
         }
     };
 
-    const link = buildShortLink(code, url.redirect_base_url);
+    const short = buildShortLink(code, url.redirect_base_url);
     const problem = saveError ?? error;
     return (
         <>
@@ -102,8 +85,8 @@ const Loaded = ({ url, onChange }: { url: ShortenedUrl; onChange: (url: Shortene
                         </div>
                     </div>
                     <div className="line">
-                        {link && (
-                            <CopyButton text={link} kind={editing ? '' : 'main'}>
+                        {short && (
+                            <CopyButton text={short} kind={editing ? '' : 'main'}>
                                 Copy
                             </CopyButton>
                         )}
@@ -117,8 +100,8 @@ const Loaded = ({ url, onChange }: { url: ShortenedUrl; onChange: (url: Shortene
                 {question}
             </section>
             {editing && (
-                <EditLink
-                    destination={url.original_url}
+                <Edit
+                    answer={answer}
                     busy={busy}
                     onSave={(next) => void lead(next, 'Lynx could not save the destination. Try again.')}
                     onClose={() => edit(false)}
@@ -133,13 +116,24 @@ const Loaded = ({ url, onChange }: { url: ShortenedUrl; onChange: (url: Shortene
                 <Empty face={lynx}>No clicks yet</Empty>
             )}
             {historyError && <Note>{historyError}</Note>}
-            {destinations && (
-                <History
-                    destinations={destinations}
-                    busy={busy}
-                    onRestore={(previous) => void lead(previous, 'Lynx could not restore the destination. Try again.')}
-                />
+            {(entries || !historyError) && (
+                <Unroll ready={entries !== undefined}>
+                    {entries && (
+                        <History
+                            destinations={destinationsOf(url, entries)}
+                            busy={busy}
+                            onRestore={(previous) => void lead(previous, 'Lynx could not restore the destination. Try again.')}
+                        />
+                    )}
+                </Unroll>
             )}
         </>
     );
+};
+
+// Fresh answer only: row may be old.
+const Edit = ({ answer, ...rest }: { answer: Answer<ShortenedUrl>; busy: boolean; onSave: (destination: string) => void; onClose: () => void }) => {
+    const start = useStart(answer);
+    if (!start && answer.error) return null;
+    return <Unroll ready={start !== undefined}>{start && <EditLink destination={start.original_url} {...rest} />}</Unroll>;
 };

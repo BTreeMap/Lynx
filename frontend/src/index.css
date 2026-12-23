@@ -22,6 +22,12 @@
     > i { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: var(--main); box-shadow: 0 0 0 3px var(--ground); }
 }
 
+/* Line starts flat, then rises. */
+.rise .chart > svg { transform-origin: 0 96%; animation: rise 0.6s var(--ease); }
+@keyframes rise {
+    from { transform: scaleY(0); }
+}
+
 .tabs {
     display: flex;
     gap: 20px;
@@ -33,7 +39,6 @@
 
 /* As long as its share, with the name on it. */
 .bars { display: grid; gap: 4px; }
-.bars[aria-busy="true"] { min-height: 196px; }
 .bar {
     position: relative;
     display: flex;

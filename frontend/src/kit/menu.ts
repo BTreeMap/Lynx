@@ -1,4 +1,4 @@
 import { createContext } from "react";
 
-// Closes the menu around an item.
+// Closes menu around item.
 export const CloseMenu = createContext<() => void>(() => {});

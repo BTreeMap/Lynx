@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 export type Copying = "idle" | "busy" | "done" | "failed";
 
-// Copies text, or text still on its way. Safari allows a copy only while it handles the tap, so the
-// promise itself goes to the clipboard, not its answer later. The result shows for ms, then `after` runs.
+// Copies text, or text on its way. Safari copies only during tap, so promise itself goes to clipboard.
+// Result shows for ms, then `after` runs.
 export function useCopy(text: string | (() => Promise<string>), ms = 1500, after?: () => void) {
     const [state, setState] = useState<Copying>("idle");
     const timer = useRef<number>(undefined);

@@ -1,11 +1,9 @@
-// One colour rule for every app. A string always gets the same colours, in every app and both themes.
-// The answer is a number from 0 to 7; tone.css turns it into a colour, so the theme stays in CSS.
+// Same string, same colours, in every app. Number 0 to 7; kit.css makes it colour.
 export const TONES = 8;
 
 const utf8 = new TextEncoder();
 
-// FNV-1a over UTF-8, then MurmurHash3's finalizer, so that strings one letter apart land far apart.
-// Not for security: anyone can find two strings with the same colours.
+// FNV-1a over UTF-8, then MurmurHash3 finalizer: one letter apart, far apart. Not for security.
 export function hash(text: string): number {
     let h = 0x811c9dc5;
     for (const byte of utf8.encode(text)) h = Math.imul(h ^ byte, 0x01000193);
@@ -14,8 +12,7 @@ export function hash(text: string): number {
     return (h ^ (h >>> 16)) >>> 0;
 }
 
-// The first `count` tones of the string's own order of all eight. They never repeat, and a shorter answer
-// is the start of a longer one: a thing keeps its first colour wherever it is drawn with more.
+// First `count` tones of string's own order of eight. No repeats. Shorter answer starts longer one.
 export function tones(text: string, count: number): number[] {
     const left = Array.from({ length: TONES }, (_, i) => i);
     let h = hash(text);

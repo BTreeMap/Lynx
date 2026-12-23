@@ -7,6 +7,7 @@ import { useConfirm } from '#kit/useConfirm.tsx';
 import { apiClient } from '../../api';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
+import { showLink } from '../../sources';
 import type { ShortenedUrl } from '../../types';
 import { extractErrorMessage } from '../../utils/errorHandling';
 import { NO_FILTERS, writeFilters } from './filters';
@@ -19,11 +20,7 @@ export interface LinkActions {
 }
 
 /** What the menu of a link offers, in its row and on its page. */
-export const useLinkActions = (
-    url: ShortenedUrl,
-    onChange: (url: ShortenedUrl) => void,
-    onEdit?: () => void,
-): LinkActions => {
+export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActions => {
     const user = currentUser(useAuth().state);
     const navigate = useNavigate();
     const [question, confirm] = useConfirm();
@@ -43,7 +40,7 @@ export const useLinkActions = (
         setError(null);
         try {
             await (active ? apiClient.deactivateUrl(code) : apiClient.reactivateUrl(code));
-            onChange({ ...url, is_active: !active });
+            showLink({ ...url, is_active: !active });
         } catch (cause) {
             const verb = active ? 'deactivate' : 'reactivate';
             setError(extractErrorMessage(cause, `Lynx could not ${verb} the link. Try again.`));
