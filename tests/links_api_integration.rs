@@ -1,12 +1,5 @@
-//! API integration tests for version-controlled URL updates.
-//!
-//! These exercise the HTTP surface for the destination-history feature:
-//! `PATCH /api/urls/{code}` and `GET /api/urls/{code}/history`. The dashboard
-//! restores a previous destination by sending it back with `PATCH`.
-//!
-//! Tests run with `AUTH_MODE=none`, so the caller is always treated as an
-//! admin. Fine-grained owner/admin authorization is covered by unit tests in
-//! `src/api/handlers.rs`.
+//! The management API's link routes over HTTP: change, history, restore, search.
+//! The caller is an admin; who may do what is tested in `src/api/handlers.rs`.
 
 use axum::{
     body::{to_bytes, Body},
@@ -189,4 +182,25 @@ async fn test_update_refuses_a_destination_http_cannot_carry(db: PgPool) {
     assert_eq!(body["original_url"], ENCODED);
     let (_, history) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
     assert_eq!(history.as_array().unwrap().len(), 0);
+}
+
+#[sqlx::test]
+async fn test_search_takes_a_filter_without_text(db: PgPool) {
+    let app = api(&db, config(), None).await;
+    for code in ["on", "off"] {
+        create_url(&app, code, "https://example.com").await;
+    }
+    let deactivate = format!("/api/urls/{}/deactivate", encoded("off"));
+    assert_eq!(send(&app, "PUT", &deactivate, None).await.0, StatusCode::OK);
+
+    let search = |query: &'static str| {
+        let app = app.clone();
+        async move { send(&app, "GET", &format!("/api/urls/search?{query}"), None).await }
+    };
+    let (_, inactive) = search("is_active=false").await;
+    assert_eq!(inactive["items"][0]["short_code"], "off");
+    assert_eq!(inactive["items"].as_array().unwrap().len(), 1);
+    let (_, both) = search("q=example&is_active=true").await;
+    assert_eq!(both["items"][0]["short_code"], "on");
+    assert_eq!(search("q=").await.0, StatusCode::BAD_REQUEST);
 }

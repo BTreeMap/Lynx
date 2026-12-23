@@ -679,7 +679,8 @@ mod authorization_tests {
 /// Query parameters for search endpoint
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {
-    /// Search query string (required, min 1 character)
+    /// Search query string; may be absent if there is a filter
+    #[serde(default)]
     pub q: String,
     /// Filter by creator (use "__null__" for NULL created_by)
     pub created_by: Option<String>,
@@ -715,11 +716,14 @@ pub async fn search_urls(
     Extension(claims): Extension<Option<AuthClaims>>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<SearchResponse>, ApiError> {
-    // Validate query
     let q = query.q.trim();
-    if q.is_empty() {
+    let filtered = query.created_by.is_some()
+        || query.created_from.is_some()
+        || query.created_to.is_some()
+        || query.is_active.is_some();
+    if q.is_empty() && !filtered {
         return Err(ApiError::BadRequest(
-            "Search query 'q' cannot be empty".to_string(),
+            "Enter something to search for, or choose a filter.".to_string(),
         ));
     }
 
@@ -728,7 +732,7 @@ pub async fn search_urls(
 
     let filter = Filter {
         owner: visible_owner(&state.db, &claims, query.created_by).await?,
-        text: Some(q.to_string()),
+        text: (!q.is_empty()).then(|| q.to_string()),
         created_from: query.created_from,
         created_to: query.created_to,
         active: query.is_active,
