@@ -30,6 +30,7 @@ pub fn create_api_router(
         db: db.clone(),
         links: Arc::clone(&links),
         config,
+        crowded: false.into(),
     });
 
     let cors = CorsLayer::new()

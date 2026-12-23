@@ -6,6 +6,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use rand::distr::{Alphanumeric, Distribution};
@@ -25,6 +26,8 @@ pub struct AppState {
     pub db: PgPool,
     pub links: Arc<LinkCache>,
     pub config: Arc<Config>,
+    /// Shortest codes were mostly taken at last look. Decides speed of next link, not its length.
+    pub crowded: AtomicBool,
 }
 
 use crate::cursor::{create_cursor, verify_cursor, CursorData};
@@ -131,11 +134,12 @@ async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
 }
 
 const MIN_SHORT_CODE_LENGTH: usize = 3;
-const MIN_PROBES_BEFORE_ESCALATION: usize = 5;
-const MAX_PROBES_PER_LENGTH: usize = 64;
-/// From `build.rs`: fewest free codes after each attempt, else move to next length.
-const REQUIRED_SUCCESSES: [u8; MAX_PROBES_PER_LENGTH] =
-    include!(concat!(env!("OUT_DIR"), "/required_successes.in"));
+/// Drawn at once, shortest first, this many of each length.
+const CODES_PER_LENGTH: usize = 4;
+/// Six characters have 57 billion codes: last ones are free.
+const CODES: usize = 4 * CODES_PER_LENGTH;
+/// Another request may take chosen code first.
+const DRAWS: usize = 4;
 
 fn random_code(length: usize) -> String {
     let mut rng = rand::rng();
@@ -163,36 +167,34 @@ fn require_servable(destination: &str) -> Result<(), ApiError> {
     }
 }
 
-/// `None`: every code it tried was taken.
+/// `None`: every code it drew was taken.
 async fn create_with_random_code(
-    links: &LinkCache,
+    state: &AppState,
     original_url: &str,
     created_by: Option<&str>,
     max_length: usize,
 ) -> sqlx::Result<Option<ShortenedUrl>> {
-    for length in MIN_SHORT_CODE_LENGTH..=max_length {
-        let mut attempts = 0usize;
-        let mut failures = 0usize;
-
-        while attempts < MAX_PROBES_PER_LENGTH {
-            let candidate = random_code(length);
-            attempts += 1;
-
-            let created = links.create(&candidate, original_url, created_by).await?;
-            if created.is_some() {
-                return Ok(created);
-            }
-            failures += 1;
-            if attempts >= MIN_PROBES_BEFORE_ESCALATION {
-                let successes = attempts - failures;
-                let required = REQUIRED_SUCCESSES[attempts - 1];
-                if required == u8::MAX || successes < required as usize {
-                    break;
-                }
-            }
+    let links = &state.links;
+    // Cheapest while most codes are free.
+    if !state.crowded.load(Ordering::Relaxed) {
+        let code = random_code(MIN_SHORT_CODE_LENGTH);
+        let created = links.create(&code, original_url, created_by).await?;
+        if created.is_some() {
+            return Ok(created);
         }
     }
-
+    for _ in 0..DRAWS {
+        let codes: Vec<_> = (0..CODES)
+            .map(|n| MIN_SHORT_CODE_LENGTH + n / CODES_PER_LENGTH)
+            .map(|length| random_code(length.min(max_length)))
+            .collect();
+        let created = links.create_first_free(&codes, original_url, created_by);
+        if let Some(created) = created.await? {
+            let crowded = created.short_code != codes[0];
+            state.crowded.store(crowded, Ordering::Relaxed);
+            return Ok(Some(created));
+        }
+    }
     Ok(None)
 }
 
@@ -234,17 +236,14 @@ pub async fn create_url(
             })?
             .ok_or_else(|| ApiError::Conflict("This short code is taken.".to_string()))?
     } else {
-        create_with_random_code(
-            &state.links,
-            &url,
-            created_by.as_deref(),
-            max_short_code_length,
-        )
+        let state = Arc::clone(&state);
+        finish(async move {
+            create_with_random_code(&state, &url, created_by.as_deref(), max_short_code_length)
+                .await
+        })
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
-        .ok_or_else(|| {
-            ApiError::Internal("Failed to create URL: Failed to generate unique short code".into())
-        })?
+        .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?
     };
 
     Ok((
