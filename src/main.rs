@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use sqlx::PgPool;
 use std::future::Future;
@@ -54,7 +54,8 @@ enum AdminCommands {
     Promote {
         /// User ID (sub claim from JWT)
         user_id: String,
-        /// Authentication method (oauth, cloudflare)
+        /// Authentication method
+        #[arg(value_parser = ["oauth", "cloudflare"])]
         auth_method: String,
     },
     /// Demote a user from admin
@@ -227,13 +228,9 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
             user_id,
             short_code,
         } => {
-            let url = db::links::get(&db, &short_code).await?;
-            if url.is_none() {
-                println!("✗ Short code '{}' not found", short_code);
-                return Ok(());
-            }
-
-            let url = url.unwrap();
+            let Some(url) = db::links::get(&db, &short_code).await? else {
+                bail!("Short code '{short_code}' not found");
+            };
             println!("Current created_by: {:?}", url.created_by);
 
             let updated = db::links::give(&db, &short_code, &user_id).await?;
@@ -276,12 +273,10 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
     match command {
         UserCommands::List { limit, page } => {
             if page < 1 {
-                println!("✗ Page number must be >= 1");
-                return Ok(());
+                bail!("Page number must be >= 1");
             }
             if limit < 1 {
-                println!("✗ Limit must be >= 1");
-                return Ok(());
+                bail!("Limit must be >= 1");
             }
 
             let offset = (page - 1) * limit;
@@ -335,12 +330,10 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
             page,
         } => {
             if page < 1 {
-                println!("✗ Page number must be >= 1");
-                return Ok(());
+                bail!("Page number must be >= 1");
             }
             if limit < 1 {
-                println!("✗ Limit must be >= 1");
-                return Ok(());
+                bail!("Limit must be >= 1");
             }
 
             let offset = (page - 1) * limit;
