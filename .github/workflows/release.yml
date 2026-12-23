@@ -62,7 +62,7 @@ jobs:
           save-if: ${{ github.event_name == 'release' && github.event.action == 'published' }}
 
       - name: Build binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Rename binary
         run: mv target/${{ matrix.target }}/release/lynx ${{ matrix.asset_name }}
