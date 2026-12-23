@@ -38,7 +38,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` bytes, never over `models::MAX_SHORT_CODE_BYTES` (config clamps). `LinkCache` answers longer code as unknown before cache and database: cache counts entries, public port picks keys, so key size must stay bounded. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
 - Random code: length 3 up; `build.rs` precomputes table (`required_successes.in`) deciding when collisions mean move to next length.
 - Clicks buffered in memory, flushed every `CACHE_FLUSH_INTERVAL_SECS`; analytics every `ANALYTICS_FLUSH_INTERVAL_SECS`. SIGTERM/SIGINT flushes both before exit (`run_server`). Keep shutdown exact: external harness asserts click totals survive restart.
-- Input: take all that standard allows, and some drift: longer, padded, other case. Refuse only what no honest client sends, such as NUL, which PostgreSQL text cannot hold: 4xx before query, never 500. Output: exactly as standard says.
+- Input: take all that standard allows, and some drift: longer, padded, other case. Refuse only what no honest client sends, such as NUL, which PostgreSQL text cannot hold: 4xx, never 500, and honest requests pay nothing for check. Output: exactly as standard says.
 
 ## 2. Management port trusts only verified identity
 
