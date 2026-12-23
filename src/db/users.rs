@@ -2,17 +2,17 @@ use sqlx::{FromRow, PgPool, Result};
 
 use crate::clock::unix_now;
 
-/// A person is an id from one sign-in method.
+/// Id is unique per sign-in method only.
 #[derive(Debug, FromRow)]
 pub struct User {
     pub user_id: String,
     pub auth_method: String,
     pub created_at: i64,
-    /// When someone made this person an admin by hand.
+    /// Made admin by hand.
     pub promoted_at: Option<i64>,
 }
 
-/// Records that someone signed in, and returns whether they are an admin.
+/// Returns whether they are admin.
 pub async fn seen(db: &PgPool, user_id: &str, auth_method: &str) -> Result<bool> {
     sqlx::query_scalar(
         "INSERT INTO users (user_id, auth_method, created_at, updated_at)
@@ -27,7 +27,6 @@ pub async fn seen(db: &PgPool, user_id: &str, auth_method: &str) -> Result<bool>
     .await
 }
 
-/// One page of the people who signed in, newest first.
 pub async fn page(db: &PgPool, limit: i64, offset: i64) -> Result<Vec<User>> {
     sqlx::query_as(
         "SELECT user_id, auth_method, created_at, promoted_at FROM users
@@ -52,7 +51,6 @@ pub async fn is_admin(db: &PgPool, user_id: &str, auth_method: &str) -> Result<b
     .await
 }
 
-/// The people promoted by hand, latest first.
 pub async fn admins(db: &PgPool) -> Result<Vec<User>> {
     sqlx::query_as(
         "SELECT user_id, auth_method, created_at, promoted_at FROM users
@@ -62,7 +60,7 @@ pub async fn admins(db: &PgPool) -> Result<Vec<User>> {
     .await
 }
 
-/// Works for someone who has yet to sign in, too.
+/// Also for someone yet to sign in.
 pub async fn promote(db: &PgPool, user_id: &str, auth_method: &str) -> Result<()> {
     sqlx::query(
         "INSERT INTO users (user_id, auth_method, created_at, updated_at, promoted_at)
@@ -78,7 +76,7 @@ pub async fn promote(db: &PgPool, user_id: &str, auth_method: &str) -> Result<()
     Ok(())
 }
 
-/// Returns whether the person was an admin.
+/// False: was no admin.
 pub async fn demote(db: &PgPool, user_id: &str, auth_method: &str) -> Result<bool> {
     let demoted = sqlx::query(
         "UPDATE users SET promoted_at = NULL

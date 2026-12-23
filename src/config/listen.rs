@@ -1,11 +1,9 @@
-//! Where the two servers listen.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use anyhow::{Context, Result};
 use tokio::net::TcpSocket;
 
-/// The address in the variable `name`, else `port` on every interface.
+/// Address in variable `name`, else `port` on every interface.
 pub fn from_env(name: &str, port: u16) -> Result<SocketAddr> {
     let addr = match std::env::var(name) {
         Ok(text) if !text.is_empty() => text
@@ -16,8 +14,7 @@ pub fn from_env(name: &str, port: u16) -> Result<SocketAddr> {
     Ok(or_ipv4(addr))
 }
 
-/// `[::]` takes IPv4 connections too. A kernel without IPv6 cannot open such a
-/// socket, and there `0.0.0.0` is every interface.
+/// `[::]` takes IPv4 too, but fails on kernel without IPv6.
 fn or_ipv4(addr: SocketAddr) -> SocketAddr {
     if addr.ip() == Ipv6Addr::UNSPECIFIED && TcpSocket::new_v6().is_err() {
         return (Ipv4Addr::UNSPECIFIED, addr.port()).into();
@@ -25,7 +22,7 @@ fn or_ipv4(addr: SocketAddr) -> SocketAddr {
     addr
 }
 
-/// How a browser on this machine reaches `addr`.
+/// How browser on this machine reaches it.
 pub fn local_url(scheme: &str, addr: SocketAddr) -> String {
     let host = match addr.ip() {
         ip if ip.is_unspecified() => "localhost".to_owned(),

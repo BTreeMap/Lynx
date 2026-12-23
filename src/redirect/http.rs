@@ -1,5 +1,4 @@
-//! The slice of HTTP/1.1 a redirect needs: bodiless GET and HEAD, keep-alive,
-//! pipelining. Anything else is refused and the connection closed.
+//! HTTP/1.1 subset: GET, HEAD, no body, keep-alive, pipelining. Rest is refused and connection closed.
 
 use std::borrow::Cow;
 use std::time::SystemTime;
@@ -72,7 +71,6 @@ pub fn redirect_line(status: StatusCode) -> &'static [u8] {
     }
 }
 
-/// How one response is framed.
 #[derive(Clone, Copy)]
 pub struct Framing {
     pub head_only: bool,
@@ -114,7 +112,6 @@ pub fn write_redirect(
     out.extend_from_slice(b"\r\ncontent-length: 0\r\n\r\n");
 }
 
-/// What a parsed request asks for.
 pub enum Ask<'a> {
     Health(Framing),
     Code(Cow<'a, str>, Framing),
@@ -130,7 +127,7 @@ pub fn read_request<'a>(request: &httparse::Request<'_, 'a>) -> Ask<'a> {
         } else if name.eq_ignore_ascii_case("transfer-encoding")
             || (name.eq_ignore_ascii_case("content-length") && header.value != b"0")
         {
-            // A body would have to be read to find the next request.
+            // Unread body would hide where next request starts.
             let framing = Framing {
                 head_only: false,
                 close: true,
@@ -170,8 +167,7 @@ fn has_token(value: &[u8], token: &[u8]) -> bool {
         .any(|part| part.trim_ascii().eq_ignore_ascii_case(token))
 }
 
-/// The clock, read once per batch of requests; the HTTP date is reformatted
-/// when the second changes.
+/// Read once per batch of requests, formatted once per second.
 pub struct Date {
     pub second: u64,
     text: [u8; 29],

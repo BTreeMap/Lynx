@@ -2,13 +2,10 @@ use axum::http::HeaderValue;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
-/// Longest short code Lynx creates or looks up, in bytes. The link cache holds
-/// a fixed number of codes, unknown ones included, so this bounds its keys.
+/// Bounds keys of link cache: it counts codes, unknown ones too, and anyone can ask for any.
 pub const MAX_SHORT_CODE_BYTES: usize = 256;
 
-/// The `Location` header for a destination; `None` if HTTP cannot carry it.
-/// A header value holds visible ASCII and tab only, so anything else must be
-/// percent-encoded before it is stored.
+/// Header holds visible ASCII and tab only. `None`: anything else.
 pub fn location_header(destination: &str) -> Option<HeaderValue> {
     HeaderValue::from_str(destination).ok()
 }
@@ -30,8 +27,6 @@ pub struct CreateUrlRequest {
     pub custom_code: Option<String>,
 }
 
-/// A historical destination for a shortened URL, recorded each time the
-/// destination changes.
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct UrlHistoryEntry {
     pub id: i64,

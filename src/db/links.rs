@@ -3,7 +3,7 @@ use sqlx::{PgPool, QueryBuilder, Result};
 use crate::clock::unix_now;
 use crate::models::{ShortenedUrl, UrlHistoryEntry};
 
-/// `None` if the code is taken.
+/// `None`: code is taken.
 pub async fn create(
     db: &PgPool,
     short_code: &str,
@@ -34,7 +34,7 @@ pub async fn get(db: &PgPool, short_code: &str) -> Result<Option<ShortenedUrl>> 
     .await
 }
 
-/// Returns whether the link exists.
+/// False: no such link.
 pub async fn set_active(db: &PgPool, short_code: &str, active: bool) -> Result<bool> {
     let changed = sqlx::query("UPDATE urls SET is_active = $2 WHERE short_code = $1")
         .bind(short_code)
@@ -44,15 +44,14 @@ pub async fn set_active(db: &PgPool, short_code: &str, active: bool) -> Result<b
     Ok(changed.rows_affected() > 0)
 }
 
-/// Changes the destination and records the one it replaces; `None` if the link does not exist.
+/// Old destination goes to history. `None`: no such link.
 pub async fn update(
     db: &PgPool,
     short_code: &str,
     original_url: &str,
     updated_by: Option<&str>,
 ) -> Result<Option<ShortenedUrl>> {
-    // The row lock makes a second edit of the same link wait and then record
-    // the first one's destination.
+    // Lock makes second edit wait, then record first one's destination.
     sqlx::query_as(
         "WITH previous AS (
              SELECT short_code, original_url FROM urls WHERE short_code = $1 FOR NO KEY UPDATE
@@ -74,7 +73,7 @@ pub async fn update(
     .await
 }
 
-/// Earlier destinations, newest first.
+/// Newest first.
 pub async fn history(db: &PgPool, short_code: &str) -> Result<Vec<UrlHistoryEntry>> {
     sqlx::query_as(
         "SELECT id, short_code, historic_url, changed_at, changed_by
@@ -104,7 +103,7 @@ pub async fn add_clicks(db: &PgPool, short_codes: &[String], clicks: &[i64]) -> 
 pub enum Owner {
     #[default]
     Anyone,
-    /// Links that record no creator.
+    /// No creator on record.
     Nobody,
     User(String),
 }
@@ -112,13 +111,13 @@ pub enum Owner {
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
     pub owner: Owner,
-    /// Part of the code, matching case, or of the destination, ignoring it.
+    /// In code with case, in destination without.
     pub text: Option<String>,
     pub created_from: Option<i64>,
     /// Exclusive.
     pub created_to: Option<i64>,
     pub active: Option<bool>,
-    /// `created_at` and `id` of the last link already seen.
+    /// `created_at`, `id` of last link seen.
     pub after: Option<(i64, i64)>,
 }
 
@@ -175,7 +174,7 @@ fn escape_like(text: &str) -> String {
         .replace('_', "\\_")
 }
 
-/// One page of a person's links, newest first.
+/// Newest first.
 pub async fn page_of(
     db: &PgPool,
     user_id: &str,
@@ -194,7 +193,6 @@ pub async fn page_of(
     .await
 }
 
-/// Returns how many links changed.
 pub async fn set_all_active(db: &PgPool, user_id: &str, active: bool) -> Result<u64> {
     let changed =
         sqlx::query("UPDATE urls SET is_active = $2 WHERE created_by = $1 AND is_active <> $2")
@@ -205,7 +203,7 @@ pub async fn set_all_active(db: &PgPool, user_id: &str, active: bool) -> Result<
     Ok(changed.rows_affected())
 }
 
-/// Returns whether the link exists.
+/// False: no such link.
 pub async fn give(db: &PgPool, short_code: &str, user_id: &str) -> Result<bool> {
     let changed = sqlx::query("UPDATE urls SET created_by = $2 WHERE short_code = $1")
         .bind(short_code)
@@ -215,7 +213,7 @@ pub async fn give(db: &PgPool, short_code: &str, user_id: &str) -> Result<bool> 
     Ok(changed.rows_affected() > 0)
 }
 
-/// Gives every link that no real person created to `user_id`; returns how many.
+/// Links without creator, or with all-zero UUID.
 pub async fn give_unowned(db: &PgPool, user_id: &str) -> Result<u64> {
     let changed = sqlx::query(
         "UPDATE urls SET created_by = $1
@@ -305,7 +303,7 @@ mod tests {
             .is_none());
     }
 
-    /// History must hold every destination the link ever had except the one it has now.
+    /// History = every destination link ever had, but not present one.
     #[sqlx::test]
     async fn simultaneous_updates_keep_every_destination(db: PgPool) {
         let mut destinations = vec!["https://example.com/first".to_owned()];
@@ -434,7 +432,7 @@ mod tests {
 
     #[sqlx::test]
     async fn pages_follow_each_other_without_gaps(db: PgPool) {
-        // Created within one second, so the id decides the order.
+        // Same second: id decides.
         let mut expected = Vec::new();
         for n in 0..10 {
             let code = format!("link{n}");

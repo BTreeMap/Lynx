@@ -1,8 +1,5 @@
-//! The public redirect server.
-//!
-//! Shared-nothing: each core thread owns its connections, a table of hot links
-//! and the click counts made on it. A cached redirect reads one shared word
-//! (the cache epoch) and writes no shared memory.
+//! Shared-nothing: core thread owns its connections, hot links, click counts.
+//! Cached redirect reads one shared word (epoch), writes none.
 
 pub mod hot;
 pub mod http;

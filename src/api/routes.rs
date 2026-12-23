@@ -32,7 +32,6 @@ pub fn create_api_router(
         config,
     });
 
-    // Configure CORS
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
@@ -55,7 +54,6 @@ pub fn create_api_router(
         }))
         .with_state(Arc::clone(&state));
 
-    // Analytics routes (also protected)
     let analytics_state = Arc::new(AnalyticsState {
         db,
         links,
@@ -79,7 +77,6 @@ pub fn create_api_router(
         .with_state(Arc::clone(&state))
         .layer(cors);
 
-    // Add frontend static file serving
     let static_dir = frontend_config.static_dir.clone();
     Router::new()
         .nest("/api", api_routes)

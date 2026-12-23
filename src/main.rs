@@ -145,27 +145,22 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    // Handle admin commands
     if let Some(Commands::Admin { admin_command }) = cli.command {
         return handle_admin_command(admin_command).await;
     }
 
-    // Handle patch commands
     if let Some(Commands::Patch { patch_command }) = cli.command {
         return handle_patch_command(patch_command).await;
     }
 
-    // Handle user commands
     if let Some(Commands::User { user_command }) = cli.command {
         return handle_user_command(user_command).await;
     }
 
-    // Handle analytics commands
     if let Some(Commands::Analytics { analytics_command }) = cli.command {
         return handle_analytics_command(analytics_command).await;
     }
 
-    // Otherwise, run the server
     run_server().await
 }
 
@@ -231,7 +226,6 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
             user_id,
             short_code,
         } => {
-            // First verify the short code exists
             let url = db::links::get(&db, &short_code).await?;
             if url.is_none() {
                 println!("✗ Short code '{}' not found", short_code);
@@ -241,7 +235,6 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
             let url = url.unwrap();
             println!("Current created_by: {:?}", url.created_by);
 
-            // Perform the patch
             let updated = db::links::give(&db, &short_code, &user_id).await?;
             if updated {
                 println!(
@@ -260,7 +253,6 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
             println!();
             println!("Checking for malformed entries...");
 
-            // Count malformed entries before patching
             let count = db::links::give_unowned(&db, &user_id).await?;
 
             if count > 0 {
@@ -446,11 +438,9 @@ async fn handle_analytics_command(command: AnalyticsCommands) -> Result<()> {
 }
 
 async fn run_server() -> Result<()> {
-    // Load configuration
     let config = Arc::new(Config::from_env()?);
     info!("Loaded configuration");
 
-    // Initialize cursor HMAC key
     lynx::cursor::init_cursor_hmac_key(config.pagination.cursor_hmac_secret.as_deref());
     info!("Cursor pagination HMAC key initialized");
 
@@ -469,7 +459,6 @@ async fn run_server() -> Result<()> {
     );
     let links = Arc::new(LinkCache::new(db.clone(), &config.cache));
 
-    // Initialize auth service
     let auth_config = config.auth.clone();
     let auth_service = Arc::new(AuthService::new(auth_config.clone()).await?);
 
@@ -499,13 +488,11 @@ async fn run_server() -> Result<()> {
         }
     }
 
-    // Create routers
     info!(
         "🔗 Redirect base URL advertised to clients: {}",
         config.redirect_base_url
     );
 
-    // Initialize analytics if enabled
     let mut analytics_flush_handle = None;
     let analytics_aggregator = if config.analytics.enabled {
         use lynx::analytics::{AnalyticsAggregator, AnalyticsKey, AnalyticsValue, GeoIpService};
@@ -584,14 +571,12 @@ async fn run_server() -> Result<()> {
     let redirect_status: axum::http::StatusCode = config.redirect_status.into();
     info!("🔀 Redirect status code: {}", redirect_status.as_u16());
 
-    // Log frontend configuration
     if let Some(ref static_dir) = config.frontend.static_dir {
         info!("🎨 Serving frontend from directory: {}", static_dir);
     } else {
         info!("🎨 Serving embedded frontend");
     }
 
-    // Start API server
     let api_addr = config.api_addr;
     let api_listener = tokio::net::TcpListener::bind(api_addr)
         .await
@@ -603,17 +588,14 @@ async fn run_server() -> Result<()> {
     );
     info!("   - Frontend UI available at http://{}/", api_addr);
 
-    // Start redirect server
     let redirect_addr = config.redirect_addr;
     let redirect_listener = tokio::net::TcpListener::bind(redirect_addr)
         .await
         .with_context(|| format!("Redirect server cannot listen on {redirect_addr}"))?;
     info!("🚀 Redirect server listening on http://{}", redirect_addr);
 
-    // Set up graceful shutdown signal
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
 
-    // Spawn signal handler for both SIGINT and SIGTERM
     tokio::spawn(async move {
         use tokio::signal::unix::{signal, SignalKind};
 
@@ -634,7 +616,6 @@ async fn run_server() -> Result<()> {
         let _ = shutdown_tx.send(());
     });
 
-    // Run both servers concurrently with graceful shutdown
     let api_server = axum::serve(api_listener, api_router).with_graceful_shutdown(async {
         let _ = shutdown_rx.await;
     });
@@ -655,7 +636,6 @@ async fn run_server() -> Result<()> {
     let result = api_server.await;
     redirect_server.shutdown().await;
 
-    // Flush cached data on shutdown
     info!("Flushing cached data before shutdown...");
     if let Some(aggregator) = analytics_aggregator.as_ref() {
         aggregator.shutdown().await;
@@ -672,9 +652,9 @@ async fn run_server() -> Result<()> {
     Ok(())
 }
 
-/// A stored Unix time as an HTTP date, or the raw number if it is out of range.
+/// Raw number if out of range.
 fn format_time(seconds: i64) -> String {
-    // httpdate covers 1970 through 9999.
+    // httpdate covers 1970 to 9999.
     if (0..253_402_300_800).contains(&seconds) {
         httpdate::fmt_http_date(
             std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds as u64),

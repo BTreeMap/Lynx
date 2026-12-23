@@ -5,11 +5,9 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::sync::OnceLock;
 
-/// Global HMAC key for cursor signing
 static HMAC_KEY: OnceLock<Vec<u8>> = OnceLock::new();
 
-/// Initialize the HMAC key for cursor signing
-/// If secret is None, generates a random key (WARNING: cursors won't survive restarts)
+/// None: random key, cursors die at restart.
 pub fn init_cursor_hmac_key(secret: Option<&str>) {
     let key = if let Some(s) = secret {
         s.as_bytes().to_vec()
@@ -22,7 +20,6 @@ pub fn init_cursor_hmac_key(secret: Option<&str>) {
     HMAC_KEY.get_or_init(|| key);
 }
 
-/// Get the HMAC key, initializing with a random key if not already set
 fn get_hmac_key() -> &'static [u8] {
     HMAC_KEY.get_or_init(|| {
         let mut buf = [0u8; 32];
@@ -31,20 +28,16 @@ fn get_hmac_key() -> &'static [u8] {
     })
 }
 
-/// Cursor data for pagination
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CursorData {
     pub created_at: i64,
     pub id: i64,
 }
 
-/// Create a signed cursor from data
 pub fn create_cursor(data: &CursorData) -> Result<String> {
-    // Serialize the cursor data
     let json = serde_json::to_string(data)?;
     let payload = BASE64_URL_SAFE_NO_PAD.encode(json.as_bytes());
 
-    // Create HMAC signature
     let key = get_hmac_key();
     let mut mac =
         Hmac::<Sha256>::new_from_slice(key).map_err(|e| anyhow!("Failed to create HMAC: {}", e))?;
@@ -54,13 +47,10 @@ pub fn create_cursor(data: &CursorData) -> Result<String> {
     let signature_bytes = signature.into_bytes();
     let signature_b64 = BASE64_URL_SAFE_NO_PAD.encode(signature_bytes);
 
-    // Return payload.signature
     Ok(format!("{}.{}", payload, signature_b64))
 }
 
-/// Verify and decode a cursor
 pub fn verify_cursor(cursor: &str) -> Result<CursorData> {
-    // Split cursor into payload and signature
     let parts: Vec<&str> = cursor.split('.').collect();
     if parts.len() != 2 {
         return Err(anyhow!("Invalid cursor format"));
@@ -69,7 +59,6 @@ pub fn verify_cursor(cursor: &str) -> Result<CursorData> {
     let payload = parts[0];
     let signature_b64 = parts[1];
 
-    // Verify signature
     let key = get_hmac_key();
     let mut mac =
         Hmac::<Sha256>::new_from_slice(key).map_err(|e| anyhow!("Failed to create HMAC: {}", e))?;
@@ -80,9 +69,8 @@ pub fn verify_cursor(cursor: &str) -> Result<CursorData> {
         .decode(signature_b64)
         .map_err(|_| anyhow!("Invalid cursor signature encoding"))?;
 
-    // verify_slice compares in constant time
+    // Constant time.
     if mac.verify_slice(&provided_bytes).is_ok() {
-        // Decode payload
         let json_bytes = BASE64_URL_SAFE_NO_PAD
             .decode(payload)
             .map_err(|_| anyhow!("Invalid cursor payload encoding"))?;
@@ -102,7 +90,6 @@ mod tests {
 
     #[test]
     fn test_cursor_create_and_verify() {
-        // Initialize with a static key for testing
         init_cursor_hmac_key(Some("test_secret_key_for_hmac_signing"));
 
         let data = CursorData {
@@ -128,7 +115,6 @@ mod tests {
 
         let cursor = create_cursor(&data).unwrap();
 
-        // Try to tamper with the cursor
         let parts: Vec<&str> = cursor.split('.').collect();
         let tampered = format!("{}.invalid_signature", parts[0]);
 

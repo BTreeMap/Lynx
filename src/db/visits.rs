@@ -5,7 +5,7 @@ use crate::analytics::{
     AnalyticsAggregate, AnalyticsEntry, AnalyticsGroupBy, AnalyticsKey, AnalyticsValue, Common,
 };
 
-/// Adds counted visits to what is stored. Keys must not repeat.
+/// Keys must not repeat.
 pub async fn add(db: &PgPool, visits: &[(AnalyticsKey, AnalyticsValue)]) -> Result<()> {
     let size = visits.len();
     let mut short_codes: Vec<&str> = Vec::with_capacity(size);
@@ -67,7 +67,7 @@ fn push_link(query: &mut QueryBuilder<Postgres>, short_code: &str, period: Perio
     }
 }
 
-/// A link's stored counts, latest hour first.
+/// Latest hour first.
 pub async fn recent(
     db: &PgPool,
     short_code: &str,
@@ -84,7 +84,7 @@ pub async fn recent(
     query.build_query_as().fetch_all(db).await
 }
 
-/// Holds the columns that a sum was grouped by; the others are absent.
+/// Columns not grouped by are absent.
 #[derive(Default, FromRow)]
 #[sqlx(default)]
 struct Sum {
@@ -96,7 +96,7 @@ struct Sum {
     visit_count: i64,
 }
 
-/// A link's visits summed over one dimension, most visited first.
+/// Most visited first.
 pub async fn summed(
     db: &PgPool,
     short_code: &str,
@@ -104,7 +104,7 @@ pub async fn summed(
     group_by: AnalyticsGroupBy,
     limit: i64,
 ) -> Result<Vec<AnalyticsAggregate>> {
-    // Grouped from the smallest part up: a sort then mostly ends at the first column.
+    // Smallest part first: sort mostly ends at first column.
     let (columns, group) = match group_by {
         AnalyticsGroupBy::Country => ("country_code", "1"),
         AnalyticsGroupBy::Region => ("country_code, region", "2, 1"),
@@ -139,7 +139,6 @@ pub async fn summed(
         .collect())
 }
 
-/// What Lynx knows about where a visit came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Detail {
     City,
@@ -149,11 +148,9 @@ pub enum Detail {
     Asn,
 }
 
-/// Forgets details of visits before `cutoff` and adds up the rows that then
-/// say the same. Returns how many rows it took and how many it left of them.
+/// Drops details of visits before `cutoff`, adds up rows that then say same. (rows taken, rows left)
 pub async fn forget(db: &PgPool, cutoff: i64, details: &[Detail]) -> Result<(i64, i64)> {
-    // A deleted row knows one of the details and an inserted row knows none,
-    // so the two halves of the statement never meet on one key.
+    // Deleted row has a detail, inserted has none: halves never meet on one key.
     sqlx::query_as(
         "WITH taken AS (
              DELETE FROM visits
@@ -358,7 +355,6 @@ mod tests {
                 ("Ontario, CA".to_owned(), 4)
             ]
         );
-        // Nothing is left to forget, and nothing to do without details.
         assert_eq!(forget(&db, new, &details).await.unwrap(), (0, 0));
         assert_eq!(forget(&db, new + 1, &[]).await.unwrap(), (0, 0));
     }

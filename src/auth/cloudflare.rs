@@ -14,7 +14,7 @@ use tracing::{debug, warn};
 
 use crate::config::CloudflareConfig;
 
-/// Cloudflare Zero Trust validator with stale-while-revalidate caching
+/// Old keys serve while new ones load.
 #[derive(Clone)]
 pub struct CloudflareValidator {
     team_domain: String,
@@ -47,10 +47,9 @@ impl CloudflareValidator {
             cache_ttl: Duration::from_secs(config.certs_cache_ttl_secs.max(3600)),
         };
 
-        // Prime the cache so the first request doesn't incur latency
         if let Err(e) = validator.refresh_keys().await {
             warn!("Failed to prime Cloudflare key cache: {}", e);
-            // Don't fail initialization - we'll try again on first request
+            // First request tries again.
         }
 
         Ok(validator)
@@ -77,7 +76,6 @@ impl CloudflareValidator {
     }
 
     async fn get_decoding_key(&self, kid: &str) -> Result<Arc<DecodingKey>> {
-        // Try stale-while-revalidate pattern
         self.ensure_fresh_keys(Some(kid)).await;
 
         let keys_guard = self.keys.read().await;
@@ -87,7 +85,6 @@ impl CloudflareValidator {
 
         drop(keys_guard);
 
-        // If key not found, try refreshing synchronously
         if let Err(e) = self.refresh_keys().await {
             warn!(
                 "Failed to refresh Cloudflare keys when kid was missing: {}",
@@ -113,7 +110,7 @@ impl CloudflareValidator {
 
         if needs_refresh {
             debug!("Refreshing Cloudflare certs cache due to expiration (background)");
-            // Spawn background refresh - don't block on it
+            // Request does not wait for it.
             let self_clone = self.clone();
             tokio::spawn(async move {
                 if let Err(e) = self_clone.refresh_keys().await {
@@ -159,7 +156,6 @@ impl CloudflareValidator {
 
         let mut new_keys: HashMap<String, Arc<DecodingKey>> = HashMap::new();
 
-        // Process JWK format keys
         for jwk in certs.keys {
             let Some(kid) = jwk.kid else {
                 warn!("Skipping Cloudflare cert without 'kid'");
