@@ -148,7 +148,7 @@ fn validated_short_code_max_length(max_length: usize) -> usize {
     max_length.max(MIN_SHORT_CODE_LENGTH)
 }
 
-fn no_such_link() -> ApiError {
+pub(super) fn no_such_link() -> ApiError {
     ApiError::NotFound("Lynx has no link with this short code.".to_string())
 }
 
@@ -219,6 +219,11 @@ pub async fn create_url(
                 "A short code can have 1 to {} bytes.",
                 max_short_code_length
             )));
+        }
+        if custom.contains('\0') {
+            return Err(ApiError::BadRequest(
+                "A short code cannot contain a NUL character.".to_string(),
+            ));
         }
 
         let links = Arc::clone(&state.links);

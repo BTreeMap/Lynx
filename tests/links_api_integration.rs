@@ -197,3 +197,40 @@ async fn test_search_takes_a_filter_without_text(db: PgPool) {
     assert_eq!(both["items"][0]["short_code"], "on");
     assert_eq!(search("q=").await.0, StatusCode::BAD_REQUEST);
 }
+
+#[sqlx::test]
+async fn test_no_link_has_a_nul(db: PgPool) {
+    let app = api(&db, config(), None).await;
+    create_url(&app, "link", "https://example.com").await;
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/urls",
+        Some(json!({ "url": "https://example.com", "custom_code": "a\0b" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let link = format!("/api/urls/{}", encoded("a\0b"));
+    let change = Some(json!({ "url": "https://example.com" }));
+    for (method, uri, body) in [
+        ("GET", link.clone(), None),
+        ("PATCH", link.clone(), change),
+        ("PUT", format!("{link}/deactivate"), None),
+        ("PUT", format!("{link}/reactivate"), None),
+        ("GET", format!("{link}/history"), None),
+        ("GET", format!("/api/analytics/{}", encoded("a\0b")), None),
+    ] {
+        let (status, _) = send(&app, method, &uri, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+    }
+    for query in ["q=a%00b", "created_by=a%00b"] {
+        let (status, body) = send(&app, "GET", &format!("/api/urls/search?{query}"), None).await;
+        assert_eq!(
+            (status, &body["items"]),
+            (StatusCode::OK, &json!([])),
+            "{query}"
+        );
+    }
+}

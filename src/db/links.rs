@@ -25,6 +25,10 @@ pub async fn create(
 }
 
 pub async fn get(db: &PgPool, short_code: &str) -> Result<Option<ShortenedUrl>> {
+    // PostgreSQL text cannot hold NUL, and refuses question about it
+    if short_code.contains('\0') {
+        return Ok(None);
+    }
     sqlx::query_as(
         "SELECT id, short_code, original_url, created_at, created_by, clicks, is_active
          FROM urls WHERE short_code = $1",
@@ -123,6 +127,13 @@ pub struct Filter {
 
 /// Newest first.
 pub async fn find(db: &PgPool, filter: &Filter, limit: i64) -> Result<Vec<ShortenedUrl>> {
+    let owner = match &filter.owner {
+        Owner::User(id) => id,
+        Owner::Anyone | Owner::Nobody => "",
+    };
+    if owner.contains('\0') || filter.text.as_deref().unwrap_or("").contains('\0') {
+        return Ok(Vec::new());
+    }
     let mut query = QueryBuilder::new(
         "SELECT id, short_code, original_url, created_at, created_by, clicks, is_active
          FROM urls WHERE TRUE",
