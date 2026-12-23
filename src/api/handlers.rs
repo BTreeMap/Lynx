@@ -63,7 +63,11 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, m),
             ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
-            ApiError::Internal(m) => (StatusCode::INTERNAL_SERVER_ERROR, m),
+            ApiError::Internal(cause) => {
+                tracing::error!("{cause}");
+                let told = "Lynx could not finish this. Try again.".to_string();
+                (StatusCode::INTERNAL_SERVER_ERROR, told)
+            }
         };
         (status, Json(ErrorResponse { error })).into_response()
     }
@@ -158,7 +162,8 @@ fn require_servable(destination: &str) -> Result<(), ApiError> {
     match location_header(destination) {
         Some(_) => Ok(()),
         None => Err(ApiError::BadRequest(
-            "URL may contain only visible ASCII characters; percent-encode the rest".to_string(),
+            "A destination can have only visible ASCII characters. Percent-encode the rest."
+                .to_string(),
         )),
     }
 }
@@ -214,7 +219,7 @@ pub async fn create_url(
     let max_short_code_length = validated_short_code_max_length(state.config.short_code_max_length);
 
     if url.is_empty() {
-        return Err(ApiError::BadRequest("URL cannot be empty".to_string()));
+        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
     }
     require_servable(&url)?;
 
@@ -224,7 +229,7 @@ pub async fn create_url(
     let created = if let Some(custom) = custom_code {
         if custom.is_empty() || custom.len() > max_short_code_length {
             return Err(ApiError::BadRequest(format!(
-                "Custom code must be 1-{} characters",
+                "A short code can have 1 to {} bytes.",
                 max_short_code_length
             )));
         }
@@ -241,7 +246,7 @@ pub async fn create_url(
                 Json(ShortenedUrlResponse::with_base(url, base)),
             )),
             Err(StorageError::Conflict) => {
-                Err(ApiError::Conflict("Short code already exists".to_string()))
+                Err(ApiError::Conflict("This short code is taken.".to_string()))
             }
             Err(StorageError::Other(e)) => Err(ApiError::Internal(format!(
                 "Failed to create URL with custom code: {}",
@@ -287,7 +292,9 @@ pub async fn get_url(
             url,
             Some(state.config.redirect_base_url.as_str()),
         ))),
-        Ok(None) => Err(ApiError::NotFound("URL not found".to_string())),
+        Ok(None) => Err(ApiError::NotFound(
+            "Lynx has no link with this short code.".to_string(),
+        )),
         Err(e) => Err(ApiError::Internal(format!("Failed to get URL: {}", e))),
     }
 }
@@ -303,7 +310,7 @@ pub async fn deactivate_url(
     let is_admin = is_user_admin(state.storage.as_ref(), &claims).await;
     if !is_admin {
         return Err(ApiError::Forbidden(
-            "Only administrators can deactivate URLs".to_string(),
+            "Only an admin can deactivate a link.".to_string(),
         ));
     }
 
@@ -312,7 +319,9 @@ pub async fn deactivate_url(
         Ok(true) => Ok(Json(SuccessResponse {
             message: "URL deactivated successfully".to_string(),
         })),
-        Ok(false) => Err(ApiError::NotFound("URL not found".to_string())),
+        Ok(false) => Err(ApiError::NotFound(
+            "Lynx has no link with this short code.".to_string(),
+        )),
         Err(e) => Err(ApiError::Internal(format!(
             "Failed to deactivate URL: {}",
             e
@@ -331,7 +340,7 @@ pub async fn reactivate_url(
     let is_admin = is_user_admin(state.storage.as_ref(), &claims).await;
     if !is_admin {
         return Err(ApiError::Forbidden(
-            "Only administrators can reactivate URLs".to_string(),
+            "Only an admin can reactivate a link.".to_string(),
         ));
     }
 
@@ -340,7 +349,9 @@ pub async fn reactivate_url(
         Ok(true) => Ok(Json(SuccessResponse {
             message: "URL reactivated successfully".to_string(),
         })),
-        Ok(false) => Err(ApiError::NotFound("URL not found".to_string())),
+        Ok(false) => Err(ApiError::NotFound(
+            "Lynx has no link with this short code.".to_string(),
+        )),
         Err(e) => Err(ApiError::Internal(format!(
             "Failed to reactivate URL: {}",
             e
@@ -358,7 +369,9 @@ async fn authorize_url_mutation(
     let url = match storage.get_authoritative(code).await {
         Ok(Some(url)) => url,
         Ok(None) => {
-            return Err(ApiError::NotFound("URL not found".to_string()));
+            return Err(ApiError::NotFound(
+                "Lynx has no link with this short code.".to_string(),
+            ));
         }
         Err(e) => {
             return Err(ApiError::Internal(format!("Failed to load URL: {}", e)));
@@ -377,7 +390,7 @@ async fn authorize_url_mutation(
     }
 
     Err(ApiError::Forbidden(
-        "You do not have permission to modify this URL".to_string(),
+        "Only an admin or the user who created this link can change it.".to_string(),
     ))
 }
 
@@ -393,7 +406,7 @@ pub async fn update_url(
 
     let new_url = payload.url.trim();
     if new_url.is_empty() {
-        return Err(ApiError::BadRequest("URL cannot be empty".to_string()));
+        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
     }
     require_servable(new_url)?;
 
@@ -413,7 +426,9 @@ pub async fn update_url(
             url,
             Some(state.config.redirect_base_url.as_str()),
         ))),
-        Ok(None) => Err(ApiError::NotFound("URL not found".to_string())),
+        Ok(None) => Err(ApiError::NotFound(
+            "Lynx has no link with this short code.".to_string(),
+        )),
         Err(e) => Err(ApiError::Internal(format!("Failed to update URL: {}", e))),
     }
 }
@@ -448,8 +463,9 @@ pub async fn list_urls(
 
     // Decode cursor if provided
     let cursor = if let Some(cursor_str) = query.cursor {
-        let cursor_data = crate::cursor::verify_cursor(&cursor_str)
-            .map_err(|e| ApiError::BadRequest(format!("Invalid cursor: {}", e)))?;
+        let cursor_data = crate::cursor::verify_cursor(&cursor_str).map_err(|_| {
+            ApiError::BadRequest("This list is out of date. Reload the page.".to_string())
+        })?;
         Some((cursor_data.created_at, cursor_data.id))
     } else {
         None
@@ -726,8 +742,9 @@ pub async fn search_urls(
 
     // Parse cursor if provided
     let cursor = if let Some(cursor_str) = query.cursor {
-        let cursor_data = verify_cursor(&cursor_str)
-            .map_err(|e| ApiError::BadRequest(format!("Invalid cursor: {}", e)))?;
+        let cursor_data = verify_cursor(&cursor_str).map_err(|_| {
+            ApiError::BadRequest("This list is out of date. Reload the page.".to_string())
+        })?;
         Some((cursor_data.created_at, cursor_data.id))
     } else {
         None

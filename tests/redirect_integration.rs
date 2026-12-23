@@ -149,7 +149,7 @@ async fn head_gets_the_headers_without_a_body() {
 
     assert_eq!(status(&found), "HTTP/1.1 308 Permanent Redirect");
     assert_eq!(status(&missing), "HTTP/1.1 404 Not Found");
-    assert_eq!(header(&missing, "content-length"), Some("13"));
+    assert_eq!(header(&missing, "content-length"), Some("33"));
     assert_eq!(body(&missing), "");
 }
 
@@ -170,7 +170,7 @@ async fn an_unknown_code_is_not_found_and_stays_uncounted() {
     let response = harness.get("/nope").await;
 
     assert_eq!(status(&response), "HTTP/1.1 404 Not Found");
-    assert_eq!(body(&response), "URL not found");
+    assert_eq!(body(&response), "There is no link at this address.");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -182,7 +182,7 @@ async fn a_deactivated_link_is_gone_and_stays_uncounted() {
     let response = harness.get("/off").await;
 
     assert_eq!(status(&response), "HTTP/1.1 410 Gone");
-    assert_eq!(body(&response), "This link has been deactivated");
+    assert_eq!(body(&response), "This link is no longer active.");
     assert_eq!(harness.clicks_after_shutdown("off").await, 0);
 }
 
