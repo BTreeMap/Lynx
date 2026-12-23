@@ -28,9 +28,26 @@ pub struct TokenValidator {
     /// `None`: issuer says.
     keys_url: Option<String>,
     client: Client,
-    keys: RwLock<HashMap<String, Arc<DecodingKey>>>,
+    keys: RwLock<HashMap<String, Arc<Key>>>,
     /// Held during fetch, so that others who miss a key wait for its result.
     fetched: Mutex<Option<Instant>>,
+}
+
+/// Key with what it accepts, built once: not per request.
+struct Key {
+    key: DecodingKey,
+    checks: Validation,
+}
+
+impl Key {
+    fn new(key: DecodingKey, issuer: &str, audience: &str) -> Self {
+        let mut checks = Validation::new_for_family(key.family());
+        checks.set_issuer(&[issuer]);
+        checks.set_audience(&[audience]);
+        // Else claim that is missing passes.
+        checks.set_required_spec_claims(&["exp", "iss", "aud"]);
+        Self { key, checks }
+    }
 }
 
 impl TokenValidator {
@@ -74,19 +91,12 @@ impl TokenValidator {
             .key(&id)
             .await
             .with_context(|| format!("no key with id {id:?}"))?;
-
-        let mut checks = Validation::new(header.alg);
-        checks.set_issuer(&[&self.issuer]);
-        checks.set_audience(&[&self.audience]);
-        // Else claim that is missing passes.
-        checks.set_required_spec_claims(&["exp", "iss", "aud"]);
-
-        let token =
-            decode(token, &key, &checks).context("wrong signature, issuer, audience or expiry")?;
+        let token = decode(token, &key.key, &key.checks)
+            .context("wrong signature, issuer, audience or expiry")?;
         Ok(token.claims)
     }
 
-    async fn key(self: &Arc<Self>, id: &str) -> Option<Arc<DecodingKey>> {
+    async fn key(self: &Arc<Self>, id: &str) -> Option<Arc<Key>> {
         let known = || self.keys.read().unwrap().get(id).cloned();
         if let Some(key) = known() {
             return Some(key);
@@ -134,7 +144,10 @@ impl TokenValidator {
                 continue;
             };
             match DecodingKey::from_rsa_components(n, e) {
-                Ok(key) => _ = keys.insert(id, Arc::new(key)),
+                Ok(key) => {
+                    let key = Key::new(key, &self.issuer, &self.audience);
+                    keys.insert(id, Arc::new(key));
+                }
                 Err(error) => warn!("Skipping key '{id}': {error}"),
             }
         }
@@ -166,11 +179,11 @@ async fn discover_keys_url(client: &Client, issuer: &str) -> Result<String> {
 
 #[derive(Deserialize)]
 struct KeySet {
-    keys: Vec<Key>,
+    keys: Vec<Jwk>,
 }
 
 #[derive(Deserialize)]
-struct Key {
+struct Jwk {
     kid: Option<String>,
     #[serde(default)]
     kty: String,
