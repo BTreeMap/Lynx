@@ -1,6 +1,5 @@
 import type { AnalyticsAggregate, AnalyticsEntry } from '../../types';
 
-/** What the clicks of a link can be grouped by, as the server names it. */
 export type Dimension = 'country' | 'region' | 'city' | 'asn';
 
 const UNKNOWN = 'Unknown';
@@ -10,7 +9,7 @@ const countries = new Intl.DisplayNames(undefined, { type: 'region' });
 const countryName = (code: string): string =>
     /^[A-Z]{2}$/.test(code) ? (countries.of(code) ?? code) : code;
 
-/** "Berlin, Berlin, DE" is "Berlin, Germany", and "Unknown, Unknown, CA" is "Unknown, Canada". */
+/** "Berlin, Berlin, DE" → "Berlin, Germany". "Unknown, Unknown, CA" → "Unknown, Canada". */
 const placeName = (value: string): string =>
     value
         .split(', ')
@@ -23,27 +22,24 @@ export const nameOf = (value: string, dimension: Dimension): string => {
     return dimension === 'asn' ? `AS${value}` : placeName(value);
 };
 
-/** Where the clicks of one hour came from. */
 export const placeOf = ({ city, region, country_code }: AnalyticsEntry): string => {
     const parts = [city || region, country_code && countryName(country_code)].filter(Boolean);
     return parts.join(', ') || UNKNOWN;
 };
 
-// Clicks with something in common.
 export interface Group {
     readonly key: string;
     readonly name: string;
     readonly clicks: number;
-    /** Length against the largest group, from 0 to 1. */
+    /** Share of largest, 0 to 1. */
     readonly length: number;
     // Unix seconds, for clicks of one hour.
     readonly at?: number;
 }
 
 /**
- * Groups fit to draw. The server sends the largest ones, while `total` counts every
- * click, so what is missing becomes a group of its own. A negative difference would mean
- * that the two were counted at different moments, and adds nothing.
+ * Server sends largest groups, `total` counts all: rest becomes own group.
+ * Below zero: both were counted at different moments.
  */
 export const toGroups = (
     aggregates: readonly AnalyticsAggregate[],
@@ -65,7 +61,7 @@ export const toGroups = (
         : groups;
 };
 
-// Latest hours with clicks, newest first. Ordered by time, so no bars.
+// By time, so no bars.
 export const toHours = (entries: readonly AnalyticsEntry[]): readonly Group[] =>
     entries.map((entry, i) => ({
         key: String(i),

@@ -40,9 +40,7 @@ impl std::ops::Deref for AuthClaims {
 }
 
 impl AuthClaims {
-    /// Extract user ID from claims
-    /// For Cloudflare and OAuth: uses 'sub' as the unique identifier
-    /// For auth=none: returns the legacy user ID
+    /// `sub`. With `AUTH_MODE=none`: fixed UUID.
     pub fn user_id(&self) -> Option<String> {
         self.0
             .get("sub")
@@ -50,7 +48,7 @@ impl AuthClaims {
             .map(|s| s.to_string())
     }
 
-    /// The email the token names, for display only: never an identity, never stored.
+    /// For display only: never identity, never stored.
     pub fn email(&self) -> Option<String> {
         self.0
             .get("email")
@@ -58,16 +56,12 @@ impl AuthClaims {
             .map(|s| s.to_string())
     }
 
-    /// Check if user has admin role
-    /// Checks 'roles' array or 'role' field for 'admin'
-    /// Also checks the 'is_admin' boolean field
+    /// `is_admin`, else `roles`, else `role`.
     pub fn is_admin(&self) -> bool {
-        // Check is_admin boolean field first
         if let Some(is_admin) = self.0.get("is_admin").and_then(|v| v.as_bool()) {
             return is_admin;
         }
 
-        // Check roles array
         if let Some(roles) = self.0.get("roles").and_then(|v| v.as_array()) {
             return roles.iter().any(|r| {
                 r.as_str()
@@ -76,7 +70,6 @@ impl AuthClaims {
             });
         }
 
-        // Check single role field
         if let Some(role) = self.0.get("role").and_then(|v| v.as_str()) {
             return role.eq_ignore_ascii_case("admin");
         }
@@ -84,7 +77,6 @@ impl AuthClaims {
         false
     }
 
-    /// Get the authentication method used
     pub fn auth_method(&self) -> Option<String> {
         self.0
             .get("auth_method")
@@ -144,7 +136,6 @@ impl AuthService {
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Option<AuthClaims>, AuthError> {
         match &self.strategy {
             AuthStrategy::None => {
-                // For auth=none, return a special admin user with legacy UUID
                 let mut claims = serde_json::Map::new();
                 claims.insert(
                     "sub".to_string(),
@@ -170,7 +161,6 @@ impl AuthService {
                     .await
                     .map_err(|err| AuthError::Token(err.to_string()))?;
 
-                // Add auth_method to claims
                 if let Some(obj) = claims.as_object_mut() {
                     obj.insert(
                         "auth_method".to_string(),
@@ -181,7 +171,6 @@ impl AuthService {
                 Ok(Some(AuthClaims(Arc::new(claims))))
             }
             AuthStrategy::Cloudflare(validator) => {
-                // For Cloudflare, check the Cf-Access-Jwt-Assertion header
                 let token = headers
                     .get("Cf-Access-Jwt-Assertion")
                     .ok_or(AuthError::MissingAuthorization)?
@@ -193,7 +182,6 @@ impl AuthService {
                     .await
                     .map_err(|err| AuthError::Token(err.to_string()))?;
 
-                // Add auth_method to claims
                 if let Some(obj) = claims.as_object_mut() {
                     obj.insert(
                         "auth_method".to_string(),
@@ -219,7 +207,6 @@ pub async fn auth_middleware(
             next.run(request).await
         }
         Ok(None) => {
-            // This should not happen anymore, but handle it gracefully
             request.extensions_mut().insert(None::<AuthClaims>);
             next.run(request).await
         }
@@ -248,7 +235,6 @@ mod tests {
         let claims = result.unwrap();
         assert!(claims.is_some());
 
-        // Verify auth=none creates admin user with legacy UUID
         let claims = claims.unwrap();
         assert_eq!(
             claims.user_id().unwrap(),

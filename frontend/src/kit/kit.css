@@ -33,7 +33,6 @@
         --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         --ease: cubic-bezier(0.16, 1, 0.3, 1);
 
-        /* Distance: what belongs together. */
         --inside: 8px;
         --between: 16px;
         --groups: 48px;
@@ -84,7 +83,6 @@
     [data-tone="6"] { --hue: 310; --step: -0.02; }
     [data-tone="7"] { --hue: 355; --step: 0.02; }
 
-    /* Every element from zero. */
     *, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; border: 0; }
     ul, ol { list-style: none; }
     a { color: inherit; text-decoration: none; }
@@ -98,7 +96,6 @@
     ::-webkit-search-cancel-button { display: none; }
     :is(a, button, summary, [tabindex]):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-    /* Serif for names, system face for rest. */
     html { -webkit-text-size-adjust: 100%; }
     body { font: 0.9375rem/1.375rem var(--sans); color: var(--ink); background: var(--ground); }
     h1, .serif, .number { font-family: var(--serif); font-weight: 400; font-variant-numeric: lining-nums; letter-spacing: -0.012em; }
@@ -206,7 +203,7 @@
     .field, .paper { transition: box-shadow 0.2s var(--ease); }
     .field:focus-within, .paper:has(:is(input, textarea):focus) { box-shadow: 0 0 0 1.5px var(--ink), 0 12px 24px var(--shade); }
 
-    /* Slip of paper with value to take along. High as its line, so sentence keeps rhythm. Pressed: flat. */
+    /* As high as its line, so sentence keeps rhythm. */
     .slip {
         position: relative;
         display: inline-flex;
@@ -352,7 +349,6 @@
         &.off > .what > :first-child { color: var(--soft); }
     }
 
-    /* Page's one thing: tile, name, actions. */
     .head {
         display: flex;
         flex-wrap: wrap;
@@ -395,7 +391,7 @@
         > select { position: absolute; inset: 0; width: 100%; opacity: 0; }
     }
 
-    /* What happened, newest first, thread between. */
+    /* Timeline. */
     .time {
         position: relative;
         display: flex;
@@ -408,7 +404,7 @@
         &:not(:last-child)::before { content: ""; position: absolute; top: 41px; bottom: -5px; left: 13px; width: 2px; border-radius: 1px; background: var(--line); }
     }
 
-    /* Part of unknown height. Waits one line high, nothing drawn below. Parts below load meanwhile. Nothing jumps. */
+    /* Waits one line high, nothing drawn below, so nothing jumps. */
     .unroll {
         --first: 1lh;
 
@@ -421,7 +417,6 @@
     :is(.waited, main > :has(.waited)) ~ * { animation: follow 0.3s 0.16s var(--ease) both; }
     ul { transition: opacity 0.2s; }
     ul[aria-busy="true"] { opacity: 0.45; transition-delay: 0.2s; }
-    /* Only thing that moves while page waits. */
     .caret { display: block; width: 8px; height: 16px; margin-block: calc((1lh - 16px) / 2); border-radius: 2px; background: var(--edge); animation: wait 0.7s 0.15s ease-in-out infinite alternate both; }
 
     .note { display: flex; gap: 12px; overflow-wrap: anywhere; }
@@ -431,7 +426,7 @@
 
     .empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 0; color: var(--soft); }
 
-    /* Screen with one thing to do. Padding lifts icon, name and button to optical middle. */
+    /* Padding lifts icon, name and button to optical middle. */
     .gate {
         position: relative;
         display: flex;
@@ -450,7 +445,6 @@
         > .foot { position: absolute; right: 0; bottom: calc(32px + env(safe-area-inset-bottom)); left: 0; display: flex; justify-content: center; }
     }
 
-    /* Animal sleeps, wakes when someone comes. */
     .shut, .awake { transition: opacity 0.2s var(--ease); }
     .asleep { border-radius: 21.875%; } /* tile cuts what reaches beyond */
     .asleep .awake, .gate:has(.main:is(:hover, :focus-visible)) .shut { opacity: 0; }

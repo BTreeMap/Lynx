@@ -1,5 +1,5 @@
 #!/bin/sh
-# Draws the other icons in public/ from favicon.svg. Needs rsvg-convert and ImageMagick.
+# Needs rsvg-convert, ImageMagick.
 set -eu
 cd "$(dirname "$0")/../public"
 

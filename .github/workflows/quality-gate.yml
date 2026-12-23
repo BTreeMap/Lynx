@@ -1,4 +1,4 @@
-name: PR Quality Gate
+name: Quality Gate
 
 on:
   pull_request:
@@ -8,7 +8,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: pr-quality-gate-${{ github.event.pull_request.number || github.ref }}
+  group: quality-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,7 +23,7 @@ jobs:
           submodules: recursive
 
       - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
+        uses: ./.github/actions/frontend
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -80,7 +80,7 @@ jobs:
           submodules: recursive
 
       - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
+        uses: ./.github/actions/frontend
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -166,7 +166,7 @@ jobs:
         run: docker load -i /tmp/lynx-pr-image.tar
 
       - name: Build and verify frontend
-        uses: ./.github/actions/build-frontend
+        uses: ./.github/actions/frontend
 
       - uses: dtolnay/rust-toolchain@stable
 

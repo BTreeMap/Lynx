@@ -1,5 +1,4 @@
-//! The management API's link routes over HTTP: change, history, restore, search.
-//! The caller is an admin; who may do what is tested in `src/api/handlers.rs`.
+//! Caller is admin. Who may do what: `src/api/handlers.rs`.
 
 use axum::{
     body::{to_bytes, Body},
@@ -13,7 +12,6 @@ use tower::ServiceExt;
 
 mod support;
 
-/// Send a JSON request and return the status plus the parsed JSON body.
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let mut builder = Request::builder().method(method).uri(uri);
     let request = match body {
@@ -22,7 +20,6 @@ async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (St
             .body(Body::from(json.to_string()))
             .unwrap(),
         None => {
-            // PATCH/POST handlers expect a JSON body; default to an empty object.
             builder = builder.header(header::CONTENT_TYPE, "application/json");
             builder.body(Body::from("{}")).unwrap()
         }
@@ -57,12 +54,10 @@ async fn test_update_records_history_and_changes_destination(db: PgPool) {
 
     let encoded = encoded("hist");
 
-    // No history before any change.
     let (status, body) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.as_array().unwrap().len(), 0);
 
-    // Update the destination.
     let (status, body) = send(
         &app,
         "PATCH",
@@ -73,12 +68,10 @@ async fn test_update_records_history_and_changes_destination(db: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["original_url"], "https://v2.example.com");
 
-    // The read path now serves the new destination.
     let (status, body) = send(&app, "GET", &format!("/api/urls/{encoded}"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["original_url"], "https://v2.example.com");
 
-    // History captured the previous destination.
     let (status, body) = send(&app, "GET", &format!("/api/urls/{encoded}/history"), None).await;
     assert_eq!(status, StatusCode::OK);
     let entries = body.as_array().unwrap();
@@ -140,7 +133,7 @@ async fn test_update_empty_url_returns_400(db: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-/// A raw non-ASCII character, which an HTTP header cannot carry.
+/// Header cannot carry it raw.
 const UNSERVABLE: &str = "https://example.com/caf\u{e9}";
 const ENCODED: &str = "https://example.com/caf%C3%A9";
 

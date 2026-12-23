@@ -16,13 +16,12 @@ const TABS = [
     { name: 'Recent', by: 'latest' },
 ] as const;
 
-// Rows at first. Last one leads to rest, so long view is as high as short one.
+// At first. Last one leads to rest, so long view is as high as short one.
 const ROWS = 6;
 
-/** Where the clicks came from, one view at a time. Each is read when it is opened. */
 export const Breakdown = ({ code }: { code: string }) => {
     const [by, setBy] = useState<(typeof TABS)[number]['by']>('country');
-    // Old view's rows stay until next ones are here: what is below keeps its place.
+    // Old rows stay until next are here: what is below keeps its place.
     const [{ value, error }, isAsking] = useKept(useAnswer(groups(code, by)));
     return (
         <section className="group">

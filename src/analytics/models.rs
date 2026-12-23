@@ -1,31 +1,21 @@
-//! Data models for analytics
-
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::sync::Arc;
 
-/// Geographic location information derived from IP address
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeoLocation {
-    /// ISO country code (e.g., "US", "GB")
     pub country_code: Option<String>,
 
-    /// Country name
     pub country_name: Option<String>,
 
-    /// Region/state/province
     pub region: Option<String>,
 
-    /// City name
     pub city: Option<String>,
 
-    /// Autonomous System Number
     pub asn: Option<u32>,
 
-    /// ASN organization name
     pub asn_org: Option<String>,
 
-    /// IP version (4 or 6)
     pub ip_version: u8,
 }
 
@@ -43,65 +33,46 @@ impl Default for GeoLocation {
     }
 }
 
-/// Analytics record for a single visit
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyticsRecord {
-    /// Short code that was accessed
     pub short_code: String,
 
-    /// Timestamp of the visit (Unix timestamp)
     pub timestamp: i64,
 
-    /// Geographic location information
     pub geo_location: GeoLocation,
 
-    /// Original client IP (optional, may be anonymized or omitted)
     pub client_ip: Option<IpAddr>,
 }
 
-/// Lightweight analytics event for hot path recording
-/// GeoIP lookup is deferred until flush time for better performance
 #[derive(Debug, Clone)]
 pub struct AnalyticsEvent {
-    /// Short code that was accessed
     pub short_code: Arc<str>,
 
-    /// Timestamp of the visit (Unix timestamp)
     pub timestamp: i64,
 
-    /// Client IP address (for deferred GeoIP lookup)
     pub client_ip: IpAddr,
 }
 
-/// Aggregated analytics key for grouping
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub struct AnalyticsKey {
-    /// Short code
     pub short_code: Arc<str>,
 
-    /// Time bucket (hour granularity - Unix timestamp truncated to hour)
+    /// Unix time cut to hour.
     pub time_bucket: i64,
 
-    /// Country code
     pub country_code: Option<String>,
 
-    /// Region
     pub region: Option<String>,
 
-    /// City
     pub city: Option<String>,
 
-    /// ASN
     pub asn: Option<u32>,
 
-    /// IP version
     pub ip_version: u8,
 }
 
 impl AnalyticsKey {
-    /// Create a new analytics key from a record
     pub fn from_record(record: &AnalyticsRecord) -> Self {
-        // Truncate timestamp to hour boundary
         let time_bucket = (record.timestamp / 3600) * 3600;
 
         Self {
@@ -115,9 +86,7 @@ impl AnalyticsKey {
         }
     }
 
-    /// Create a new analytics key from an event and geo location
     pub fn from_event(event: &AnalyticsEvent, geo_location: &GeoLocation) -> Self {
-        // Truncate timestamp to hour boundary
         let time_bucket = (event.timestamp / 3600) * 3600;
 
         Self {
@@ -132,12 +101,8 @@ impl AnalyticsKey {
     }
 }
 
-/// Aggregated analytics value
 #[derive(Debug, Clone, Default)]
 pub struct AnalyticsValue {
-    /// Count of visits.
-    ///
-    /// Stored as `i64` to match the database column and avoid lossy casts on
-    /// the flush path.
+    /// `i64` as in database: no lossy cast.
     pub count: i64,
 }

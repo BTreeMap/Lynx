@@ -3,7 +3,6 @@ import { append, renew, type Pages } from "./pages.ts";
 
 const SIZE = 2;
 const id = (x: string) => x;
-// Answer of server with these items.
 const read = (all: string, after: string | null): Pages<string> => {
     const from = after === null ? 0 : all.indexOf(after) + 1;
     const items = [...all.slice(from, from + SIZE)];

@@ -1,15 +1,12 @@
 import type { SearchParams } from '../../types';
 
-/**
- * What the list is narrowed to. The address bar holds it, so Back, a reload and a
- * bookmark all bring the same list.
- */
+/** Address holds it, so Back, reload and bookmark keep it. */
 export interface Filters {
-    /** Text in the short code or the destination. */
+    /** In short code or destination. */
     readonly q: string;
-    /** User ID of the creator. */
+    /** User ID. */
     readonly by?: string;
-    /** Created in the last so many days. */
+    /** Created in last so many days. */
     readonly days?: number;
     readonly active?: boolean;
 }
@@ -27,7 +24,7 @@ const STATUS = new Map([
     ['inactive', false],
 ]);
 
-/** Reads an address that anyone may have written: whatever Lynx does not know is left out. */
+/** Anyone may have written it: unknown parts are left out. */
 export const readFilters = (params: URLSearchParams): Filters => ({
     q: params.get('q')?.trim() ?? '',
     by: params.get('by') || undefined,

@@ -1,15 +1,11 @@
-//! Saves that a leaving client cannot cut short.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{ready, Context, Poll};
 
 use tokio::runtime::Handle;
 
-/// Runs `work` to its end. Axum drops a handler when its client leaves, maybe
-/// after the database saved a change and before the cache heard of it. What is
-/// left then goes on as a task. Until then this is an ordinary await, which is
-/// faster than a task from the start.
+/// Axum drops handler when client leaves, maybe after commit and before cache heard of it.
+/// Then rest goes on as task. Plain await until then: cheaper than task from start.
 pub fn finish<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> Finish<T> {
     Finish(Some(Box::pin(work)))
 }

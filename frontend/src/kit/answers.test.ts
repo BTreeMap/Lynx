@@ -1,7 +1,6 @@
 import { assert, test } from "vitest";
 import { again, ahead, amend, changed, extend, forgetAll, get, Look, settle, type Source } from "./answers.ts";
 
-// Server answers when test says.
 function server() {
     const calls: { answer: (value: string) => Promise<void>; refuse: (why: string) => Promise<void>; signal: AbortSignal }[] = [];
     const source = (key: string, more: Partial<Source<string>> = {}): Source<string> => ({
@@ -13,7 +12,6 @@ function server() {
 }
 const soon = () => new Promise<void>((done) => setTimeout(done));
 
-// Rest of test runs an hour later.
 async function anHourLater(rest: () => Promise<void>) {
     const { now } = Date;
     Date.now = () => now() + 3_600_000;

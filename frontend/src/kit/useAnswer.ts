@@ -4,7 +4,7 @@ import { ahead, Look, WAITING, type Answer, type Fresh, type Source } from "./an
 const nothing = () => () => {};
 const waiting = () => WAITING;
 
-// Source's answer on this screen. No source: waits.
+// No source: waits.
 export function useAnswer<T>(source: Source<T> | null): Answer<T> {
     const [look, setLook] = useState(() => source && new Look(source));
     if (look?.key !== source?.key) setLook(source && new Look(source));

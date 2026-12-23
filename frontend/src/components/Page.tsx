@@ -33,7 +33,7 @@ export const Page = ({ back, children }: { back?: string; children: ReactNode })
 const Account = () => {
     const { state, signOut } = useAuth();
     const user = currentUser(state);
-    // Without authentication there is nobody to show.
+    // `AUTH_MODE=none`: nobody to show.
     if (!user?.user_id) return null;
     const name = user.email ?? shortId(user.user_id);
     return (

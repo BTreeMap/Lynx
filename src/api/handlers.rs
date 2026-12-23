@@ -34,9 +34,6 @@ pub struct ErrorResponse {
     pub error: String,
 }
 
-/// An API error that renders as a JSON [`ErrorResponse`] with the matching
-/// HTTP status code. Handlers return `Result<_, ApiError>` and rely on the
-/// [`IntoResponse`] implementation to serialize the failure.
 #[derive(Debug)]
 pub enum ApiError {
     BadRequest(String),
@@ -47,7 +44,6 @@ pub enum ApiError {
 }
 
 impl ApiError {
-    /// The HTTP status code this error maps to.
     pub fn status_code(&self) -> StatusCode {
         match self {
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
@@ -110,7 +106,6 @@ pub struct PaginatedUrlsResponse {
 pub struct ListQuery {
     #[serde(default = "default_limit")]
     pub limit: i64,
-    /// Cursor for cursor-based pagination
     pub cursor: Option<String>,
 }
 
@@ -118,17 +113,13 @@ fn default_limit() -> i64 {
     50
 }
 
-/// Helper to check if user is admin (combines JWT claims and manual promotion)
-/// JWT claims take precedence - if JWT says admin, they're admin regardless of manual table
-/// Manual promotion only applies when JWT doesn't grant admin status
+/// Token says admin, or someone promoted them by hand.
 async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
     if let Some(c) = claims {
-        // First check JWT claims - these take precedence
         if c.is_admin() {
             return true;
         }
 
-        // Only check manual promotion if JWT doesn't grant admin
         if let (Some(user_id), Some(auth_method)) = (c.user_id(), c.auth_method()) {
             if let Ok(promoted) = db::users::is_admin(db, &user_id, &auth_method).await {
                 return promoted;
@@ -142,9 +133,7 @@ async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
 const MIN_SHORT_CODE_LENGTH: usize = 3;
 const MIN_PROBES_BEFORE_ESCALATION: usize = 5;
 const MAX_PROBES_PER_LENGTH: usize = 64;
-/// Precomputed minimum number of successes required after each attempt
-/// to keep the expected number of probes below the target threshold.
-/// Generated in `build.rs` to avoid runtime statistical calculations.
+/// From `build.rs`: fewest free codes after each attempt, else move to next length.
 const REQUIRED_SUCCESSES: [u8; MAX_PROBES_PER_LENGTH] =
     include!(concat!(env!("OUT_DIR"), "/required_successes.in"));
 
@@ -155,7 +144,6 @@ fn random_code(length: usize) -> String {
         .collect()
 }
 
-/// Ensure the configured short code max length never dips below the minimum.
 fn validated_short_code_max_length(max_length: usize) -> usize {
     max_length.max(MIN_SHORT_CODE_LENGTH)
 }
@@ -164,7 +152,7 @@ fn no_such_link() -> ApiError {
     ApiError::NotFound("Lynx has no link with this short code.".to_string())
 }
 
-/// Refuses a destination the redirect server could not send as `Location`.
+/// Redirect server could not send it as `Location`.
 fn require_servable(destination: &str) -> Result<(), ApiError> {
     match location_header(destination) {
         Some(_) => Ok(()),
@@ -175,7 +163,7 @@ fn require_servable(destination: &str) -> Result<(), ApiError> {
     }
 }
 
-/// `None` if every code it tried was taken.
+/// `None`: every code it tried was taken.
 async fn create_with_random_code(
     links: &LinkCache,
     original_url: &str,
@@ -208,7 +196,6 @@ async fn create_with_random_code(
     Ok(None)
 }
 
-/// Create a new shortened URL
 pub async fn create_url(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
@@ -224,7 +211,6 @@ pub async fn create_url(
     }
     require_servable(&url)?;
 
-    // Extract user ID from claims
     let created_by = claims.as_ref().and_then(|c| c.user_id());
 
     let created = if let Some(custom) = custom_code {
@@ -262,7 +248,6 @@ pub async fn create_url(
     ))
 }
 
-/// Get a shortened URL by code
 pub async fn get_url(
     State(state): State<Arc<AppState>>,
     Path(encoded_code): Path<String>,
@@ -279,14 +264,12 @@ pub async fn get_url(
     }
 }
 
-/// Deactivate a shortened URL (admin only)
 pub async fn deactivate_url(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
     Path(encoded_code): Path<String>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-    // Check if user is admin
     let is_admin = is_user_admin(&state.db, &claims).await;
     if !is_admin {
         return Err(ApiError::Forbidden(
@@ -307,14 +290,12 @@ pub async fn deactivate_url(
     }
 }
 
-/// Reactivate a shortened URL (admin only)
 pub async fn reactivate_url(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
     Path(encoded_code): Path<String>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-    // Check if user is admin
     let is_admin = is_user_admin(&state.db, &claims).await;
     if !is_admin {
         return Err(ApiError::Forbidden(
@@ -335,8 +316,7 @@ pub async fn reactivate_url(
     }
 }
 
-/// Ensure the caller may mutate the given URL: they must be the owner or an admin.
-/// Returns the existing URL on success so callers can reuse it without a second fetch.
+/// Owner or admin. Gives link back: no second fetch.
 async fn authorize_url_mutation(
     db: &PgPool,
     links: &LinkCache,
@@ -369,8 +349,7 @@ async fn authorize_url_mutation(
     ))
 }
 
-/// Update the destination of a shortened URL (owner or admin).
-/// The previous destination is recorded in the URL's history.
+/// Old destination goes to history.
 pub async fn update_url(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
@@ -402,7 +381,6 @@ pub async fn update_url(
     }
 }
 
-/// Get the history of previous destinations for a shortened URL (owner or admin).
 pub async fn get_url_history(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
@@ -421,7 +399,6 @@ pub async fn get_url_history(
     }
 }
 
-/// List all shortened URLs
 pub async fn list_urls(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
@@ -442,8 +419,7 @@ pub async fn list_urls(
     }))
 }
 
-/// Whose links the caller asked for: admins may ask for anyone's, everyone
-/// else gets their own.
+/// Admin sees anyone's links, others only their own.
 async fn visible_owner(
     db: &PgPool,
     claims: &Option<AuthClaims>,
@@ -465,7 +441,6 @@ async fn visible_owner(
         })
 }
 
-/// Where a page starts, from the cursor the previous page returned.
 fn position(cursor: &str) -> Result<(i64, i64), ApiError> {
     let CursorData { created_at, id } = verify_cursor(cursor).map_err(|_| {
         ApiError::BadRequest("This list is out of date. Reload the page.".to_string())
@@ -473,7 +448,6 @@ fn position(cursor: &str) -> Result<(i64, i64), ApiError> {
     Ok((created_at, id))
 }
 
-/// One page, and the cursor of the next one if there is more.
 async fn page(
     state: &AppState,
     filter: &Filter,
@@ -498,7 +472,6 @@ async fn page(
     Ok((urls, next_cursor))
 }
 
-/// Health check endpoint
 pub async fn health_check() -> Json<SuccessResponse> {
     Json(SuccessResponse {
         message: "OK".to_string(),
@@ -513,7 +486,6 @@ pub struct UserInfo {
     pub is_admin: bool,
 }
 
-/// Get current user information from token
 pub async fn get_user_info(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
@@ -551,8 +523,7 @@ pub struct OAuthFrontendConfig {
     pub redirect_uri: String,
 }
 
-/// Get the authentication mode configured for this instance
-/// This endpoint is public (no auth required) so frontend can determine auth flow
+/// Public: page needs it to know how to sign in.
 pub async fn get_auth_mode(State(state): State<Arc<AppState>>) -> Json<AuthModeResponse> {
     let mode = match state.config.auth.mode {
         crate::config::AuthMode::None => "none",
@@ -694,24 +665,20 @@ mod authorization_tests {
     }
 }
 
-/// Query parameters for search endpoint
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {
-    /// Search query string; may be absent if there is a filter
+    /// Absent when there is filter only.
     #[serde(default)]
     pub q: String,
-    /// Filter by creator (use "__null__" for NULL created_by)
+    /// "__null__": links without creator.
     pub created_by: Option<String>,
-    /// Filter by created_at >= this value (inclusive)
+    /// Inclusive.
     pub created_from: Option<i64>,
-    /// Filter by created_at < this value (exclusive)
+    /// Exclusive.
     pub created_to: Option<i64>,
-    /// Filter by is_active status
     pub is_active: Option<bool>,
-    /// Maximum number of results (default 50, max 200)
     #[serde(default = "default_search_limit")]
     pub limit: u32,
-    /// Cursor for pagination
     pub cursor: Option<String>,
 }
 
@@ -719,7 +686,6 @@ fn default_search_limit() -> u32 {
     50
 }
 
-/// Response for search endpoint
 #[derive(Serialize)]
 pub struct SearchResponse {
     pub items: Vec<ShortenedUrlResponse>,
@@ -728,7 +694,6 @@ pub struct SearchResponse {
     pub has_more: bool,
 }
 
-/// Search for URLs matching a query string
 pub async fn search_urls(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
@@ -745,7 +710,6 @@ pub async fn search_urls(
         ));
     }
 
-    // Clamp limit to valid range
     let limit = query.limit.clamp(1, 200) as i64;
 
     let filter = Filter {

@@ -11,11 +11,9 @@ use std::path::PathBuf;
 #[folder = "frontend/dist"]
 pub struct Assets;
 
-/// Serve static files from embedded assets or filesystem
 pub async fn serve_static(uri: Uri, static_dir: Option<String>) -> Response {
     let path = uri.path().trim_start_matches('/');
 
-    // Try to serve from filesystem if static_dir is provided
     if let Some(ref dir) = static_dir {
         let file_path = PathBuf::from(dir).join(path);
         if let Ok(content) = tokio::fs::read(&file_path).await {
@@ -28,11 +26,9 @@ pub async fn serve_static(uri: Uri, static_dir: Option<String>) -> Response {
         }
     }
 
-    // Fall back to embedded assets
     serve_embedded(path).await
 }
 
-/// Serve from embedded assets
 async fn serve_embedded(path: &str) -> Response {
     let path = if path.is_empty() { "index.html" } else { path };
 
@@ -46,7 +42,7 @@ async fn serve_embedded(path: &str) -> Response {
                 .unwrap()
         }
         None => {
-            // For SPA routing, serve index.html for non-file paths
+            // Path belongs to page's own router.
             if !path.contains('.') {
                 if let Some(index) = Assets::get("index.html") {
                     return Response::builder()

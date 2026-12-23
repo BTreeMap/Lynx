@@ -16,64 +16,48 @@ name = "redirect_hot_path"
 harness = false
 
 [dependencies]
-# Web framework
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "parking_lot", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.7", features = ["cors"] }
 
-# Serialization
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 
-# Database
 sqlx = { version = "0.9", default-features = false, features = ["derive", "macros", "migrate", "runtime-tokio", "tls-rustls-aws-lc-rs", "postgres"] }
 
-# Caching and concurrent data structures
 dashmap = "6"
 moka = { version = "0.12", features = ["future"] }
 
-# Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# Error handling
 anyhow = "1"
 thiserror = "2"
 
-# URL shortening
 rand = { version = "0.10", features = ["thread_rng"] }
 
-# Environment variables
 dotenvy = "0.15"
 
-# Authentication
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 
-# Cursor pagination
 sha2 = "0.11"
 hmac = "0.13"
 
-# Redirect server
 httparse = "1"
 httpdate = "1"
 percent-encoding = "2"
 
-# Allocator
 mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2" }
 
-# Static file embedding
 rust-embed = "8"
 mime_guess = "2"
 
-# CLI
 clap = { version = "4", features = ["derive"] }
 
-# Analytics - GeoIP
 maxminddb = { version = "0.34", features = ["mmap"] }
 
-# IP address and CIDR manipulation
 ipnet = "2"
 
 [build-dependencies]

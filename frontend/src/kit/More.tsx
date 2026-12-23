@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "./Button.tsx";
 import { Note } from "./Note.tsx";
 
-// End of a list read page by page. `next` null: no more.
+// `next` null: no more pages.
 export function More({ next, read }: { next: string | null; read: (next: string) => Promise<void> }) {
     const [state, setState] = useState<{ next: string; error?: string }>();
     if (next === null) return null;

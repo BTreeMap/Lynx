@@ -1,4 +1,4 @@
-// Same string, same colours, in every app. Number 0 to 7; kit.css makes it colour.
+// Same string, same tones, in every app. kit.css makes them colours.
 export const TONES = 8;
 
 const utf8 = new TextEncoder();

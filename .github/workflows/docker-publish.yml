@@ -145,11 +145,9 @@ jobs:
 
       - name: Create and push manifest list
         run: |
-          # The most specific tags for the platform-specific images
           AMD64_TAG="${DOCKER_IMAGE_NAME}:${SHA_VAR}.${DATE_TIME_VAR}.amd64"
           ARM64_TAG="${DOCKER_IMAGE_NAME}:${SHA_VAR}.${DATE_TIME_VAR}.arm64"
 
-          # All the tags we want to create
           TAG_OPTIONS=()
           TAGS=(
             "latest"
@@ -160,12 +158,10 @@ jobs:
             "${SHA_VAR}.${DATE_TIME_VAR}"
           )
 
-          # Build the tag options for docker buildx imagetools
           for tag in "${TAGS[@]}"; do
             TAG_OPTIONS+=(--tag "${DOCKER_IMAGE_NAME}:${tag}")
           done
 
-          # Create a single manifest with multiple tags
           echo "Creating manifest with tags: ${TAGS[*]}"
           docker buildx imagetools create "${TAG_OPTIONS[@]}" "${AMD64_TAG}" "${ARM64_TAG}"
         env:

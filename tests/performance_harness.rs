@@ -1,5 +1,4 @@
-//! In-process CPU flamegraphs of the API and redirect servers under load.
-//! See `docs/measurement.md`.
+//! Flamegraphs of both servers under load, see `docs/measurement.md`.
 
 #[path = "performance_harness/profiling.rs"]
 mod profiling;

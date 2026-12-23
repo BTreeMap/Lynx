@@ -1,8 +1,4 @@
-//! Integration tests for analytics functionality
-//!
-//! These tests verify the analytics system works end-to-end with real GeoIP databases
-//! when available. Tests will be skipped if databases cannot be downloaded (e.g., in
-//! restricted CI environments).
+//! Real GeoIP databases. Skipped where they cannot be downloaded.
 
 use lynx::analytics::{AnalyticsAggregator, AnalyticsGroupBy, GeoIpService};
 use lynx::db::{self, visits::Period};
@@ -13,14 +9,12 @@ use std::sync::Arc;
 use tokio::sync::OnceCell;
 use tokio::time::{sleep, Duration};
 
-// Global OnceCell to prevent race conditions when multiple tests download databases concurrently
+// One download for all tests.
 static DB_PATHS: OnceCell<Option<(PathBuf, PathBuf)>> = OnceCell::const_new();
 
-/// Helper to download GeoIP database
 async fn download_db(url: &str, path: &str) -> Result<(), Box<dyn std::error::Error>> {
     println!("Downloading from {} to {}", url, path);
 
-    // Create a client that follows redirects
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(10))
         .build()?;
@@ -31,15 +25,12 @@ async fn download_db(url: &str, path: &str) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// Initialize and download GeoIP databases once
 async fn init_dbs() -> Option<(PathBuf, PathBuf)> {
     let temp = std::env::temp_dir();
     let city = temp.join("GeoLite2-City.mmdb");
     let asn = temp.join("GeoLite2-ASN.mmdb");
 
-    // Check if databases already exist and are valid
     if city.exists() && asn.exists() {
-        // Quick validation: try to read as MaxMind DB
         if let (Ok(_), Ok(_)) = (
             maxminddb::Reader::open_readfile(&city),
             maxminddb::Reader::open_readfile(&asn),
@@ -51,7 +42,6 @@ async fn init_dbs() -> Option<(PathBuf, PathBuf)> {
         }
     }
 
-    // Try to download
     println!("Downloading GeoIP databases...");
     let c_result = download_db(
         "https://s.joefang.org/GeoLite2-City",
@@ -75,7 +65,6 @@ async fn init_dbs() -> Option<(PathBuf, PathBuf)> {
     }
 }
 
-/// Get GeoIP database paths, downloading if necessary (thread-safe)
 async fn get_dbs() -> Option<(PathBuf, PathBuf)> {
     DB_PATHS
         .get_or_init(|| async { init_dbs().await })
@@ -93,7 +82,6 @@ async fn test_geoip_lookups() {
     let geoip = GeoIpService::new(Some(city.to_str().unwrap()), Some(asn.to_str().unwrap()))
         .expect("Failed to create GeoIP service");
 
-    // Test Google DNS IPv4
     let ip: IpAddr = "8.8.8.8".parse().unwrap();
     let geo = geoip.lookup(ip);
     println!("8.8.8.8: {:?}", geo);
@@ -103,7 +91,6 @@ async fn test_geoip_lookups() {
     assert!(geo.asn.is_some(), "Should have ASN for 8.8.8.8");
     assert!(geo.asn_org.is_some(), "Should have ASN org");
 
-    // Test Google DNS IPv6
     let ip6: IpAddr = "2001:4860:4860::8888".parse().unwrap();
     let geo6 = geoip.lookup(ip6);
     println!("2001:4860:4860::8888: {:?}", geo6);
@@ -120,20 +107,18 @@ async fn test_looked_up_visits_are_stored(db: PgPool) {
         return;
     };
 
-    // Setup GeoIP
     let geoip = Arc::new(
         GeoIpService::new(Some(city.to_str().unwrap()), Some(asn.to_str().unwrap())).unwrap(),
     );
 
-    // Create aggregator
     let agg = Arc::new(AnalyticsAggregator::new());
 
-    // Using distinct IPs from different ASNs and locations to avoid over-aggregation
+    // Different networks and places: else counted under one key.
     let ips = vec![
-        "8.8.8.8",              // Google US, AS15169
-        "9.9.9.9",              // Quad9 US, AS19281
-        "208.67.222.222",       // OpenDNS US, AS36692
-        "2001:4860:4860::8888", // Google IPv6 US, AS15169
+        "8.8.8.8",              // AS15169
+        "9.9.9.9",              // AS19281
+        "208.67.222.222",       // AS36692
+        "2001:4860:4860::8888", // AS15169
     ];
     for ip_str in ips {
         let ip: IpAddr = ip_str.parse().unwrap();
@@ -152,14 +137,12 @@ async fn test_looked_up_visits_are_stored(db: PgPool) {
 
     db::visits::add(&db, &agg.drain()).await.unwrap();
 
-    // Query back
     let analytics = db::visits::recent(&db, "test123", Period::default(), 100)
         .await
         .unwrap();
     println!("Retrieved {} analytics entries", analytics.len());
     assert!(!analytics.is_empty());
 
-    // Verify dimensions
     let has_ipv4 = analytics.iter().any(|a| a.ip_version == 4);
     let has_ipv6 = analytics.iter().any(|a| a.ip_version == 6);
     assert!(has_ipv4);
@@ -170,7 +153,6 @@ async fn test_looked_up_visits_are_stored(db: PgPool) {
         .any(|a| a.country_code == Some("US".to_string()));
     assert!(has_us);
 
-    // Test aggregation by country
     let agg_country = db::visits::summed(
         &db,
         "test123",
@@ -183,7 +165,7 @@ async fn test_looked_up_visits_are_stored(db: PgPool) {
     println!("Country aggregates: {:?}", agg_country);
     assert!(!agg_country.is_empty());
 
-    // A visit whose country the database does not know counts as "Unknown"
+    // Country unknown to database counts as "Unknown".
     let total_agg: i64 = agg_country.iter().map(|a| a.visit_count).sum();
     let total_detail: i64 = analytics.iter().map(|a| a.visit_count).sum();
     assert_eq!(
@@ -205,14 +187,12 @@ async fn test_auto_flush(db: PgPool) {
 
     let agg = Arc::new(AnalyticsAggregator::new());
 
-    // Start auto-flush with 2 second interval
     let saver = db.clone();
     let _handle = agg.start_flush_task_with_storage(2, move |visits| {
         let db = saver.clone();
         Box::pin(async move { Ok(db::visits::add(&db, &visits).await?) })
     });
 
-    // Record analytics
     for i in 0..10 {
         let ip: IpAddr = "8.8.8.8".parse().unwrap();
         let geo = geoip.lookup(ip);
@@ -228,7 +208,6 @@ async fn test_auto_flush(db: PgPool) {
     println!("Recorded 10 entries, waiting for auto-flush...");
     sleep(Duration::from_secs(3)).await;
 
-    // Verify data was flushed
     let mut total = 0;
     for i in 0..3 {
         let code = format!("auto{}", i);
@@ -257,21 +236,15 @@ async fn test_aggregation_dimensions(db: PgPool) {
 
     let agg = Arc::new(AnalyticsAggregator::new());
 
-    // Record from different IPs with known counts
-    // Use IPs with different ASNs and/or locations to avoid aggregation into same key
-    let tests = vec![
-        ("8.8.8.8", 5),        // Google US, AS15169
-        ("9.9.9.9", 3),        // Quad9 US, AS19281 (different ASN)
-        ("208.67.222.222", 2), // OpenDNS US, AS36692 (different ASN)
-    ];
+    // Different networks: else counted under one key.
+    let tests = vec![("8.8.8.8", 5), ("9.9.9.9", 3), ("208.67.222.222", 2)];
 
-    let total_visits: i64 = 10; // 5 + 3 + 2
+    let total_visits: i64 = 10;
 
     for (ip_str, count) in &tests {
         let ip: IpAddr = ip_str.parse().unwrap();
         let geo = geoip.lookup(ip);
 
-        // Reuse the same geo lookup for all iterations of this IP
         for _ in 0..*count {
             let rec = lynx::analytics::AnalyticsRecord {
                 short_code: "multi".to_string(),
@@ -285,7 +258,6 @@ async fn test_aggregation_dimensions(db: PgPool) {
 
     db::visits::add(&db, &agg.drain()).await.unwrap();
 
-    // Every dimension counts every visit, with "Unknown" for what the databases do not know
     for dim in [
         AnalyticsGroupBy::Country,
         AnalyticsGroupBy::Asn,

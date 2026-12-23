@@ -21,13 +21,12 @@ use crate::analytics::{AnalyticsAggregator, AnalyticsEvent};
 use crate::cache::{LinkCache, RedirectTarget};
 use crate::config::AnalyticsConfig;
 
-/// Analytics events a core holds before handing them over early.
+/// Held per core, then handed over early.
 const EVENT_BATCH: usize = 4096;
 
 pub struct RedirectOptions {
     pub status: StatusCode,
     pub analytics: Option<(AnalyticsConfig, Arc<AnalyticsAggregator>)>,
-    /// How long a core keeps click counts and analytics events to itself.
     pub flush_interval: Duration,
     pub cores: usize,
 }
@@ -36,7 +35,7 @@ struct Shared {
     links: Arc<LinkCache>,
     redirect_line: &'static [u8],
     analytics: Option<(AnalyticsConfig, Arc<AnalyticsAggregator>)>,
-    /// Runtime that owns the database pool; lookups that miss run there.
+    /// Owns database pool: misses run there.
     lookups: tokio::runtime::Handle,
 }
 
@@ -46,7 +45,7 @@ pub struct RedirectServer {
 }
 
 impl RedirectServer {
-    /// Starts serving. Call from the runtime that owns `links`'s database pool.
+    /// Call from runtime that owns pool of `links`.
     pub fn start(
         listener: TcpListener,
         links: Arc<LinkCache>,
@@ -74,7 +73,6 @@ impl RedirectServer {
         Ok(Self { accept, cores })
     }
 
-    /// Stops accepting, lets every core hand over its counts, and waits for them.
     pub async fn shutdown(self) {
         self.accept.abort();
         let _ = self.accept.await;
@@ -90,7 +88,7 @@ impl RedirectServer {
     }
 }
 
-/// Connections are dealt round-robin; each then lives on one core.
+/// Round-robin. Connection stays on its core.
 async fn accept(listener: TcpListener, cores: Vec<mpsc::UnboundedSender<std::net::TcpStream>>) {
     let mut next = 0;
     loop {
@@ -102,7 +100,7 @@ async fn accept(listener: TcpListener, cores: Vec<mpsc::UnboundedSender<std::net
                     next = (next + 1) % cores.len();
                 }
             }
-            // Out of descriptors or similar: wait for some to free up.
+            // Out of descriptors, mostly: let some close.
             Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
         }
     }
@@ -200,7 +198,7 @@ async fn serve_connection(mut stream: TcpStream, core: Rc<Core>) {
     let peer = stream
         .peer_addr()
         .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |address| {
-            // An IPv4 client of an IPv6 socket shows as ::ffff:a.b.c.d.
+            // IPv4 client of IPv6 socket shows as ::ffff:a.b.c.d.
             address.ip().to_canonical()
         });
     let mut input: Vec<u8> = Vec::with_capacity(1024);
@@ -218,7 +216,7 @@ async fn serve_connection(mut stream: TcpStream, core: Rc<Core>) {
         date.refresh();
         let mut consumed = 0;
         let mut close = false;
-        // Every complete request in the buffer is answered with one write.
+        // All complete requests in buffer: one write.
         while consumed < input.len() && !close {
             let mut headers = [MaybeUninit::<httparse::Header<'_>>::uninit(); MAX_HEADERS];
             let mut request = httparse::Request::new(&mut []);
@@ -258,7 +256,7 @@ async fn serve_connection(mut stream: TcpStream, core: Rc<Core>) {
     }
 }
 
-/// Writes one response; returns whether the connection closes after it.
+/// Returns whether to close.
 async fn respond(
     core: &Core,
     request: &httparse::Request<'_, '_>,
@@ -277,7 +275,7 @@ async fn respond(
             return framing.close;
         }
     };
-    // Read before the link: a change after this point makes the copy stale.
+    // Before link: later change then makes copy stale.
     let epoch = core.shared.links.epoch();
     {
         let mut hot = core.hot.borrow_mut();
@@ -307,7 +305,7 @@ async fn respond(
     framing.close
 }
 
-/// Answers for a known link; returns whether it counts as a click.
+/// Returns whether it counts as click.
 fn redirect(
     core: &Core,
     target: &RedirectTarget,

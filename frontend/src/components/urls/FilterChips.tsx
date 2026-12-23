@@ -4,7 +4,6 @@ import { Avatar } from '#kit/Tile.tsx';
 import { shortId } from '#kit/words.ts';
 import { PERIODS, type Filters } from './filters';
 
-/** One creator, a period and a state. Each applies as soon as it is chosen. */
 export const FilterChips = ({ filters, onChange }: { filters: Filters; onChange: (filters: Filters) => void }) => {
     const { by, days, active } = filters;
     return (

@@ -19,7 +19,7 @@ export interface LinkActions {
     readonly error: string | null;
 }
 
-/** What the menu of a link offers, in its row and on its page. */
+/** For row and page alike. */
 export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActions => {
     const user = currentUser(useAuth().state);
     const navigate = useNavigate();
@@ -27,8 +27,7 @@ export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActi
     const [error, setError] = useState<string | null>(null);
     const { short_code: code, created_by: creator, is_active: active } = url;
 
-    // Deactivating takes the link away from people, so it always asks. Reactivating only
-    // brings it back.
+    // Deactivate cuts people off, so asks. Reactivate undoes itself.
     const power = async () => {
         const ask = {
             tile: <LinkTile url={url} large />,

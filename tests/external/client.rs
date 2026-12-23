@@ -98,15 +98,11 @@ pub struct RedirectResponse {
 impl ExternalService {
     pub fn new(config: &ExternalConfig) -> Result<Self> {
         let client = Client::builder()
-            // Redirect behavior is part of Lynx's public contract. The test
-            // client must observe the redirect response rather than follow an
-            // unrelated target on the public internet.
+            // Test checks redirect itself, must not follow it out of here.
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(config.request_timeout)
-            // Each native load worker has at most one live request. Keeping
-            // enough idle connections avoids benchmark artifacts caused by
-            // pool eviction between requests.
+            // One live request per worker: pool that evicts would be measured too.
             .pool_max_idle_per_host(usize::MAX)
             .build()
             .context("build external test HTTP client")?;
@@ -389,10 +385,7 @@ impl ExternalService {
     }
 
     fn redirect_url(&self, code: &str) -> Result<reqwest::Url> {
-        // Redirect routes consume the public short code directly. API routes
-        // Base64URL-encode their path parameter so arbitrary codes remain one
-        // management-route segment, but applying that representation here
-        // makes the redirect lookup search for the wrong code.
+        // Redirect port takes code raw, API paths take it base64url.
         self.redirect.url(code)
     }
 }

@@ -1,6 +1,5 @@
 import type { ShortenedUrl, UrlHistoryEntry } from '../../types';
 
-/** One place a link has led to, and who chose it when. */
 export interface Destination {
     readonly key: number | 'now';
     readonly url: string;
@@ -9,12 +8,7 @@ export interface Destination {
     readonly at: number;
 }
 
-/**
- * Every destination of a link, newest first.
- *
- * A history entry holds a destination with who *replaced* it. Who chose it is in the
- * entry before, and the link itself knows who chose the first one.
- */
+/** History entry says who replaced destination. Who chose it is in entry before. */
 export const destinationsOf = (
     link: ShortenedUrl,
     history: readonly UrlHistoryEntry[],

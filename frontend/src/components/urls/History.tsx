@@ -8,7 +8,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { withoutHttps } from '../../utils/url';
 import type { Destination } from './destinations';
 
-/** Every place the link has led to. A restore can be undone the same way, so it never asks. Where the link leads now there is none. */
+/** Restore undoes itself, so never asks. */
 export const History = ({ destinations, busy, onRestore }: { destinations: readonly Destination[]; busy: boolean; onRestore: (url: string) => void }) => {
     const user = currentUser(useAuth().state);
     return (

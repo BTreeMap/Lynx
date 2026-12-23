@@ -1,17 +1,4 @@
-/**
- * Wire types for the Lynx API.
- *
- * These describe what the server *says* it sends. They are declarations, not
- * guarantees: TypeScript erases them, so nothing here validates a payload. Values that
- * drive control flow — the auth mode, a short code from the URL bar — are parsed into
- * domain types at a single boundary before use (`src/auth/model.ts`,
- * `src/utils/url.ts`); the rest are rendered as data and are safe to take at face
- * value.
- *
- * Every field is `readonly`: a response is a value, and nothing in the app mutates one
- * in place. The modifier costs nothing at runtime and turns an accidental write into a
- * compile error.
- */
+/** What server says it sends: nothing here checks it. What decides control flow is parsed (`auth/model.ts`, `utils/url.ts`). */
 
 export interface ShortenedUrl {
     readonly id: number;
@@ -45,7 +32,7 @@ export interface UrlHistoryEntry {
 
 export interface UserInfo {
     readonly user_id: string | null;
-    /** Read from the sign-in each time, for display only. The ID is what identifies a user. */
+    /** For display only. ID identifies user. */
     readonly email?: string;
     readonly is_admin: boolean;
 }

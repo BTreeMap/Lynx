@@ -8,8 +8,6 @@ use std::time::{Duration, Instant};
 use super::client::ExternalService;
 use super::config::StageConfig;
 
-/// A non-empty code collection. Benchmark distributions can therefore never
-/// select from an empty population at runtime.
 #[derive(Clone, Debug)]
 pub struct CodePool {
     first: String,
@@ -134,7 +132,7 @@ pub enum TrafficPlan {
     Analytics {
         code: String,
     },
-    /// 80% redirects, 15% management reads, 5% management writes.
+    /// 80% redirects, 15% management reads, 5% writes.
     Mixed {
         redirects: RedirectDistribution,
     },
@@ -282,12 +280,6 @@ impl AtomicStats {
     }
 }
 
-/// Run a deadline-bound, native Rust traffic stage.
-///
-/// Workers own no shared mutable request state. They receive a cheap clone of
-/// the reqwest client, publish only lock-free counters on the hot path, and
-/// self-terminate at the deadline. A bounded join acts as a liveness backstop
-/// for stalled sockets or an overloaded runner.
 pub async fn run_stage(
     service: ExternalService,
     plan: TrafficPlan,
@@ -317,8 +309,7 @@ pub async fn run_stage(
                     }
                     Err(_) => {
                         stats.record_transport_error(request_started.elapsed());
-                        // Fast connection failures can otherwise monopolize a
-                        // worker at high concurrency and starve other tasks.
+                        // Connections that fail at once would starve other tasks.
                         tokio::task::yield_now().await;
                     }
                 }

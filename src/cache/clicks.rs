@@ -1,6 +1,4 @@
-//! Clicks on their way to the database. One task owns a queue and merges what
-//! arrives into `pending`, which dashboard reads add to the stored count and
-//! which is saved as one batch every few seconds.
+//! One task merges clicks into `pending`: dashboard adds it to stored count, batch saves it every few seconds.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -54,7 +52,7 @@ impl Clicks {
         }
     }
 
-    /// Never waits: a full queue adds to `pending` at once.
+    /// Never waits: full queue adds to `pending` at once.
     pub(super) fn add(&self, short_code: String, clicks: u64) -> Result<(), CounterStopped> {
         if clicks == 0 {
             return Ok(());
@@ -75,7 +73,6 @@ impl Clicks {
         self.pending.get(short_code).map_or(0, |clicks| *clicks)
     }
 
-    /// Saves what is pending and waits for the counter to end.
     pub(super) async fn stop(&self) {
         let counter = self.counter.lock().expect("never poisoned").take();
         let Some(counter) = counter else {
@@ -102,7 +99,7 @@ impl Counter {
     async fn run(mut self, publish_every: Duration, save_every: Duration) {
         let mut publish = interval(publish_every);
         let mut save = interval(save_every);
-        // The first tick of an interval comes at once.
+        // First tick comes at once.
         publish.tick().await;
         save.tick().await;
 
@@ -138,7 +135,7 @@ impl Counter {
         }
     }
 
-    /// Runs beside the counter, so a slow database does not hold up arrivals.
+    /// Beside counter: slow database holds up no arrivals.
     fn save(&mut self) {
         let mut short_codes = Vec::new();
         let mut clicks = Vec::new();
@@ -168,7 +165,7 @@ impl Counter {
 mod tests {
     use super::*;
 
-    /// Holds arrivals back: one place in the queue, and no timer that fires.
+    /// One place in queue, timers never fire.
     const STILL: CacheConfig = CacheConfig {
         max_entries: 1,
         flush_interval_secs: 3_600,
@@ -187,7 +184,7 @@ mod tests {
             .unwrap();
         let clicks = Clicks::start(db.clone(), &STILL);
 
-        // No await in between, so the queue fills at the first one.
+        // No await in between, so queue fills at first one.
         for _ in 0..1_000 {
             clicks.add("link".to_owned(), 1).unwrap();
         }

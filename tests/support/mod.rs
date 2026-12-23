@@ -1,4 +1,4 @@
-//! The management API as the tests start it: no sign-in, every caller an admin.
+//! No sign-in: every caller is admin.
 #![allow(dead_code)]
 
 use std::sync::Arc;
@@ -87,7 +87,6 @@ pub fn visit(
     (key, AnalyticsValue { count })
 }
 
-/// A short code as API paths carry it.
 pub fn encoded(code: &str) -> String {
     URL_SAFE_NO_PAD.encode(code)
 }

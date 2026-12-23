@@ -2,7 +2,7 @@ use std::hash::{BuildHasher, RandomState};
 
 use crate::cache::RedirectTarget;
 
-/// Slots per core; a power of two.
+/// Per core. Power of two.
 const SLOTS: usize = 1 << 16;
 
 struct Slot {
@@ -11,8 +11,7 @@ struct Slot {
     clicks: u64,
 }
 
-/// Direct-mapped table of links one core has served. A colliding link takes
-/// the slot; the shared cache keeps the rest.
+/// Direct-mapped: colliding link takes slot, shared cache keeps rest.
 pub struct HotLinks {
     slots: Box<[Slot]>,
     touched: Vec<u32>,
@@ -44,7 +43,7 @@ impl HotLinks {
         self.hasher.hash_one(code) as usize & (self.slots.len() - 1)
     }
 
-    /// The link for `code` if this core holds it and it was read under `epoch`.
+    /// Only if read under `epoch`.
     pub fn get(&self, code: &str, epoch: u64) -> Option<(u32, &RedirectTarget)> {
         let index = self.index(code);
         let slot = &self.slots[index];
@@ -64,8 +63,7 @@ impl HotLinks {
         slot.clicks += 1;
     }
 
-    /// Stores a link read under `epoch` and returns its slot, plus the link
-    /// it displaced if that one still had clicks to hand over.
+    /// (slot, displaced link if it had clicks to hand over)
     pub fn put(
         &mut self,
         target: RedirectTarget,
@@ -87,7 +85,6 @@ impl HotLinks {
         (index as u32, displaced)
     }
 
-    /// Takes every pending click count.
     pub fn drain(&mut self, mut each: impl FnMut(&RedirectTarget, u64)) {
         for index in self.touched.drain(..) {
             let slot = &mut self.slots[index as usize];

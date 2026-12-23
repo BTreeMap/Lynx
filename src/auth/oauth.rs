@@ -43,7 +43,6 @@ impl OAuthValidator {
             cache_ttl: Duration::from_secs(config.jwks_cache_ttl_secs.max(60)),
         };
 
-        // Prime the JWKS cache so the first request doesn't incur latency.
         validator.refresh_keys().await?;
 
         Ok(validator)
@@ -78,7 +77,7 @@ impl OAuthValidator {
         }
 
         drop(keys_guard);
-        // If the key still isn't available, refresh once more explicitly.
+        // Unknown key: issuer may have rotated.
         self.refresh_keys().await?;
         let keys_guard = self.keys.read().await;
         keys_guard
@@ -232,7 +231,7 @@ struct Jwk {
     #[serde(default)]
     kty: String,
     #[serde(default)]
-    #[allow(dead_code)] // Part of JWK spec, deserialized but not used in validation
+    #[allow(dead_code)] // In JWK format, not used here.
     alg: Option<String>,
     #[serde(default)]
     n: Option<String>,

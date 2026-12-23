@@ -27,7 +27,7 @@ import { SearchField } from './urls/SearchField';
 export const Dashboard = () => {
     const [params, setParams] = useSearchParams();
     const filters = useMemo(() => readFilters(params), [params]);
-    // Rows stay while next answer is on its way: typing in search never blinks.
+    // Rows stay while next answer is on its way: typing never blinks.
     const [{ value: list, error }, isAsking] = useKept(useAnswer(links(filters)));
     const [made, setMade] = useState<ShortenedUrl | null>(null);
 
@@ -88,7 +88,7 @@ const Links = ({ list, isAsking, error: unread, filters, onFilter }: LinksProps)
     const [searching, setSearching] = useState(false);
     const [filtering, setFiltering] = useState(false);
 
-    // Search and filters in the address show, whoever opened them. Closing one clears it.
+    // Address holds search and filters. Closing one clears it.
     const searchOpen = searching || filters.q !== '';
     const filtersOpen = filtering || isFiltered({ ...filters, q: '' });
     const toggleSearch = () => {

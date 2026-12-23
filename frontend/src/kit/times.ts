@@ -1,6 +1,5 @@
-// Answer is as new as its question: has every change made before question, may lack later ones.
-// So: one live question per value, change calls it off, any other answer ignored.
-// Rules compare times only, so times.test.ts can walk every order, not just examples.
+// Answer is as new as its question: may lack later changes. So one live question per value,
+// change calls it off, other answers are ignored. Rules only compare times: times.test.ts walks every order.
 export interface Times {
     readonly live: number; // question under way
     readonly told: number; // question behind value at hand
@@ -15,7 +14,6 @@ export const ask = (t: Times, now: number): Times => ({ ...t, live: now, failed:
 export const hear = (t: Times, at: number): Times => (at === t.live ? { ...t, live: NEVER, told: at } : t);
 export const fail = (t: Times, at: number): Times => (at === t.live ? { ...t, live: NEVER, failed: at } : t);
 
-// Nobody waits any more.
 export const callOff = (t: Times): Times => ({ ...t, live: NEVER });
 
 // Changed, value at hand lacks it.

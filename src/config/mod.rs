@@ -6,34 +6,24 @@ use anyhow::Context;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-/// HTTP redirect status code configuration
-///
-/// This enum represents the valid redirect status codes (3xx) that can be used
-/// for URL redirection. It validates the configuration at startup to ensure
-/// only valid redirect codes are used.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(try_from = "u16")]
 #[derive(Default)]
 pub enum RedirectMode {
-    /// HTTP 308: Permanent Redirect (Axum default).
-    /// Method and body are preserved (e.g., POST stays POST).
+    /// 308. Keeps method and body.
     #[default]
     Permanent,
 
-    /// HTTP 307: Temporary Redirect.
-    /// Method and body are preserved.
+    /// 307. Keeps method and body.
     Temporary,
 
-    /// HTTP 303: See Other.
-    /// Always converts to GET. Specific for "Post/Redirect/Get" pattern.
+    /// 303. Always becomes GET.
     SeeOther,
 
-    /// HTTP 301: Moved Permanently (Legacy).
-    /// May change method from POST to GET.
+    /// 301. POST may become GET.
     MovedPermanently,
 
-    /// HTTP 302: Found (Legacy).
-    /// May change method from POST to GET.
+    /// 302. POST may become GET.
     Found,
 }
 
@@ -55,15 +45,14 @@ impl TryFrom<u16> for RedirectMode {
     }
 }
 
-// Zero-cost conversion back to StatusCode for the response
 impl From<RedirectMode> for StatusCode {
     fn from(mode: RedirectMode) -> Self {
         match mode {
-            RedirectMode::Permanent => StatusCode::PERMANENT_REDIRECT, // 308
-            RedirectMode::Temporary => StatusCode::TEMPORARY_REDIRECT, // 307
-            RedirectMode::SeeOther => StatusCode::SEE_OTHER,           // 303
-            RedirectMode::MovedPermanently => StatusCode::MOVED_PERMANENTLY, // 301
-            RedirectMode::Found => StatusCode::FOUND,                  // 302
+            RedirectMode::Permanent => StatusCode::PERMANENT_REDIRECT,
+            RedirectMode::Temporary => StatusCode::TEMPORARY_REDIRECT,
+            RedirectMode::SeeOther => StatusCode::SEE_OTHER,
+            RedirectMode::MovedPermanently => StatusCode::MOVED_PERMANENTLY,
+            RedirectMode::Found => StatusCode::FOUND,
         }
     }
 }
@@ -78,8 +67,6 @@ pub struct Config {
     pub frontend: FrontendConfig,
     pub cache: CacheConfig,
     pub pagination: PaginationConfig,
-    /// Maximum length for custom short codes.
-    /// Defaults to 50 to allow readable custom codes while staying URL-friendly.
     #[serde(default = "Config::default_short_code_max_length")]
     pub short_code_max_length: usize,
     #[serde(default)]
@@ -102,8 +89,7 @@ pub struct CacheConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PaginationConfig {
-    /// HMAC secret for cursor signing
-    /// If None, a dynamic key is generated at startup (not recommended for production)
+    /// None: random key, cursors die at restart.
     pub cursor_hmac_secret: Option<String>,
 }
 
@@ -190,39 +176,32 @@ pub struct CloudflareConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrontendConfig {
-    /// Path to directory containing static frontend files
-    /// If None, uses embedded frontend (if available)
+    /// None: embedded page.
     pub static_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyticsConfig {
-    /// Enable visitor IP analytics
     #[serde(default)]
     pub enabled: bool,
 
-    /// Path to MaxMind GeoLite2-City or GeoIP2-City database file (.mmdb)
     pub geoip_city_db_path: Option<String>,
 
-    /// Path to MaxMind GeoLite2-ASN database file (.mmdb)
     pub geoip_asn_db_path: Option<String>,
 
-    /// Enable IP address anonymization (truncate to network prefix)
     #[serde(default)]
     pub ip_anonymization: bool,
 
-    /// Trusted proxy mode for client IP extraction
     #[serde(default)]
     pub trusted_proxy_mode: TrustedProxyMode,
 
-    /// List of trusted proxy CIDR ranges (e.g., ["10.0.0.0/8", "172.16.0.0/12"])
+    /// CIDR, e.g. `["10.0.0.0/8"]`.
     #[serde(default)]
     pub trusted_proxies: Vec<String>,
 
-    /// Number of trusted proxies to skip from the right in X-Forwarded-For
+    /// Hops to skip from right in X-Forwarded-For.
     pub num_trusted_proxies: Option<usize>,
 
-    /// Flush interval for analytics aggregator (seconds)
     #[serde(default = "AnalyticsConfig::default_flush_interval_secs")]
     pub flush_interval_secs: u64,
 }
@@ -231,12 +210,12 @@ pub struct AnalyticsConfig {
 #[serde(rename_all = "lowercase")]
 #[derive(Default)]
 pub enum TrustedProxyMode {
-    /// No proxy trust - use socket remote address only
+    /// Socket address only.
     #[default]
     None,
-    /// Trust standard headers (Forwarded, X-Forwarded-For) with trust validation
+    /// Forwarded, X-Forwarded-For.
     Standard,
-    /// Trust Cloudflare-specific header (CF-Connecting-IP)
+    /// CF-Connecting-IP.
     Cloudflare,
 }
 
@@ -257,7 +236,7 @@ impl Default for AnalyticsConfig {
 
 impl AnalyticsConfig {
     const fn default_flush_interval_secs() -> u64 {
-        60 // 1 minute
+        60
     }
 }
 
@@ -273,7 +252,7 @@ impl OAuthConfig {
 
 impl CloudflareConfig {
     const fn default_cache_ttl_secs() -> u64 {
-        86400 // 24 hours
+        86400
     }
 }
 
@@ -417,7 +396,6 @@ impl Config {
             .unwrap_or_else(Config::default_short_code_max_length)
             .min(crate::models::MAX_SHORT_CODE_BYTES);
 
-        // Warn if cursor HMAC secret is not set
         if cursor_hmac_secret.is_none() {
             tracing::warn!(
                 "LYNX_SERVER_SECRET is not set. Using a dynamic key generated at runtime. \
@@ -426,7 +404,6 @@ impl Config {
             );
         }
 
-        // Analytics configuration
         let analytics_enabled = std::env::var("ANALYTICS_ENABLED")
             .map(|v| matches!(v.to_lowercase().as_str(), "true" | "1" | "yes"))
             .unwrap_or(false);
@@ -477,7 +454,6 @@ impl Config {
             AnalyticsConfig::default()
         };
 
-        // Redirect status code configuration
         let redirect_status = std::env::var("REDIRECT_STATUS_CODE")
             .ok()
             .and_then(|v| v.parse::<u16>().ok())

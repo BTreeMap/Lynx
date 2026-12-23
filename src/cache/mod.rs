@@ -1,5 +1,4 @@
-//! Links as redirects see them: a cache in front of the database that every
-//! change of a link goes through, and the clicks that wait to be saved.
+//! Links as redirects see them. Every change of link goes through here, else redirects stay stale.
 
 mod clicks;
 
@@ -21,8 +20,7 @@ pub use clicks::CounterStopped;
 pub struct LinkCache {
     db: PgPool,
     links: Cache<String, Stamped>,
-    /// Change counters. Codes that hash to the same one share it, so a change
-    /// makes the others reload once: enough counters keep that rare.
+    /// Codes of same slot share counter: change makes others reload once.
     changes: Box<[AtomicU64]>,
     epoch: AtomicU64,
     clicks: Clicks,
@@ -30,15 +28,13 @@ pub struct LinkCache {
 
 const CHANGE_COUNTERS: usize = 1 << 16;
 
-/// A cached answer, `None` for an unknown code, and the value of the code's
-/// change counter from before the database was read.
+/// `link` is `None`: unknown code. Change counter was read before database.
 #[derive(Clone)]
 struct Stamped {
     stamp: u64,
     link: Option<RedirectTarget>,
 }
 
-/// What a redirect needs from a link, shared with the cache entry.
 #[derive(Clone)]
 pub struct RedirectTarget(Arc<Target>);
 
@@ -71,14 +67,14 @@ impl RedirectTarget {
         Arc::clone(&self.0.short_code)
     }
 
-    /// The destination as validated header bytes; `None` if it cannot be a header value.
+    /// `None`: not a header value.
     pub fn location(&self) -> Option<&[u8]> {
         self.0.location.as_ref().map(HeaderValue::as_bytes)
     }
 }
 
 impl LinkCache {
-    /// Starts the click counter, so it needs a runtime.
+    /// Starts click counter: needs runtime.
     pub fn new(db: PgPool, config: &CacheConfig) -> Self {
         Self {
             clicks: Clicks::start(db.clone(), config),
@@ -89,18 +85,15 @@ impl LinkCache {
         }
     }
 
-    /// Saves the clicks that wait.
     pub async fn shutdown(&self) {
         self.clicks.stop().await;
     }
 
-    /// Counts clicks without waiting for the database.
     pub fn add_clicks(&self, short_code: String, clicks: u64) -> Result<(), CounterStopped> {
         self.clicks.add(short_code, clicks)
     }
 
-    /// Changes whenever a cached link may have changed; copies held outside
-    /// this cache are stale once it differs from the value they were read under.
+    /// Copy held outside is stale once this differs from value it was read under.
     pub fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Acquire)
     }
@@ -113,9 +106,7 @@ impl LinkCache {
             .await
     }
 
-    /// Callers that miss at once share one `load`. One that began before a
-    /// change may have read the old link, so callers after the change refuse
-    /// its result and load again.
+    /// Misses at once share one `load`. Load that began before a change may hold old link: callers after change refuse it.
     async fn read_through<F, Fut>(
         &self,
         short_code: &str,
@@ -153,15 +144,13 @@ impl LinkCache {
         &self.changes[(hash >> 32) as usize % CHANGE_COUNTERS]
     }
 
-    /// Runs after every change of a link. The epoch goes last: a core that
-    /// sees it must already miss here.
+    /// Epoch last: core that sees it must already miss here.
     async fn invalidate(&self, short_code: &str) {
         self.changes(short_code).fetch_add(1, Ordering::AcqRel);
         self.links.invalidate(short_code).await;
         self.epoch.fetch_add(1, Ordering::Release);
     }
 
-    /// The link as stored, with the clicks that wait to be saved.
     pub async fn get(&self, short_code: &str) -> sqlx::Result<Option<ShortenedUrl>> {
         if short_code.len() > MAX_SHORT_CODE_BYTES {
             return Ok(None);
@@ -190,7 +179,7 @@ impl LinkCache {
         link.clicks += self.clicks.pending(&link.short_code) as i64;
     }
 
-    /// `None` if the code is taken.
+    /// `None`: code is taken.
     pub async fn create(
         &self,
         short_code: &str,
@@ -204,8 +193,7 @@ impl LinkCache {
             return created;
         }
 
-        // From here on a cached "unknown" is refused. If something else changed
-        // meanwhile, this row may be old already: leave it to the next reader.
+        // Cached "unknown" is refused from here. Other change meanwhile: this row may be old, leave it to next reader.
         let unchanged = changes.fetch_add(1, Ordering::AcqRel) == before;
         if let (Ok(Some(link)), true) = (&created, unchanged) {
             let link = Some(RedirectTarget::from(link));
@@ -217,17 +205,17 @@ impl LinkCache {
         created
     }
 
-    /// Returns whether the link exists.
+    /// False: no such link.
     pub async fn set_active(&self, short_code: &str, active: bool) -> sqlx::Result<bool> {
         let changed = db::links::set_active(&self.db, short_code, active).await;
-        // An error can come after the change was saved.
+        // After error too: change may be saved.
         if !matches!(changed, Ok(false)) {
             self.invalidate(short_code).await;
         }
         changed
     }
 
-    /// Changes the destination and keeps the earlier one; `None` if the link does not exist.
+    /// Keeps earlier destination. `None`: no such link.
     pub async fn update(
         &self,
         short_code: &str,
@@ -235,7 +223,7 @@ impl LinkCache {
         updated_by: Option<&str>,
     ) -> sqlx::Result<Option<ShortenedUrl>> {
         let updated = db::links::update(&self.db, short_code, original_url, updated_by).await;
-        // An error can come after the change was saved.
+        // After error too: change may be saved.
         if !matches!(updated, Ok(None)) {
             self.invalidate(short_code).await;
         }
@@ -251,7 +239,7 @@ mod tests {
         LinkCache::new(db, &CacheConfig::default())
     }
 
-    /// A database read that finished before a change and arrives after it.
+    /// Read that ends before a change and arrives after it.
     async fn late_read(
         links: &LinkCache,
         answer: Option<ShortenedUrl>,
@@ -267,7 +255,7 @@ mod tests {
             change.await;
             arrives.add_permits(1);
         };
-        // Polled in this order: the read is under way when the change starts.
+        // Polled in this order: read is under way when change starts.
         let (read, ()) = tokio::join!(biased; read, change);
         read.unwrap();
     }

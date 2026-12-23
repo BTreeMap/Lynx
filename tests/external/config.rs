@@ -7,8 +7,6 @@ use std::time::Duration;
 const DEFAULT_API_URL: &str = "http://127.0.0.1:8080";
 const DEFAULT_REDIRECT_URL: &str = "http://127.0.0.1:3000";
 
-/// A validated service base URL. Keeping path construction here prevents test
-/// scenarios from accidentally mixing API and redirect origins.
 #[derive(Clone, Debug)]
 pub struct Endpoint {
     base: Url,
@@ -44,10 +42,6 @@ impl Endpoint {
     }
 }
 
-/// Configuration shared by every black-box scenario.
-///
-/// The defaults make manual execution against a local service convenient, while
-/// CI supplies only the values that differ from the normal loopback topology.
 #[derive(Clone, Debug)]
 pub struct ExternalConfig {
     pub api: Endpoint,
@@ -98,8 +92,7 @@ impl StageConfig {
         Ok(Self {
             concurrency,
             duration,
-            // Sampling one request in 256 bounds collector contention and memory
-            // use while keeping percentile samples representative at high RPS.
+            // Few enough not to slow workers, enough for percentiles.
             latency_sample_stride: NonZeroUsize::new(256).expect("constant is non-zero"),
         })
     }

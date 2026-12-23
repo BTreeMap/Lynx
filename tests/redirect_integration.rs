@@ -1,5 +1,3 @@
-//! The redirect server, driven over real sockets.
-
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,7 +35,7 @@ fn options() -> RedirectOptions {
 }
 
 async fn start_with(links: Arc<LinkCache>, options: RedirectOptions) -> Harness {
-    // As deployed: an IPv6 socket that IPv4 clients reach, where there is IPv6.
+    // As deployed: IPv6 socket that takes IPv4 too, where there is IPv6.
     let any: [SocketAddr; 2] = [([0; 16], 0).into(), ([0; 4], 0).into()];
     let listener = TcpListener::bind(&any[..]).await.unwrap();
     let address = ([127, 0, 0, 1], listener.local_addr().unwrap().port()).into();
@@ -58,7 +56,6 @@ impl Harness {
         self.links.create(code, url, Some("owner")).await.unwrap();
     }
 
-    /// Sends bytes and returns everything the server answers before it closes.
     async fn exchange(&self, request: &str) -> String {
         let mut stream = TcpStream::connect(self.address).await.unwrap();
         stream.write_all(request.as_bytes()).await.unwrap();
@@ -77,8 +74,7 @@ impl Harness {
         .await
     }
 
-    /// Stops the server, which hands every pending click to the cache, and
-    /// returns the stored count.
+    /// Server hands over its clicks when it stops.
     async fn clicks_after_shutdown(self, code: &str) -> i64 {
         self.server.shutdown().await;
         self.links.shutdown().await;
@@ -191,7 +187,7 @@ async fn a_change_reaches_links_every_core_already_holds(db: PgPool) {
     let harness = start(db).await;
     harness.link("one", "https://example.com/1").await;
     harness.link("many", "https://example.com/2").await;
-    // Connections are dealt to cores in turn; four warm both cores twice.
+    // Connections go to cores in turn: four warm two cores twice.
     for _ in 0..4 {
         assert!(status(&harness.get("/one").await).contains("308"));
         assert!(status(&harness.get("/many").await).contains("308"));
@@ -295,7 +291,7 @@ async fn requests_the_server_does_not_serve_are_refused(db: PgPool) {
     let oversized = format!("GET /go HTTP/1.1\r\nx: {}", "a".repeat(20_000));
     let many_headers = format!("GET /go HTTP/1.1\r\n{}\r\n", "x: 1\r\n".repeat(100));
     let cases = [
-        // A body would desynchronise the connection, so it is closed.
+        // Unread body would hide where next request starts.
         (
             "POST /go HTTP/1.1\r\ncontent-length: 5\r\n\r\nhello",
             "HTTP/1.1 400 Bad Request",

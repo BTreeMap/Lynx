@@ -1,9 +1,3 @@
-//! Stress tests for analytics module
-//!
-//! These tests ensure the analytics system maintains data consistency and doesn't lose data
-//! under various challenging conditions including concurrent operations, rapid flush cycles,
-//! and edge cases.
-
 use lynx::analytics::{AnalyticsAggregator, AnalyticsEvent, AnalyticsRecord, GeoLocation};
 use lynx::db::{self, visits::Period};
 use sqlx::PgPool;
@@ -46,12 +40,10 @@ async fn test_graceful_shutdown_persists_saturated_analytics_exactly(db: PgPool)
 
 #[tokio::test]
 async fn test_concurrent_event_recording() {
-    // Test that concurrent event recording doesn't lose data
     let agg = Arc::new(AnalyticsAggregator::new());
 
     let mut handles = vec![];
 
-    // Spawn 10 concurrent tasks that each record 100 events
     for task_id in 0..10 {
         let agg_clone = Arc::clone(&agg);
         let handle = tokio::spawn(async move {
@@ -67,29 +59,24 @@ async fn test_concurrent_event_recording() {
         handles.push(handle);
     }
 
-    // Wait for all tasks to complete
     for handle in handles {
         handle.await.unwrap();
     }
 
-    // Wait a bit for events to be processed
     sleep(Duration::from_millis(500)).await;
 
-    // Drain events and verify count
     let events = agg.drain_events();
     assert_eq!(events.len(), 1000, "Should have all 1000 events");
 }
 
 #[sqlx::test]
 async fn test_rapid_flush_cycles(db: PgPool) {
-    // Test that rapid flush cycles don't corrupt data
     let agg = Arc::new(AnalyticsAggregator::new());
 
-    // Record initial data
     for i in 0..100 {
         let rec = AnalyticsRecord {
             short_code: "rapid".to_string(),
-            timestamp: 1000000 + (i * 3600), // Different time buckets
+            timestamp: 1000000 + (i * 3600),
             geo_location: GeoLocation {
                 country_code: Some("US".to_string()),
                 country_name: Some("United States".to_string()),
@@ -104,11 +91,9 @@ async fn test_rapid_flush_cycles(db: PgPool) {
         agg.record(rec);
     }
 
-    // Perform rapid flushes
     for _ in 0..10 {
         db::visits::add(&db, &agg.drain()).await.unwrap();
 
-        // Record more data between flushes
         for i in 0..10 {
             let rec = AnalyticsRecord {
                 short_code: "rapid".to_string(),
@@ -128,10 +113,8 @@ async fn test_rapid_flush_cycles(db: PgPool) {
         }
     }
 
-    // Final flush
     db::visits::add(&db, &agg.drain()).await.unwrap();
 
-    // Verify all data was saved
     let analytics = db::visits::recent(&db, "rapid", Period::default(), 1000)
         .await
         .unwrap();

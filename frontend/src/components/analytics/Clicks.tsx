@@ -7,7 +7,7 @@ import type { ShortenedUrl } from '../../types';
 import { formatCount } from '../../utils/format';
 import { clicksPerDay, daysSince } from './days';
 
-// Clicks as number, latest days as line. Point at a day: its number. Frame is drawn at once, so nothing jumps.
+// Frame is drawn at once, so nothing jumps.
 export const Clicks = ({ url }: { url: ShortenedUrl }) => {
     const created = url.created_at;
     const [now] = useState(Date.now);
@@ -51,7 +51,7 @@ const Chart = ({ days, counts, at, onPoint }: { days: readonly number[]; counts:
     const x = (i: number) => (i * WIDTH) / (counts.length - 1);
     const y = (n: number) => HEIGHT - 6 - ((HEIGHT - 26) * n) / most;
 
-    // Flat at every point, so the line never dips below a count or rises above one.
+    // Flat at every point: curve never passes a count.
     const line = counts.slice(1).reduce((path, n, i) => {
         const middle = (x(i) + x(i + 1)) / 2;
         return `${path}C${middle} ${y(counts[i])} ${middle} ${y(n)} ${x(i + 1)} ${y(n)}`;

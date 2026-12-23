@@ -2,13 +2,6 @@ import { apiClient } from '../api';
 import { decodeBase64UrlToUtf8, encodeBytesBase64Url } from '../lib/base64';
 import type { OAuthFrontendConfig, OidcDiscoveryResponse, OidcTokenResponse } from '../types';
 
-/**
- * The browser half of the OIDC authorization-code flow with PKCE.
- *
- * Everything here is an effect on browser state (session storage, the address bar) or a
- * network round trip. The state machine that consumes it (`./model.ts`) stays pure.
- */
-
 const OAUTH_STATE_KEY = 'oauth_state';
 const OAUTH_NONCE_KEY = 'oauth_nonce';
 const OAUTH_VERIFIER_KEY = 'oauth_code_verifier';
@@ -27,8 +20,7 @@ const sha256 = async (input: string): Promise<Uint8Array> => {
     return new Uint8Array(digest);
 };
 
-/** A verifier and the challenge derived from it — always constructed as a pair, so a
- *  challenge can never be sent for a verifier that was not stored. */
+/** Together: challenge is never sent for verifier that was not stored. */
 const createPkcePair = async (): Promise<{ verifier: string; challenge: string }> => {
     const verifier = randomString(96);
     return { verifier, challenge: encodeBytesBase64Url(await sha256(verifier)) };
@@ -43,8 +35,7 @@ const readDiscoveryCache = (): DiscoveryCache => {
     try {
         return JSON.parse(raw) as DiscoveryCache;
     } catch {
-        // A corrupt cache is indistinguishable from a cold one, and re-fetching is
-        // cheap: treat it as absent rather than failing the sign-in.
+        // Broken cache = no cache.
         return {};
     }
 };
@@ -67,15 +58,14 @@ export const getDiscoveryDocument = async (
     return discovery;
 };
 
-/** Navigates away; the returned promise never resolves in practice. */
+/** Leaves page: never resolves. */
 export const beginAuthorizationFlow = async (config: OAuthFrontendConfig): Promise<void> => {
     const discovery = await getDiscoveryDocument(config.issuer_url);
     const state = randomString(48);
     const nonce = randomString(48);
     const { verifier, challenge } = await createPkcePair();
 
-    // Written before the navigation, since the redirect back is the only thing that can
-    // read them and it happens in a fresh document.
+    // Page that comes back is new document: storage is all it can read.
     sessionStorage.setItem(OAUTH_STATE_KEY, state);
     sessionStorage.setItem(OAUTH_NONCE_KEY, nonce);
     sessionStorage.setItem(OAUTH_VERIFIER_KEY, verifier);
@@ -96,7 +86,7 @@ export const beginAuthorizationFlow = async (config: OAuthFrontendConfig): Promi
     window.location.assign(authUrl.toString());
 };
 
-/** `null` for anything that is not a JWT with a decodable JSON payload. */
+/** `null`: no JWT. */
 const decodeJwtPayload = (token: string): Record<string, unknown> | null => {
     const segments = token.split('.');
     if (segments.length < 2) {
@@ -123,14 +113,7 @@ const extractNonce = (idToken?: string): string | null => {
     return typeof payload?.nonce === 'string' ? payload.nonce : null;
 };
 
-/**
- * Which token the API is given.
- *
- * The backend validates a JWT, so a three-segment access token is preferred; an opaque
- * access token is not one, and the ID token is then the only credential that carries
- * verifiable claims. The final fallback keeps the previous behaviour of sending the
- * access token rather than failing outright.
- */
+/** Server checks JWT. Opaque access token is none, then ID token serves. */
 export const selectBearerToken = (response: OidcTokenResponse): string => {
     if (response.access_token && response.access_token.split('.').length === 3) {
         return response.access_token;
@@ -169,8 +152,7 @@ export const completeAuthorizationFlow = async (params: {
         throw new Error('This sign-in could not be checked, because its OAuth nonce does not match. Sign in again.');
     }
 
-    // Single-use by construction: the flow's secrets are dropped as soon as they have
-    // been spent, so a replayed callback cannot re-exchange the same verifier.
+    // Verifier works once.
     sessionStorage.removeItem(OAUTH_STATE_KEY);
     sessionStorage.removeItem(OAUTH_NONCE_KEY);
     sessionStorage.removeItem(OAUTH_VERIFIER_KEY);

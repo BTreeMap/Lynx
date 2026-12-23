@@ -27,7 +27,7 @@ import { useLinkActions } from './urls/useLinkActions';
 
 export const LinkPage = () => {
     const { shortCode = '' } = useParams();
-    // Pressed row says enough for page to stand before first answer.
+    // Pressed row is enough for page, before first answer.
     const from = useLocation().state as LinkState | null;
     const code = decodeShortCodeFromApi(shortCode);
     const answer = useAnswer(code === null ? null : link(code));

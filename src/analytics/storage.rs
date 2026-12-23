@@ -1,8 +1,5 @@
-//! Analytics storage models
-
 use serde::{Deserialize, Serialize};
 
-/// Analytics record stored in database
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct AnalyticsEntry {
     pub short_code: String,
@@ -26,7 +23,7 @@ pub enum AnalyticsGroupBy {
     Day,
 }
 
-/// What a group of visits has in common; `None` where that is not known.
+/// `None`: not known.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Common<'a> {
     pub time_bucket: i64,
@@ -39,8 +36,7 @@ pub struct Common<'a> {
 const UNKNOWN: &str = "Unknown";
 
 impl AnalyticsGroupBy {
-    /// The same for stored visits and for those that wait to be stored, so that
-    /// a group keeps its name when they are.
+    /// Same for stored visits and waiting ones, so group keeps its name.
     pub fn name(self, common: &Common<'_>) -> String {
         let place = |parts: &[Option<&str>]| {
             if parts.iter().all(Option::is_none) {
@@ -60,7 +56,6 @@ impl AnalyticsGroupBy {
     }
 }
 
-/// Aggregated analytics result
 #[derive(Debug, Clone, Serialize)]
 pub struct AnalyticsAggregate {
     pub dimension: String,
