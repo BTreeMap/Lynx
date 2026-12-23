@@ -9,7 +9,7 @@ use tracing::info;
 use lynx::auth::AuthService;
 use lynx::cache::LinkCache;
 use lynx::config::{AuthMode, Config};
-use lynx::db::{self, users::SeenUser};
+use lynx::db;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -212,11 +212,10 @@ async fn handle_admin_command(command: AdminCommands) -> Result<()> {
                 println!("No manually promoted admins found.");
             } else {
                 println!("Manually promoted admins:");
-                println!("{:<40} {:<15} Email", "User ID", "Auth Method");
-                println!("{}", "-".repeat(80));
+                println!("{:<40} Auth Method", "User ID");
+                println!("{}", "-".repeat(56));
                 for user in admins {
-                    let email = user.email.as_deref().unwrap_or("N/A");
-                    println!("{:<40} {:<15} {}", user.user_id, user.auth_method, email);
+                    println!("{:<40} {}", user.user_id, user.auth_method);
                 }
             }
         }
@@ -304,18 +303,13 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                 }
             } else {
                 println!("Users (page {}, showing {} results):", page, users.len());
-                println!(
-                    "{:<40} {:<15} {:<40} Created At",
-                    "User ID", "Auth Method", "Email"
-                );
-                println!("{}", "-".repeat(127));
-                for SeenUser { user, created_at } in users {
+                println!("{:<40} {:<15} Created At", "User ID", "Auth Method");
+                println!("{}", "-".repeat(80));
+                for user in users {
+                    let created_at = format_time(user.created_at);
                     println!(
-                        "{:<40} {:<15} {:<40} {}",
-                        user.user_id,
-                        user.auth_method,
-                        user.email.as_deref().unwrap_or("N/A"),
-                        format_time(created_at)
+                        "{:<40} {:<15} {}",
+                        user.user_id, user.auth_method, created_at
                     );
                 }
                 println!();
@@ -328,11 +322,10 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
                 println!("No manually promoted admins found.");
             } else {
                 println!("Manually promoted admins:");
-                println!("{:<40} {:<15} Email", "User ID", "Auth Method");
-                println!("{}", "-".repeat(80));
+                println!("{:<40} Auth Method", "User ID");
+                println!("{}", "-".repeat(56));
                 for user in admins {
-                    let email = user.email.as_deref().unwrap_or("N/A");
-                    println!("{:<40} {:<15} {}", user.user_id, user.auth_method, email);
+                    println!("{:<40} {}", user.user_id, user.auth_method);
                 }
             }
         }

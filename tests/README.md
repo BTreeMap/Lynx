@@ -7,6 +7,7 @@ All tests are Rust. Shell appears only to start a container or check the docs; i
 | Unit tests in `src/` | Parsing, cursors, auth, queries, the link cache and click counter | `cargo test` |
 | `redirect_integration` | The redirect server over real sockets: status codes, HTTP framing, pipelining, refusals, click counts, invalidation | `cargo test` |
 | `*_api_integration`, `analytics_*` | Management API, analytics recording and queries | `cargo test` |
+| `upgrade` | A database from before migrations: same schema as a new one afterwards, and nothing lost | `cargo test` |
 | `external_harness` | A running Lynx over HTTP, including restart | Ignored; needs a running service |
 | `benchmark_harness` | Load benchmarks | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |
 | `performance_harness` | CPU flamegraphs | Ignored; see [docs/MEASURING.md](../docs/MEASURING.md) |

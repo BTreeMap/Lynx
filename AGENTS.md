@@ -38,7 +38,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - `AUTH_MODE=none` for tests and trials only. Never weaken a check to make a test pass.
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
 - Admin = claim (`is_admin`, `roles`, `role`) or row in `admin_users` (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin (`visible_owner`).
-- User id = `sub` claim. `/user/info` upserts `users`.
+- User id = `sub` claim, only identity anywhere. `/user/info` upserts `users`. Email never stored, never logged, never in query: `users` has no column for it.
 - Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `LYNX_SERVER_SECRET`. Client never builds one.
 - Never log `DATABASE_URL`, tokens, secrets.
 - SQL text comes from code only. Query with optional parts = `QueryBuilder`: `push` takes literals or enum match, every request value goes through `push_bind`.

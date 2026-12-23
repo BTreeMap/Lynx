@@ -510,8 +510,7 @@ pub async fn get_user_info(
     // Upsert user metadata if authenticated
     if let (Some(ref uid), Some(ref c)) = (&user_id, &claims) {
         if let Some(auth_method) = c.auth_method() {
-            let email = c.email();
-            let _ = db::users::seen(&state.db, uid, &auth_method, email.as_deref()).await;
+            let _ = db::users::seen(&state.db, uid, &auth_method).await;
         }
     }
 
