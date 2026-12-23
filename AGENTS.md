@@ -2,12 +2,14 @@
 
 Lynx = self-hosted URL shortener. Rust/Axum backend, React/Vite dashboard embedded via `rust-embed`, PostgreSQL 16 or later. Two HTTP servers in one process: management (API + dashboard, default 8080, authenticated) and redirect (default 3000, public).
 
-## Docs
+## Writing
 
-- README = front page for users and operators, humanized prose: what app is, pictures, first start, what user cannot undo, limits. No implementation detail. This file: what next code change needs, caveman. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
+- README = front page for users and operators, short humanized prose: one sentence that defines app, pictures, first start, features, then what user cannot undo and limits. No implementation detail. This file: what next code change needs, caveman. `tests/README.md`: test harnesses. `.github/workflows/README.md`: CI and release flows.
 - `docs/` = for experienced operator or engineer, register of systems paper: exact terms, each mechanism with its cost and consequence, each number with its conditions, sentences that connect cause and effect. No hype, no history. Same section names in all four apps, in this order, where app has subject: Deployment model, Authentication, Authorization, Storage, Backup and recovery, Upgrades, Limits, Configuration.
 - File names in `docs/` = one vocabulary for Lynx, Serval, Eider and Nuthatch. Lower case, hyphens, noun for subject, then variant: `operations.md` (deploy, access, recovery, configuration), `api.md` (endpoints), `performance.md` (design for speed), `measurement.md` (method), `benchmarks/<date>-<subject>.md` (one record), `screens-light.webp`, `screens-dark.webp` (README pictures). Title = app, then subject. New purpose = one new noun of same kind, added here in all four. Capitals only for names that tools look for: `README.md`, `AGENTS.md`, `LICENSE`.
 - README pictures = two phone screens (390x660 at 2x) side by side, rounded, transparent around, WebP quality 80. Example data only, and names from outside services in their real shape. Shown screen changes = both pictures change, same PR.
+- Text on screen, in CLI, log and errors = least that works: delete what screen already says, then word the rest. Standard term; no hype, no homely words ("bound to its hostname", not "belongs to it forever"). Heading, label = noun. Button = verb. Labels of one set = one shape. Full sentence only for note, question, error, log line. Error = what failed, then what to do. One name per thing. No dash, no "(s)", no "optional".
+- Comment = reason code cannot show: outside behavior, order, hazard, stored format, unit, measured cost. Every reader pays for it, and it goes stale unseen: try better name first. Caveman, one line, about ten words. Never restates name, type or next line. No banners. Same for doc comments, unless tool prints them (clap help).
 - Docs and comments state current truth only. No history: no "was", "previously", "no longer", no decision dates, no story of how code got here. Git keeps history. Exception: dated snapshots in `docs/benchmarks/` are evidence, append-only while code they measured exists.
 - Line stays only while next change needs it. Settled or stale = delete. Change = edit line in place, never append correction.
 - `docs/api.md` names every route, `docs/operations.md` every env var the code reads. `scripts/check-docs-drift.sh` checks; run it after touching routes or config.
@@ -67,7 +69,6 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Runs on Linux only. No code, CI job or binary for another system.
 - First check problem exists, then simplest design. Prefer deleting to adding. One implementation per concern. Abstraction only for second real use.
 - Invalid states unrepresentable; push invariants into types. Errors via `Result`, `?`, `thiserror`; `anyhow` at boundaries. Never swallow.
-- Comments rare, caveman, one line if possible: only what code cannot say. No doc comments restating names.
 - New code in small single-purpose files. `analytics/aggregator.rs`, `api/handlers.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
 - No `.clone()`, `Arc`, `Box<dyn _>` to quiet borrow checker; redesign data flow. Real shared ownership (pool, `Arc<LinkCache>`) fine.
 - Image = `scratch` plus static musl `/lynx` plus CA bundle. No shell, no loader, no shared library. Runs as uid 1000, read-only, with no capabilities and `no-new-privileges`; external harness starts it that way. Writes no file. New runtime file only if binary cannot run without it. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie); accepted.
@@ -96,7 +97,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - History entry says who replaced destination. `destinationsOf` turns it into who chose it.
 - Chart asks for hours and counts them by user's own days: server's `day` group is UTC. Aggregate `Unknown` in time group = clicks whose lookup is pending, so today.
 - What can be done with link = `useLinkActions`, one menu for row and page. Deactivate always asks. Reactivate, restore never ask: each undoes itself.
-- Error text from server shown as is (`extractErrorMessage`), so write API messages for user: what failed, then what to do. Cause of 500 goes to log, not to user.
+- Error text from server shown as is (`extractErrorMessage`), so write API messages for user. Cause of 500 goes to log, not to user.
 - `public/favicon.svg` = only icon source. `src/face.tsx` holds same shapes; rasters from `scripts/icons.sh` (rsvg-convert, ImageMagick, run by hand). Keep all four icon links in `index.html`; `tests/publicAssets.test.ts` checks both.
 - Standalone dev: `npm run dev` (port 5173), `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env`.
 
