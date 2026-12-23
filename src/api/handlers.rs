@@ -137,10 +137,9 @@ async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
 const MIN_SHORT_CODE_LENGTH: usize = 3;
 /// Drawn at once, shortest first, this many of each length.
 const CODES_PER_LENGTH: usize = 4;
-/// Six characters have 57 billion codes: last ones are free.
 const CODES: usize = 4 * CODES_PER_LENGTH;
-/// Another request may take chosen code first.
-const DRAWS: usize = 4;
+/// Looks at longest length before giving up.
+const LAST_LOOKS: usize = 4;
 
 fn random_code(length: usize) -> String {
     let mut rng = rand::rng();
@@ -196,14 +195,15 @@ async fn create_with_random_code(
             return Ok(created);
         }
     }
-    for _ in 0..DRAWS {
+    // Nothing free, or another request took it first: go on one character longer.
+    for longer in 0..max_length - MIN_SHORT_CODE_LENGTH + LAST_LOOKS {
         let codes: Vec<_> = (0..CODES)
-            .map(|n| MIN_SHORT_CODE_LENGTH + n / CODES_PER_LENGTH)
+            .map(|n| MIN_SHORT_CODE_LENGTH + longer + n / CODES_PER_LENGTH)
             .map(|length| random_code(length.min(max_length)))
             .collect();
         let created = links.create_first_free(&codes, original_url, created_by);
         if let Some(created) = created.await? {
-            let crowded = created.short_code != codes[0];
+            let crowded = longer > 0 || created.short_code != codes[0];
             state.crowded.store(crowded, Ordering::Relaxed);
             return Ok(Some(created));
         }
