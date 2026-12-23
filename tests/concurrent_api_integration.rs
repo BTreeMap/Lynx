@@ -146,7 +146,7 @@ async fn test_short_code_max_length_enforced(db: PgPool) {
         .unwrap();
     let json: Value = serde_json::from_slice(&body).unwrap();
     let error = json["error"].as_str().unwrap_or_default();
-    assert!(error.contains("1-5"));
+    assert!(error.contains("1 to 5"));
 
     let response = app
         .oneshot(
