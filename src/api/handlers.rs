@@ -14,6 +14,7 @@ use reqwest::Url;
 
 use crate::api::code_param::decode_code_path_param;
 use crate::api::finish::finish;
+use crate::api::sent::Sent;
 use crate::auth::AuthClaims;
 use crate::cache::LinkCache;
 use crate::config::Config;
@@ -21,6 +22,7 @@ use crate::db;
 use crate::db::links::{Filter, Owner};
 use crate::models::{
     location_header, CreateUrlRequest, ShortenedUrl, UpdateUrlRequest, UrlHistoryEntry,
+    MAX_DESTINATION_BYTES, MAX_SHORT_CODE_BYTES,
 };
 
 pub struct AppState {
@@ -44,6 +46,7 @@ pub enum ApiError {
     Forbidden(String),
     NotFound(String),
     Conflict(String),
+    TooLarge,
     Internal(String),
 }
 
@@ -54,6 +57,7 @@ impl ApiError {
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -66,6 +70,10 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, m),
             ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
+            ApiError::TooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "This is more than Lynx takes at once: 2 MiB.".to_string(),
+            ),
             ApiError::Internal(cause) => {
                 tracing::error!("{cause}");
                 let told = "Lynx could not finish this. Try again.".to_string();
@@ -135,6 +143,7 @@ async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
 }
 
 const MIN_SHORT_CODE_LENGTH: usize = 3;
+const MAX_SEARCH_BYTES: usize = 1 << 10;
 /// Drawn at once, shortest first, this many of each length.
 const CODES_PER_LENGTH: usize = 4;
 const CODES: usize = 4 * CODES_PER_LENGTH;
@@ -148,12 +157,17 @@ fn random_code(length: usize) -> String {
         .collect()
 }
 
-fn validated_short_code_max_length(max_length: usize) -> usize {
-    max_length.max(MIN_SHORT_CODE_LENGTH)
-}
-
 pub(super) fn no_such_link() -> ApiError {
     ApiError::NotFound("Lynx has no link with this short code.".to_string())
+}
+
+fn fits(text: &str, what: &str, most: usize) -> Result<(), ApiError> {
+    if text.len() <= most {
+        return Ok(());
+    }
+    Err(ApiError::BadRequest(format!(
+        "The {what} is longer than {most} bytes. Shorten it."
+    )))
 }
 
 /// What browser can follow, wherever short link is opened.
@@ -162,6 +176,7 @@ fn destination(text: &str) -> Result<&str, ApiError> {
     if destination.is_empty() {
         return Err(ApiError::BadRequest("Enter a destination.".to_string()));
     }
+    fits(destination, "destination", MAX_DESTINATION_BYTES)?;
     if location_header(destination).is_none() {
         return Err(ApiError::BadRequest(
             "A destination can have only visible ASCII characters. Percent-encode the rest."
@@ -184,7 +199,6 @@ async fn create_with_random_code(
     state: &AppState,
     original_url: &str,
     created_by: Option<&str>,
-    max_length: usize,
 ) -> sqlx::Result<Option<ShortenedUrl>> {
     let links = &state.links;
     // Cheapest while most codes are free.
@@ -196,10 +210,10 @@ async fn create_with_random_code(
         }
     }
     // Nothing free, or another request took it first: go on one character longer.
-    for longer in 0..max_length - MIN_SHORT_CODE_LENGTH + LAST_LOOKS {
+    for longer in 0..MAX_SHORT_CODE_BYTES - MIN_SHORT_CODE_LENGTH + LAST_LOOKS {
         let codes: Vec<_> = (0..CODES)
             .map(|n| MIN_SHORT_CODE_LENGTH + longer + n / CODES_PER_LENGTH)
-            .map(|length| random_code(length.min(max_length)))
+            .map(|length| random_code(length.min(MAX_SHORT_CODE_BYTES)))
             .collect();
         let created = links.create_first_free(&codes, original_url, created_by);
         if let Some(created) = created.await? {
@@ -214,46 +228,41 @@ async fn create_with_random_code(
 pub async fn create_url(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
-    Json(payload): Json<CreateUrlRequest>,
+    Sent(payload): Sent<CreateUrlRequest>,
 ) -> Result<(StatusCode, Json<ShortenedUrlResponse>), ApiError> {
     let base = Some(state.config.redirect_base_url.as_str());
 
     let CreateUrlRequest { url, custom_code } = payload;
-    let max_short_code_length = validated_short_code_max_length(state.config.short_code_max_length);
 
     let url = destination(&url)?.to_owned();
 
     let created_by = claims.as_ref().and_then(|c| c.user_id());
 
+    let custom_code = custom_code
+        .map(|code| code.trim().to_owned())
+        .filter(|code| !code.is_empty());
     let created = if let Some(custom) = custom_code {
-        if custom.is_empty() || custom.len() > max_short_code_length {
-            return Err(ApiError::BadRequest(format!(
-                "A short code can have 1 to {} bytes.",
-                max_short_code_length
-            )));
-        }
-        if custom.contains('\0') {
-            return Err(ApiError::BadRequest(
-                "A short code cannot contain a NUL character.".to_string(),
-            ));
-        }
+        fits(&custom, "short code", MAX_SHORT_CODE_BYTES)?;
 
         let links = Arc::clone(&state.links);
         finish(async move { links.create(&custom, &url, created_by.as_deref()).await })
             .await
             .map_err(|e| {
+                // PostgreSQL text cannot hold NUL. It looks anyway, so nothing here does.
+                if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("22021") {
+                    return ApiError::BadRequest(
+                        "A short code cannot contain a NUL character.".to_string(),
+                    );
+                }
                 ApiError::Internal(format!("Failed to create URL with custom code: {}", e))
             })?
             .ok_or_else(|| ApiError::Conflict("This short code is taken.".to_string()))?
     } else {
         let state = Arc::clone(&state);
-        finish(async move {
-            create_with_random_code(&state, &url, created_by.as_deref(), max_short_code_length)
-                .await
-        })
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
-        .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?
+        finish(async move { create_with_random_code(&state, &url, created_by.as_deref()).await })
+            .await
+            .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
+            .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?
     };
 
     Ok((
@@ -368,7 +377,7 @@ pub async fn update_url(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
     Path(encoded_code): Path<String>,
-    Json(payload): Json<UpdateUrlRequest>,
+    Sent(payload): Sent<UpdateUrlRequest>,
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
@@ -463,8 +472,8 @@ async fn page(
     filter: &Filter,
     limit: i64,
 ) -> anyhow::Result<(Vec<ShortenedUrlResponse>, Option<String>)> {
-    let limit = limit.max(0);
-    let mut urls = state.links.find(filter, limit.saturating_add(1)).await?;
+    let limit = limit.clamp(1, 1000);
+    let mut urls = state.links.find(filter, limit + 1).await?;
     let has_more = urls.len() as i64 > limit;
     urls.truncate(limit as usize);
     let next_cursor = match urls.last() {
@@ -520,7 +529,6 @@ pub async fn get_user_info(
 #[derive(Serialize)]
 pub struct AuthModeResponse {
     pub mode: String,
-    pub short_code_max_length: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oauth: Option<OAuthFrontendConfig>,
 }
@@ -555,33 +563,8 @@ pub async fn get_auth_mode(State(state): State<Arc<AppState>>) -> Json<AuthModeR
 
     Json(AuthModeResponse {
         mode: mode.to_string(),
-        short_code_max_length: state.config.short_code_max_length,
         oauth,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{validated_short_code_max_length, MIN_SHORT_CODE_LENGTH};
-
-    #[test]
-    fn test_validated_short_code_max_length_uses_minimum() {
-        assert_eq!(validated_short_code_max_length(1), MIN_SHORT_CODE_LENGTH);
-        assert_eq!(validated_short_code_max_length(0), MIN_SHORT_CODE_LENGTH);
-    }
-
-    #[test]
-    fn test_validated_short_code_max_length_keeps_config_value() {
-        assert_eq!(validated_short_code_max_length(50), 50);
-    }
-
-    #[test]
-    fn test_validated_short_code_max_length_allows_minimum() {
-        assert_eq!(
-            validated_short_code_max_length(MIN_SHORT_CODE_LENGTH),
-            MIN_SHORT_CODE_LENGTH
-        );
-    }
 }
 
 #[cfg(test)]
@@ -687,13 +670,9 @@ pub struct SearchQuery {
     /// Exclusive.
     pub created_to: Option<i64>,
     pub is_active: Option<bool>,
-    #[serde(default = "default_search_limit")]
-    pub limit: u32,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
     pub cursor: Option<String>,
-}
-
-fn default_search_limit() -> u32 {
-    50
 }
 
 #[derive(Serialize)]
@@ -720,7 +699,7 @@ pub async fn search_urls(
         ));
     }
 
-    let limit = query.limit.clamp(1, 200) as i64;
+    fits(q, "search", MAX_SEARCH_BYTES)?;
 
     let filter = Filter {
         owner: visible_owner(&state.db, &claims, query.created_by).await?,
@@ -730,7 +709,7 @@ pub async fn search_urls(
         active: query.is_active,
         after: query.cursor.as_deref().map(position).transpose()?,
     };
-    let (items, next_cursor) = page(&state, &filter, limit)
+    let (items, next_cursor) = page(&state, &filter, query.limit)
         .await
         .map_err(|e| ApiError::Internal(format!("Search failed: {}", e)))?;
     Ok(Json(SearchResponse {

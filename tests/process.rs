@@ -30,7 +30,6 @@ fn a_wrong_setting_stops_the_start_and_is_named() {
         ("CACHE_FLUSH_INTERVAL_SECS", "0"),
         ("ACTOR_BUFFER_SIZE", "0"),
         ("ACTOR_FLUSH_INTERVAL_MS", "0"),
-        ("SHORT_CODE_MAX_LENGTH", "ten"),
         ("ANALYTICS_FLUSH_INTERVAL_SECS", "0"),
         ("ANALYTICS_TRUSTED_PROXY_MODE", "nginx"),
         ("ANALYTICS_TRUSTED_PROXIES", "10.0.0.0/8, home"),

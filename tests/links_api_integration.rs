@@ -156,6 +156,49 @@ async fn test_create_refuses_a_destination_http_cannot_carry(db: PgPool) {
     create_url(&app, "encoded", ENCODED).await;
 }
 
+#[sqlx::test]
+async fn test_lengths_are_limited_in_bytes(db: PgPool) {
+    let app = api(&db, config(), None).await;
+    let url = |bytes: usize| format!("https://example.com/{}", "a".repeat(bytes - 20));
+    // longest code that page allows, in script that takes most bytes
+    create_url(&app, &"\u{5b57}".repeat(64), &url(16_384)).await;
+    create_url(&app, &"a".repeat(256), &url(65_536)).await;
+    for body in [
+        json!({ "url": url(20), "custom_code": "a".repeat(257) }),
+        json!({ "url": url(65_537) }),
+    ] {
+        let (status, error) = send(&app, "POST", "/api/urls", Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(error["error"].as_str().unwrap().contains("is longer than"));
+    }
+    for (bytes, expected) in [(1024, StatusCode::OK), (1025, StatusCode::BAD_REQUEST)] {
+        let uri = format!("/api/urls/search?q={}", "a".repeat(bytes));
+        assert_eq!(send(&app, "GET", &uri, None).await.0, expected);
+    }
+    let (status, error) = send(
+        &app,
+        "POST",
+        "/api/urls",
+        Some(json!({ "url": url(2 << 20) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(error["error"].is_string());
+}
+
+#[sqlx::test]
+async fn test_space_around_a_code_does_not_count(db: PgPool) {
+    let app = api(&db, config(), None).await;
+    let create = |code: &str| {
+        let body = json!({ "url": "https://example.com", "custom_code": code });
+        let app = app.clone();
+        async move { send(&app, "POST", "/api/urls", Some(body)).await.1 }
+    };
+    assert_eq!(create(" talk ").await["short_code"], "talk");
+    let drawn = create("  ").await;
+    assert_eq!(drawn["short_code"].as_str().unwrap().len(), 3);
+}
+
 /// Browser would look for it below short link's own host.
 #[sqlx::test]
 async fn test_a_destination_names_its_scheme(db: PgPool) {

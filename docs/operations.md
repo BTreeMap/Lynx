@@ -142,6 +142,19 @@ On a PostgreSQL server that you run yourself, the role that Lynx uses must own t
 
 Lynx applies its schema migrations when it starts and records them in the database. An older image refuses to start on a database that a newer one has migrated, so take a backup before an upgrade: restoring it is the only way back.
 
+## Limits
+
+| Resource | Limit | Beyond it |
+|---|---|---|
+| Body of an API request | 2 MiB | 413 |
+| Short code | 256 bytes | 400 |
+| Destination | 64 KiB | 400 |
+| Text of a search | 1,024 bytes | 400 |
+| Entries in one answer | 1,000 | Lynx returns 1,000 |
+| Request line and headers on the redirect port | 16 KiB, 64 headers | 431, and the connection closes |
+
+The dashboard allows a quarter of each length, counted in UTF-16 units: 64 for a code, and 16,384 for a destination once it is percent-encoded. A unit takes at most 3 bytes, so the API accepts whatever the dashboard does.
+
 ## Configuration
 
 The compose file sets `DATABASE_URL` and passes every other variable in `.env` to Lynx. `docker compose up -d` applies a change. Without Docker, Lynx reads environment variables, and a `.env` file in its working directory if there is one. An empty variable counts as unset. Lynx does not start with a value it cannot use, and names the variable.
@@ -155,7 +168,6 @@ The compose file sets `DATABASE_URL` and passes every other variable in `.env` t
 | `REDIRECT_BASE_URL` | from `REDIRECT_ADDR`, such as `http://localhost:3000` | Public origin of short links, for the dashboard and the API |
 | `REDIRECT_SCHEME` | `https` on port 443, else `http` | Scheme of short links when `REDIRECT_BASE_URL` is not set |
 | `REDIRECT_STATUS_CODE` | `308` | `301`, `302`, `303`, `307` or `308` |
-| `SHORT_CODE_MAX_LENGTH` | `50` | Longest code in bytes, at most 256 |
 | `LYNX_SERVER_SECRET` | random at each start | Key that signs page cursors. Without a fixed value, a cursor from before a restart is refused. Use at least 32 random characters |
 | `AUTH_MODE` | `none` | `none`, `oauth` or `cloudflare` |
 | `DISABLE_AUTH` | `false` | `true` forces `AUTH_MODE=none` |

@@ -8,15 +8,16 @@ Every endpoint except `/api/health` and `/api/auth/mode` needs the credential of
 
 The API sends no CORS headers, so only pages from its own origin, such as the dashboard, can call it from a browser. Other clients are not restricted.
 
-Requests and responses are JSON, and times are Unix seconds. An error has the form `{"error": "<message>"}`, except that a body Lynx cannot decode is refused with a message in plain text.
+Requests and responses are JSON, and times are Unix seconds. An error has the form `{"error": "<message>"}`.
 
 | Status | Meaning |
 |---|---|
-| 400 | A malformed code, destination, search or cursor |
+| 400 | A malformed code, destination, search or cursor, one that is too long, or a body not declared as `application/json` |
 | 401 | A missing or invalid credential |
 | 403 | The caller lacks permission |
 | 404 | No such link |
 | 409 | The requested code is taken |
+| 413 | The body is larger than 2 MiB |
 
 `{code}` in a path is the short code in base64url without padding, because a code may contain any character. For `gh` it is `Z2g`.
 
@@ -26,9 +27,9 @@ Lists return pages, newest first, as `urls` (`items` for a search), with `has_mo
 
 | Method and path | Effect |
 |---|---|
-| `POST /api/urls` | Creates a link to `url` and returns 201. `custom_code` is optional; without it Lynx draws a random code of three or more characters |
-| `GET /api/urls` | Lists links. `limit` defaults to 50 |
-| `GET /api/urls/search` | Lists links that match every given condition. `limit` is 1 to 200 and defaults to 50 |
+| `POST /api/urls` | Creates a link to `url` and returns 201. `custom_code` is optional; without it Lynx draws a random code of three or more characters. Space around it does not count |
+| `GET /api/urls` | Lists links. `limit` is 1 to 1000 and defaults to 50 |
+| `GET /api/urls/search` | Lists links that match every given condition. `limit` as above |
 | `GET /api/urls/{code}` | One link |
 | `PATCH /api/urls/{code}` | Changes its `url` |
 | `GET /api/urls/{code}/history` | Earlier destinations, with the time of each change and its author |

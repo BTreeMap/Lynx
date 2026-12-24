@@ -34,7 +34,6 @@ pub struct HealthResponse {
 #[derive(Debug, Deserialize)]
 pub struct AuthModeResponse {
     pub mode: String,
-    pub short_code_max_length: usize,
 }
 
 #[derive(Debug, Deserialize)]

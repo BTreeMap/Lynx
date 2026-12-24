@@ -38,7 +38,6 @@ pub fn config() -> Config {
         pagination: PaginationConfig {
             cursor_hmac_secret: None,
         },
-        short_code_max_length: 50,
         analytics: AnalyticsConfig::default(),
         redirect_status: RedirectMode::default(),
     }

@@ -5,6 +5,9 @@ use sqlx::FromRow;
 /// Bounds keys of link cache: it counts codes, unknown ones too, and anyone can ask for any.
 pub const MAX_SHORT_CODE_BYTES: usize = 256;
 
+/// Redirect sends it as header, and Cloudflare takes 128 KB of those.
+pub const MAX_DESTINATION_BYTES: usize = 64 << 10;
+
 /// Header holds visible ASCII and tab only. `None`: anything else.
 pub fn location_header(destination: &str) -> Option<HeaderValue> {
     HeaderValue::from_str(destination).ok()
