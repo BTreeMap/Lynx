@@ -48,7 +48,7 @@ httparse = "1"
 httpdate = "1"
 percent-encoding = "2"
 
-mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2" }
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.3" }
 
 rust-embed = "8"
 mime_guess = "2"
