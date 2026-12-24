@@ -8,10 +8,14 @@ import { CopyButton } from '#kit/Copy.tsx';
 import { Made } from '#kit/Made.tsx';
 import { More } from '#kit/More.tsx';
 import { Note } from '#kit/Note.tsx';
+import { SearchField } from '#kit/SearchField.tsx';
 import type { Pages } from '#kit/pages.ts';
 import { Unroll } from '#kit/Unroll.tsx';
 import { useAnswer, useKept } from '#kit/useAnswer.ts';
+import { Whose } from '#kit/Whose.tsx';
+import { authMode, currentUser } from '../auth/model';
 import { lynx } from '../face';
+import { useAuth } from '../hooks/useAuth';
 import { links, moreLinks } from '../sources';
 import type { ShortenedUrl } from '../types';
 import { buildShortLink, withoutHttps } from '../utils/url';
@@ -22,7 +26,6 @@ import { FilterChips } from './urls/FilterChips';
 import { isFiltered, NO_FILTERS, readFilters, writeFilters, type Filters } from './urls/filters';
 import { LinkRow } from './urls/LinkRow';
 import { LinkTile } from './urls/LinkTile';
-import { SearchField } from './urls/SearchField';
 
 export const Dashboard = () => {
     const [params, setParams] = useSearchParams();
@@ -84,27 +87,38 @@ interface LinksProps {
 
 const Links = ({ list, isAsking, error: unread, filters, onFilter }: LinksProps) => {
     const { search: address } = useLocation();
+    const { state } = useAuth();
+    const user = currentUser(state);
     const exporting = useLinkExport();
     const [searching, setSearching] = useState(false);
     const [filtering, setFiltering] = useState(false);
 
     // Address holds search and filters. Closing one clears it.
     const searchOpen = searching || filters.q !== '';
-    const filtersOpen = filtering || isFiltered({ ...filters, q: '' });
+    const filtersOpen = filtering || isFiltered({ ...filters, q: '', by: undefined });
     const toggleSearch = () => {
         setSearching(!searchOpen);
         if (filters.q) onFilter({ ...filters, q: '' });
     };
     const toggleFilters = () => {
         setFiltering(!filtersOpen);
-        if (filtersOpen) onFilter({ ...NO_FILTERS, q: filters.q });
+        if (filtersOpen) onFilter({ ...NO_FILTERS, q: filters.q, by: filters.by });
     };
     const error = unread ?? exporting.error;
 
     return (
         <section className="group">
             <div className="line">
-                <h2 className="grow">Links</h2>
+                <h2>Links</h2>
+                {user?.user_id && (
+                    <Whose
+                        me={user.user_id}
+                        everyone={user.is_admin && authMode(state) !== 'none'}
+                        by={filters.by}
+                        onChange={(by) => onFilter({ ...filters, by })}
+                    />
+                )}
+                <span className="grow" />
                 <span className="ends">
                     <Toggle label="Search" icon={Search} on={searchOpen} onClick={toggleSearch} />
                     <Toggle label="Filter" icon={SlidersHorizontal} on={filtersOpen} onClick={toggleFilters} />

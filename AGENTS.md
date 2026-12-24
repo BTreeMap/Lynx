@@ -96,7 +96,8 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Look and small controls = `frontend/src/kit/`, same files as in Serval, Eider and Nuthatch (its tests differ: vitest here). Read its `README.md` before any screen work. Change there = same change in all four. App's own CSS (`src/index.css`) stays tiny: new class only when kit has none. No Tailwind, no web font, no chart library, no second icon set. Import through `#kit/` (`imports` in `package.json`).
 - History mark = `Patches` from whole destination URL: same destination, same mark. Editor shows on it, and by `UserId` after date, only when someone else. Restore shows only where destination differs from live one.
 - Light and dark follow device. No switch.
-- Search and filters live in address (`filters.ts`), so Back, reload and bookmark keep them. Link page gets that address in router state for its back arrow.
+- New page starts at top (`usePlace`), same page with other filters stays.
+- Search and filters live in address (`filters.ts`), so Back, reload and bookmark keep them. Admin starts with everyone's links and narrows by `Whose` (kit) beside heading, same as in Serval. Link page gets that address in router state for its back arrow.
 - User shows as email for self, first 8 characters of id for others. Full id always copyable (`UserId`, menus): admin acts on other people's links by it.
 - History entry says who replaced destination. `destinationsOf` turns it into who chose it.
 - Chart asks for hours and counts them by user's own days: server's `day` group is UTC. Aggregate `Unknown` in time group = clicks whose lookup is pending, so today.

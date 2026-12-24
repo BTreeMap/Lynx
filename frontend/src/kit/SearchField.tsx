@@ -1,11 +1,10 @@
-import { useEffect, useRef } from 'react';
-import { Search } from 'lucide-react';
+import { useEffect, useRef } from "react";
+import { Search } from "lucide-react";
 
-/** Pause that ends a word. */
-const PAUSE_MS = 250;
+// ms. Pause that ends a word: one search per pause.
+const PAUSE = 250;
 
-/** One request per pause. */
-export const SearchField = ({ q, onSearch, onClose }: { q: string; onSearch: (q: string) => void; onClose: () => void }) => {
+export function SearchField({ q, onSearch, onClose }: { q: string; onSearch: (q: string) => void; onClose: () => void }) {
     const input = useRef<HTMLInputElement>(null);
     const sent = useRef(q);
     const timer = useRef<number>(undefined);
@@ -20,7 +19,7 @@ export const SearchField = ({ q, onSearch, onClose }: { q: string; onSearch: (q:
 
     const send = () => {
         window.clearTimeout(timer.current);
-        const next = input.current?.value.trim() ?? '';
+        const next = input.current?.value.trim() ?? "";
         if (next === sent.current) return;
         sent.current = next;
         onSearch(next);
@@ -29,8 +28,8 @@ export const SearchField = ({ q, onSearch, onClose }: { q: string; onSearch: (q:
         <form
             role="search"
             className="field"
-            onSubmit={(event) => {
-                event.preventDefault();
+            onSubmit={(e) => {
+                e.preventDefault();
                 send();
             }}
         >
@@ -40,14 +39,14 @@ export const SearchField = ({ q, onSearch, onClose }: { q: string; onSearch: (q:
                 type="search"
                 aria-label="Search"
                 placeholder="Search"
-                autoFocus={q === ''}
+                autoFocus={q === ""}
                 defaultValue={q}
                 onChange={() => {
                     window.clearTimeout(timer.current);
-                    timer.current = window.setTimeout(send, PAUSE_MS);
+                    timer.current = window.setTimeout(send, PAUSE);
                 }}
-                onKeyDown={(event) => event.key === 'Escape' && onClose()}
+                onKeyDown={(e) => e.key === "Escape" && onClose()}
             />
         </form>
     );
-};
+}
