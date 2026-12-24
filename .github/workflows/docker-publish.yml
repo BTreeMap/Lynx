@@ -9,6 +9,11 @@ on:
 
 permissions: {}
 
+# In order of commits: older build that ends last would overwrite latest.
+concurrency:
+  group: docker-publish
+  cancel-in-progress: false
+
 jobs:
   set-env:
     runs-on: ubuntu-24.04

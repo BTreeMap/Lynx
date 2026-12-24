@@ -24,7 +24,36 @@ pub async fn create(
     .await
 }
 
+/// Takes first of `short_codes` that is free, in one statement. `None`: none is.
+/// Scalar subquery, not `EXISTS`: that becomes join, which may look up all codes first.
+pub async fn create_first_free(
+    db: &PgPool,
+    short_codes: &[String],
+    original_url: &str,
+    created_by: Option<&str>,
+) -> Result<Option<ShortenedUrl>> {
+    sqlx::query_as(
+        "INSERT INTO urls (short_code, original_url, created_at, created_by)
+         SELECT short_code, $2, $3, $4
+         FROM UNNEST($1::text[]) WITH ORDINALITY AS drawn (short_code, place)
+         WHERE (SELECT id FROM urls WHERE urls.short_code = drawn.short_code) IS NULL
+         ORDER BY place LIMIT 1
+         ON CONFLICT (short_code) DO NOTHING
+         RETURNING id, short_code, original_url, created_at, created_by, clicks, is_active",
+    )
+    .bind(short_codes)
+    .bind(original_url)
+    .bind(unix_now())
+    .bind(created_by)
+    .fetch_optional(db)
+    .await
+}
+
 pub async fn get(db: &PgPool, short_code: &str) -> Result<Option<ShortenedUrl>> {
+    // PostgreSQL text cannot hold NUL, and refuses question about it
+    if short_code.contains('\0') {
+        return Ok(None);
+    }
     sqlx::query_as(
         "SELECT id, short_code, original_url, created_at, created_by, clicks, is_active
          FROM urls WHERE short_code = $1",
@@ -123,6 +152,13 @@ pub struct Filter {
 
 /// Newest first.
 pub async fn find(db: &PgPool, filter: &Filter, limit: i64) -> Result<Vec<ShortenedUrl>> {
+    let owner = match &filter.owner {
+        Owner::User(id) => id,
+        Owner::Anyone | Owner::Nobody => "",
+    };
+    if owner.contains('\0') || filter.text.as_deref().unwrap_or("").contains('\0') {
+        return Ok(Vec::new());
+    }
     let mut query = QueryBuilder::new(
         "SELECT id, short_code, original_url, created_at, created_by, clicks, is_active
          FROM urls WHERE TRUE",

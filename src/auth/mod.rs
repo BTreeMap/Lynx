@@ -1,5 +1,4 @@
-mod cloudflare;
-mod oauth;
+mod token;
 
 use std::sync::Arc;
 
@@ -8,15 +7,16 @@ use axum::{
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
+    Json,
 };
 use serde_json::Value;
 use thiserror::Error;
 use tracing::warn;
 
+use crate::api::handlers::ErrorResponse;
 use crate::config::{AuthConfig, AuthMode};
 
-use self::cloudflare::CloudflareValidator;
-use self::oauth::OAuthValidator;
+use self::token::TokenValidator;
 
 pub struct AuthService {
     strategy: AuthStrategy,
@@ -24,8 +24,8 @@ pub struct AuthService {
 
 enum AuthStrategy {
     None,
-    OAuth(Arc<OAuthValidator>),
-    Cloudflare(Arc<CloudflareValidator>),
+    OAuth(Arc<TokenValidator>),
+    Cloudflare(Arc<TokenValidator>),
 }
 
 #[derive(Clone, Debug)]
@@ -116,8 +116,7 @@ impl AuthService {
                 let oauth_config = config.oauth.ok_or_else(|| {
                     anyhow::anyhow!("AUTH_MODE=oauth but no OAuth configuration was provided")
                 })?;
-                let validator = OAuthValidator::from_config(&oauth_config).await?;
-                AuthStrategy::OAuth(Arc::new(validator))
+                AuthStrategy::OAuth(TokenValidator::oauth(&oauth_config)?)
             }
             AuthMode::Cloudflare => {
                 let cloudflare_config = config.cloudflare.ok_or_else(|| {
@@ -125,8 +124,7 @@ impl AuthService {
                         "AUTH_MODE=cloudflare but no Cloudflare configuration was provided"
                     )
                 })?;
-                let validator = CloudflareValidator::from_config(&cloudflare_config).await?;
-                AuthStrategy::Cloudflare(Arc::new(validator))
+                AuthStrategy::Cloudflare(TokenValidator::cloudflare(&cloudflare_config)?)
             }
         };
 
@@ -212,7 +210,8 @@ pub async fn auth_middleware(
         }
         Err(err) => {
             warn!(error = %err, "Authentication failed");
-            (err.status(), err.to_string()).into_response()
+            let error = err.to_string();
+            (err.status(), Json(ErrorResponse { error })).into_response()
         }
     }
 }

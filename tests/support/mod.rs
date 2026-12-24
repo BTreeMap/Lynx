@@ -9,8 +9,8 @@ use lynx::analytics::{AnalyticsAggregator, AnalyticsKey, AnalyticsValue};
 use lynx::auth::AuthService;
 use lynx::cache::LinkCache;
 use lynx::config::{
-    AnalyticsConfig, AuthConfig, AuthMode, CacheConfig, Config, DatabaseConfig, FrontendConfig,
-    PaginationConfig, RedirectMode,
+    AnalyticsConfig, AuthConfig, AuthMode, CacheConfig, Config, DatabaseConfig, PaginationConfig,
+    RedirectMode,
 };
 use lynx::db;
 use sqlx::PgPool;
@@ -29,7 +29,6 @@ pub fn config() -> Config {
             oauth: None,
             cloudflare: None,
         },
-        frontend: FrontendConfig { static_dir: None },
         cache: CacheConfig {
             max_entries: 10_000,
             flush_interval_secs: 5,

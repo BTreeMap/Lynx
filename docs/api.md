@@ -6,7 +6,7 @@ The management port (8080) offers a JSON API to create, change and measure links
 
 Every endpoint except `/api/health` and `/api/auth/mode` needs the credential of the configured `AUTH_MODE`. With `oauth`, send the token as `Authorization: Bearer <token>`.
 
-The API allows calls from any origin (`Access-Control-Allow-Origin: *`) and relies on the credential for protection. With `AUTH_MODE=none` there is no credential, so any web page that is open in a browser that can reach the port can call the API.
+The API sends no CORS headers, so only pages from its own origin, such as the dashboard, can call it from a browser. Other clients are not restricted.
 
 Requests and responses are JSON, and times are Unix seconds. An error has the form `{"error": "<message>"}`, except that a body Lynx cannot decode is refused with a message in plain text.
 
@@ -44,7 +44,7 @@ A search needs at least one of these conditions:
 | `created_from`, `created_to` | The time of creation, from inclusive, to exclusive |
 | `created_by` | The creator's id. Only admins can name another user |
 
-A destination may contain visible ASCII only, because the redirect sends it as an HTTP header. Lynx refuses other characters with 400, so the client has to percent-encode them. To restore an earlier destination, send it with `PATCH`, which records the change like any other.
+A destination is an absolute URL with any scheme, such as `https:` or `mailto:`. It may contain visible ASCII only, because the redirect sends it as an HTTP header, so the client has to percent-encode other characters. Lynx refuses anything else with 400. To restore an earlier destination, send it with `PATCH`, which records the change like any other.
 
 A change takes effect before the call returns, so the next redirect that reaches Lynx goes to the new destination.
 

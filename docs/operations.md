@@ -31,9 +31,13 @@ The image contains one static binary and a CA bundle, and runs as uid 1000 with 
 | `oauth` | JWT in `Authorization: Bearer` | Any OpenID Connect provider, such as Keycloak, Auth0 or Okta |
 | `cloudflare` | JWT in `Cf-Access-Jwt-Assertion` | A dashboard behind Cloudflare Access |
 
-Lynx logs the mode at startup. Check this line after a change, because a value that Lynx does not know falls back to `none` with only a warning.
+Lynx logs the mode at startup.
 
-In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set. It uses the RSA keys in this set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256. Lynx fetches the set at startup, and again when its lifetime has passed or when a token names an unknown key. If the first fetch fails, Lynx does not start with `oauth`, whereas with `cloudflare` it starts and tries again on the first request.
+In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set, and refuses a token that lacks one of these claims. Some providers leave the audience out of access tokens; configure them to include the value of `OAUTH_AUDIENCE`. Lynx uses the RSA keys in the set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256.
+
+Lynx fetches the key set at startup and then once an hour, which bounds how long a key stays valid after the provider withdrew it. A token that names an unknown key also causes a fetch, but at most one in 30 seconds. So a new key works after at most that time, and forged tokens cannot flood the provider.
+
+An outage of the provider does not stop Lynx. It keeps the keys it has, tries again every 30 seconds, and starts without any if it has to: redirects need no provider, and sign-in works once the keys are there.
 
 A user is identified by the `sub` claim alone. The dashboard displays the `email` claim of the caller's own token, which Lynx neither stores nor logs.
 
@@ -110,7 +114,7 @@ docker compose exec lynx /lynx analytics prune --retention-days 30 --drop city,r
 
 ## Storage
 
-A change of destination is committed before the API call returns. Clicks and analytics are buffered in memory instead, and written every 5 and 60 seconds by default. On SIGTERM, which `docker stop` sends, or SIGINT, Lynx flushes both buffers before it exits; a hard kill loses what is still in them.
+A change of destination is committed before the API call returns. Clicks and analytics are buffered in memory instead, and written every 5 and 60 seconds by default. On SIGTERM, which `docker stop` sends, or SIGINT, Lynx gives open API requests three seconds to finish and flushes both buffers before it exits; a hard kill loses what is still in them.
 
 Links are never deleted, and every change of destination appends the earlier one to the link's history. Database triggers refuse any deletion of either.
 
@@ -140,7 +144,7 @@ Lynx applies its schema migrations when it starts and records them in the databa
 
 ## Configuration
 
-The compose file sets `DATABASE_URL` and passes every other variable in `.env` to Lynx. `docker compose up -d` applies a change. Without Docker, Lynx reads environment variables, and a `.env` file in its working directory if there is one.
+The compose file sets `DATABASE_URL` and passes every other variable in `.env` to Lynx. `docker compose up -d` applies a change. Without Docker, Lynx reads environment variables, and a `.env` file in its working directory if there is one. An empty variable counts as unset. Lynx does not start with a value it cannot use, and names the variable.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -161,20 +165,18 @@ The compose file sets `DATABASE_URL` and passes every other variable in `.env` t
 | `OAUTH_SCOPES` | `openid profile email` | Scopes that the dashboard requests |
 | `OAUTH_AUDIENCE` | the client id | Expected `aud` claim |
 | `OAUTH_JWKS_URL` | discovered | The provider's key set |
-| `OAUTH_JWKS_CACHE_SECS` | `300` | Lifetime of the key set, at least 60 |
 | `CLOUDFLARE_TEAM_DOMAIN` | required for `cloudflare` | `https://<team>.cloudflareaccess.com` |
 | `CLOUDFLARE_AUDIENCE` | required for `cloudflare` | AUD tag of the Access application |
-| `CLOUDFLARE_CERTS_CACHE_SECS` | `86400` | Lifetime of Cloudflare's key set, at least 3600 |
 | `ANALYTICS_ENABLED` | `false` | Count clicks by hour and location |
 | `ANALYTICS_GEOIP_CITY_DB_PATH` | none | MaxMind City database (`.mmdb`) |
 | `ANALYTICS_GEOIP_ASN_DB_PATH` | none | MaxMind ASN database (`.mmdb`) |
 | `ANALYTICS_TRUSTED_PROXY_MODE` | `none` | `none`, `standard` or `cloudflare` |
 | `ANALYTICS_TRUSTED_PROXIES` | none | CIDR ranges, separated by commas, such as `10.0.0.0/8,172.16.0.0/12` |
-| `ANALYTICS_NUM_TRUSTED_PROXIES` | none | Number of proxies in front of Lynx |
+| `ANALYTICS_NUM_TRUSTED_PROXIES` | none | Addresses to skip at the end of the header: one for each proxy in front of Lynx, except the one that connects to it |
 | `ANALYTICS_IP_ANONYMIZATION` | `false` | Truncate addresses before the lookup |
 | `ANALYTICS_FLUSH_INTERVAL_SECS` | `60` | Interval between writes of analytics |
 | `CACHE_MAX_ENTRIES` | `500000` | Links in the shared cache |
 | `CACHE_FLUSH_INTERVAL_SECS` | `5` | Interval between writes of clicks |
 | `ACTOR_BUFFER_SIZE` | `1000000` | Capacity of the click queue, in messages |
 | `ACTOR_FLUSH_INTERVAL_MS` | `100` | Interval at which cores hand over clicks. The counts in the API trail by up to twice this |
-| `FRONTEND_STATIC_DIR` | none | Serve the dashboard from this directory instead of the embedded one |
+| `RUST_LOG` | `info` | Log filter |

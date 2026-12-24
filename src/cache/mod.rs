@@ -189,20 +189,53 @@ impl LinkCache {
         let changes = self.changes(short_code);
         let before = changes.load(Ordering::Acquire);
         let created = db::links::create(&self.db, short_code, original_url, created_by).await;
-        if matches!(created, Ok(None)) {
-            return created;
-        }
-
-        // Cached "unknown" is refused from here. Other change meanwhile: this row may be old, leave it to next reader.
-        let unchanged = changes.fetch_add(1, Ordering::AcqRel) == before;
-        if let (Ok(Some(link)), true) = (&created, unchanged) {
-            let link = Some(RedirectTarget::from(link));
-            let stamp = before + 1;
-            self.links
-                .insert(short_code.to_owned(), Stamped { stamp, link })
-                .await;
+        match &created {
+            Ok(Some(link)) => self.add(link, before).await,
+            Ok(None) => {}
+            Err(_) => _ = changes.fetch_add(1, Ordering::AcqRel),
         }
         created
+    }
+
+    /// Code is first free one of `short_codes`. `None`: all are taken.
+    pub async fn create_first_free(
+        &self,
+        short_codes: &[String],
+        original_url: &str,
+        created_by: Option<&str>,
+    ) -> sqlx::Result<Option<ShortenedUrl>> {
+        let changes = short_codes.iter().map(|code| self.changes(code));
+        let before: Vec<_> = changes.clone().map(|c| c.load(Ordering::Acquire)).collect();
+        let created =
+            db::links::create_first_free(&self.db, short_codes, original_url, created_by).await;
+        match &created {
+            Ok(Some(link)) => {
+                let chosen = short_codes.iter().position(|code| *code == link.short_code);
+                self.add(link, before[chosen.expect("it is one of them")])
+                    .await;
+            }
+            Ok(None) => {}
+            Err(_) => changes.for_each(|c| _ = c.fetch_add(1, Ordering::AcqRel)),
+        }
+        created
+    }
+
+    /// New link. Cached "unknown" is refused from here. Other change since `before`: this row may be old, leave it to next reader.
+    async fn add(&self, link: &ShortenedUrl, before: u64) {
+        let changes = self.changes(&link.short_code);
+        if changes.fetch_add(1, Ordering::AcqRel) == before {
+            let stamp = before + 1;
+            let target = Some(RedirectTarget::from(link));
+            self.links
+                .insert(
+                    link.short_code.clone(),
+                    Stamped {
+                        stamp,
+                        link: target,
+                    },
+                )
+                .await;
+        }
     }
 
     /// False: no such link.

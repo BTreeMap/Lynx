@@ -34,14 +34,15 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Tables: `urls`, `url_history`, `users`, `visits`. Search uses `pg_trgm` indexes on `urls`.
 - All SQL in `src/db/`, one module per subject, plain functions over pool. Link change goes through `LinkCache` (`src/cache/`), never straight to `db::links`: cache would serve old link. Other reads and writes call `db` directly. CLI = own process, no cache.
 - Destination change = `db::links::update` only; writes old destination to `url_history` first. History only grows. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
-- Destination stored only if `models::location_header` accepts it (visible ASCII, tab): create, update handlers check, answer 400. Redirect cache builds `Location` with same function. `db::links` does not check; old rows may hold raw bytes, redirect answers 500 for them.
+- Destination stored only if `handlers::destination` accepts it: absolute URL, and `models::location_header` can send it (visible ASCII, tab). Create, update handlers check, answer 400. Redirect cache builds `Location` with same function. `db::links` does not check; old rows may hold raw bytes, redirect answers 500 for them.
 - Short code = any string, 1 to `SHORT_CODE_MAX_LENGTH` bytes, never over `models::MAX_SHORT_CODE_BYTES` (config clamps). `LinkCache` answers longer code as unknown before cache and database: cache counts entries, public port picks keys, so key size must stay bounded. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
-- Random code: length 3 up; `build.rs` precomputes table (`required_successes.in`) deciding when collisions mean move to next length.
+- Random code: 3 characters while free ones are found. First one draw, plain insert. Taken = one statement looks up 4 codes of each length, 3 to 6, takes first free. None free = same again, all one character longer, up to `SHORT_CODE_MAX_LENGTH`. `crowded` bit only decides which statement goes first: wrong bit costs time, never longer code. No statistics, nothing to relearn after restart.
 - Clicks buffered in memory, flushed every `CACHE_FLUSH_INTERVAL_SECS`; analytics every `ANALYTICS_FLUSH_INTERVAL_SECS`. SIGTERM/SIGINT flushes both before exit (`run_server`). Keep shutdown exact: external harness asserts click totals survive restart.
+- Input: take all that standard allows, and some drift: longer, padded, other case. Refuse only what no honest client sends, such as NUL, which PostgreSQL text cannot hold: 4xx, never 500, and honest requests pay nothing for check. Output: exactly as standard says.
 
 ## 2. Management port trusts only verified identity
 
-- `AuthService::authenticate` → `AuthClaims`. `oauth`: Bearer JWT, checked against JWKS, issuer, audience. `cloudflare`: `Cf-Access-Jwt-Assertion`, checked against team certs, audience. `none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`.
+- `AuthService::authenticate` → `AuthClaims`. `oauth`: Bearer JWT. `cloudflare`: `Cf-Access-Jwt-Assertion`. Both: one `TokenValidator` (`auth/token.rs`): signature, `iss`, `aud`, `exp`, all required, since `jsonwebtoken` alone lets missing claim pass. Key set: renewed in background, old keys stay if that fails, unknown key id = at most one fetch in 30 s, in task that client cannot cancel. Provider outage never stops start, never makes known key wait. `none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`.
 - `AUTH_MODE=none` for tests and trials only. Never weaken a check to make a test pass.
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
 - Admin = claim (`is_admin`, `roles`, `role`) or `users.promoted_at` set (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin (`visible_owner`).
@@ -77,7 +78,7 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 - Binary uses mimalloc on every target (`main.rs`), Microsoft's own bindings pinned to a release tag: musl malloc holds one global lock, and all shipped artifacts share one allocator. Tests and benches link the library, so they keep system allocator.
 - Dependencies latest stable, no unused crate or feature. Test-only crate goes in `[dev-dependencies]`, never behind optional feature.
 - Current time = `clock::unix_now()`; no other clock reading code. Official actions pinned to `v{major}`. TypeScript follows what `typescript-eslint` accepts.
-- Config = env vars only (`config/mod.rs`). New var: table in `docs/operations.md`, same commit.
+- Config = env vars only (`config/mod.rs`), read with `setting`, `choice`, `switch`: value that does not parse stops start, never falls back to default. New var: table in `docs/operations.md`, same commit.
 - Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
 
 ## 5. Dashboard state lives in types

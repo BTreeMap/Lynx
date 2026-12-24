@@ -15,22 +15,21 @@ export const buildShortLink = (code: string, candidateBase?: string | null): str
     }
 
     try {
-        return new URL(code, ensureTrailingSlash(base)).toString();
+        // Not `new URL(code, base)`: `a?b` would lose its end, `//host` would leave site.
+        const path = encodeURI(code).replace(/[?#]/g, encodeURIComponent);
+        return ensureTrailingSlash(new URL(base).toString()) + path;
     } catch (error) {
         console.warn('Failed to construct short link', { base, code, error });
         return null;
     }
 };
 
-/** Unparseable: server refuses it. */
+/** Host alone, `example.com/x`, gets `https://`. What does not parse goes as it is: server says why. */
 export const normalizeOriginalUrl = (value: string): string => {
     const trimmed = value.trim();
-    if (!trimmed) {
-        return trimmed;
-    }
-
+    const host = /^[^/:@\s]*\.[^/:@\s]*(\/|:\d|$)/.test(trimmed);
     try {
-        return new URL(trimmed).toString();
+        return new URL(host ? `https://${trimmed}` : trimmed).toString();
     } catch {
         return trimmed;
     }

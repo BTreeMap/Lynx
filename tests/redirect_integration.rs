@@ -167,6 +167,8 @@ async fn an_unknown_code_is_not_found_and_stays_uncounted(db: PgPool) {
 
     assert_eq!(status(&response), "HTTP/1.1 404 Not Found");
     assert_eq!(body(&response), "There is no link at this address.");
+    let nul = harness.get("/a%00b").await;
+    assert_eq!(status(&nul), "HTTP/1.1 404 Not Found");
 }
 
 #[sqlx::test]

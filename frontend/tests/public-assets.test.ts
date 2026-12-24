@@ -56,7 +56,7 @@ describe('index.html', () => {
         ['ICO fallback', /rel="icon"[^>]*href="\/favicon\.ico"/],
         ['SVG icon', /rel="icon"[^>]*href="\/favicon\.svg"[^>]*type="image\/svg\+xml"/],
         ['Apple touch icon', /rel="apple-touch-icon"[^>]*href="\/apple-touch-icon\.png"/],
-        ['web manifest', /rel="manifest"[^>]*href="\/manifest\.json"/],
+        ['web manifest', /rel="manifest"[^>]*href="\/manifest\.webmanifest"/],
     ])('declares the %s', (_label, pattern) => {
         expect(indexHtml()).toMatch(pattern);
     });

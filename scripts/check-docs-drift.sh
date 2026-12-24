@@ -44,7 +44,7 @@ for src in "${ENV_SOURCES[@]}"; do
   if [[ ! -f "$src" ]]; then continue; fi
   while IFS= read -r var; do
     KNOWN_VARS+=("$var")
-  done < <(grep -oP '(std::env::var|listen::from_env)\(\s*"\K[^"]+(?=")' "$src")
+  done < <(grep -oP '(env::var|from_env|setting|choice|switch)(::<\w+>)?\(\s*"\K[^"]+(?=")' "$src")
 done
 
 UNIQUE_VARS=($(printf '%s\n' "${KNOWN_VARS[@]}" | sort -u))

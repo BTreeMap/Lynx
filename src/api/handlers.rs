@@ -6,9 +6,11 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use rand::distr::{Alphanumeric, Distribution};
+use reqwest::Url;
 
 use crate::api::code_param::decode_code_path_param;
 use crate::api::finish::finish;
@@ -25,6 +27,8 @@ pub struct AppState {
     pub db: PgPool,
     pub links: Arc<LinkCache>,
     pub config: Arc<Config>,
+    /// Shortest codes were mostly taken at last look. Decides speed of next link, not its length.
+    pub crowded: AtomicBool,
 }
 
 use crate::cursor::{create_cursor, verify_cursor, CursorData};
@@ -131,11 +135,11 @@ async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
 }
 
 const MIN_SHORT_CODE_LENGTH: usize = 3;
-const MIN_PROBES_BEFORE_ESCALATION: usize = 5;
-const MAX_PROBES_PER_LENGTH: usize = 64;
-/// From `build.rs`: fewest free codes after each attempt, else move to next length.
-const REQUIRED_SUCCESSES: [u8; MAX_PROBES_PER_LENGTH] =
-    include!(concat!(env!("OUT_DIR"), "/required_successes.in"));
+/// Drawn at once, shortest first, this many of each length.
+const CODES_PER_LENGTH: usize = 4;
+const CODES: usize = 4 * CODES_PER_LENGTH;
+/// Looks at longest length before giving up.
+const LAST_LOOKS: usize = 4;
 
 fn random_code(length: usize) -> String {
     let mut rng = rand::rng();
@@ -148,51 +152,62 @@ fn validated_short_code_max_length(max_length: usize) -> usize {
     max_length.max(MIN_SHORT_CODE_LENGTH)
 }
 
-fn no_such_link() -> ApiError {
+pub(super) fn no_such_link() -> ApiError {
     ApiError::NotFound("Lynx has no link with this short code.".to_string())
 }
 
-/// Redirect server could not send it as `Location`.
-fn require_servable(destination: &str) -> Result<(), ApiError> {
-    match location_header(destination) {
-        Some(_) => Ok(()),
-        None => Err(ApiError::BadRequest(
+/// What browser can follow, wherever short link is opened.
+fn destination(text: &str) -> Result<&str, ApiError> {
+    let destination = text.trim();
+    if destination.is_empty() {
+        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
+    }
+    if location_header(destination).is_none() {
+        return Err(ApiError::BadRequest(
             "A destination can have only visible ASCII characters. Percent-encode the rest."
                 .to_string(),
-        )),
+        ));
     }
+    // `example.com:80` parses: scheme with dot, then no slash.
+    let absolute = Url::parse(destination)
+        .is_ok_and(|url| !(url.cannot_be_a_base() && url.scheme().contains('.')));
+    if !absolute {
+        return Err(ApiError::BadRequest(
+            "Enter the whole destination, starting with https://.".to_string(),
+        ));
+    }
+    Ok(destination)
 }
 
-/// `None`: every code it tried was taken.
+/// `None`: every code it drew was taken.
 async fn create_with_random_code(
-    links: &LinkCache,
+    state: &AppState,
     original_url: &str,
     created_by: Option<&str>,
     max_length: usize,
 ) -> sqlx::Result<Option<ShortenedUrl>> {
-    for length in MIN_SHORT_CODE_LENGTH..=max_length {
-        let mut attempts = 0usize;
-        let mut failures = 0usize;
-
-        while attempts < MAX_PROBES_PER_LENGTH {
-            let candidate = random_code(length);
-            attempts += 1;
-
-            let created = links.create(&candidate, original_url, created_by).await?;
-            if created.is_some() {
-                return Ok(created);
-            }
-            failures += 1;
-            if attempts >= MIN_PROBES_BEFORE_ESCALATION {
-                let successes = attempts - failures;
-                let required = REQUIRED_SUCCESSES[attempts - 1];
-                if required == u8::MAX || successes < required as usize {
-                    break;
-                }
-            }
+    let links = &state.links;
+    // Cheapest while most codes are free.
+    if !state.crowded.load(Ordering::Relaxed) {
+        let code = random_code(MIN_SHORT_CODE_LENGTH);
+        let created = links.create(&code, original_url, created_by).await?;
+        if created.is_some() {
+            return Ok(created);
         }
     }
-
+    // Nothing free, or another request took it first: go on one character longer.
+    for longer in 0..max_length - MIN_SHORT_CODE_LENGTH + LAST_LOOKS {
+        let codes: Vec<_> = (0..CODES)
+            .map(|n| MIN_SHORT_CODE_LENGTH + longer + n / CODES_PER_LENGTH)
+            .map(|length| random_code(length.min(max_length)))
+            .collect();
+        let created = links.create_first_free(&codes, original_url, created_by);
+        if let Some(created) = created.await? {
+            let crowded = longer > 0 || created.short_code != codes[0];
+            state.crowded.store(crowded, Ordering::Relaxed);
+            return Ok(Some(created));
+        }
+    }
     Ok(None)
 }
 
@@ -206,10 +221,7 @@ pub async fn create_url(
     let CreateUrlRequest { url, custom_code } = payload;
     let max_short_code_length = validated_short_code_max_length(state.config.short_code_max_length);
 
-    if url.is_empty() {
-        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
-    }
-    require_servable(&url)?;
+    let url = destination(&url)?.to_owned();
 
     let created_by = claims.as_ref().and_then(|c| c.user_id());
 
@@ -220,6 +232,11 @@ pub async fn create_url(
                 max_short_code_length
             )));
         }
+        if custom.contains('\0') {
+            return Err(ApiError::BadRequest(
+                "A short code cannot contain a NUL character.".to_string(),
+            ));
+        }
 
         let links = Arc::clone(&state.links);
         finish(async move { links.create(&custom, &url, created_by.as_deref()).await })
@@ -229,17 +246,14 @@ pub async fn create_url(
             })?
             .ok_or_else(|| ApiError::Conflict("This short code is taken.".to_string()))?
     } else {
-        create_with_random_code(
-            &state.links,
-            &url,
-            created_by.as_deref(),
-            max_short_code_length,
-        )
+        let state = Arc::clone(&state);
+        finish(async move {
+            create_with_random_code(&state, &url, created_by.as_deref(), max_short_code_length)
+                .await
+        })
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
-        .ok_or_else(|| {
-            ApiError::Internal("Failed to create URL: Failed to generate unique short code".into())
-        })?
+        .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?
     };
 
     Ok((
@@ -358,11 +372,7 @@ pub async fn update_url(
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
-    let new_url = payload.url.trim();
-    if new_url.is_empty() {
-        return Err(ApiError::BadRequest("Enter a destination.".to_string()));
-    }
-    require_servable(new_url)?;
+    let new_url = destination(&payload.url)?;
 
     authorize_url_mutation(&state.db, &state.links, &claims, &code).await?;
 

@@ -1,9 +1,10 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use sqlx::PgPool;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 use tracing::info;
 
 use lynx::auth::AuthService;
@@ -53,7 +54,8 @@ enum AdminCommands {
     Promote {
         /// User ID (sub claim from JWT)
         user_id: String,
-        /// Authentication method (oauth, cloudflare)
+        /// Authentication method
+        #[arg(value_parser = ["oauth", "cloudflare"])]
         auth_method: String,
     },
     /// Demote a user from admin
@@ -226,13 +228,9 @@ async fn handle_patch_command(command: PatchCommands) -> Result<()> {
             user_id,
             short_code,
         } => {
-            let url = db::links::get(&db, &short_code).await?;
-            if url.is_none() {
-                println!("✗ Short code '{}' not found", short_code);
-                return Ok(());
-            }
-
-            let url = url.unwrap();
+            let Some(url) = db::links::get(&db, &short_code).await? else {
+                bail!("Short code '{short_code}' not found");
+            };
             println!("Current created_by: {:?}", url.created_by);
 
             let updated = db::links::give(&db, &short_code, &user_id).await?;
@@ -275,12 +273,10 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
     match command {
         UserCommands::List { limit, page } => {
             if page < 1 {
-                println!("✗ Page number must be >= 1");
-                return Ok(());
+                bail!("Page number must be >= 1");
             }
             if limit < 1 {
-                println!("✗ Limit must be >= 1");
-                return Ok(());
+                bail!("Limit must be >= 1");
             }
 
             let offset = (page - 1) * limit;
@@ -334,12 +330,10 @@ async fn handle_user_command(command: UserCommands) -> Result<()> {
             page,
         } => {
             if page < 1 {
-                println!("✗ Page number must be >= 1");
-                return Ok(());
+                bail!("Page number must be >= 1");
             }
             if limit < 1 {
-                println!("✗ Limit must be >= 1");
-                return Ok(());
+                bail!("Limit must be >= 1");
             }
 
             let offset = (page - 1) * limit;
@@ -436,6 +430,9 @@ async fn handle_analytics_command(command: AnalyticsCommands) -> Result<()> {
 
     Ok(())
 }
+
+/// Docker kills after 10 seconds: rest is for saving.
+const API_GRACE: Duration = Duration::from_secs(3);
 
 async fn run_server() -> Result<()> {
     let config = Arc::new(Config::from_env()?);
@@ -571,12 +568,6 @@ async fn run_server() -> Result<()> {
     let redirect_status: axum::http::StatusCode = config.redirect_status.into();
     info!("🔀 Redirect status code: {}", redirect_status.as_u16());
 
-    if let Some(ref static_dir) = config.frontend.static_dir {
-        info!("🎨 Serving frontend from directory: {}", static_dir);
-    } else {
-        info!("🎨 Serving embedded frontend");
-    }
-
     let api_addr = config.api_addr;
     let api_listener = tokio::net::TcpListener::bind(api_addr)
         .await
@@ -594,7 +585,7 @@ async fn run_server() -> Result<()> {
         .with_context(|| format!("Redirect server cannot listen on {redirect_addr}"))?;
     info!("🚀 Redirect server listening on http://{}", redirect_addr);
 
-    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
     tokio::spawn(async move {
         use tokio::signal::unix::{signal, SignalKind};
@@ -613,12 +604,14 @@ async fn run_server() -> Result<()> {
             }
         }
 
-        let _ = shutdown_tx.send(());
+        let _ = shutdown_tx.send(true);
     });
+    let stopping = |mut stop: tokio::sync::watch::Receiver<bool>| async move {
+        let _ = stop.wait_for(|stop| *stop).await;
+    };
 
-    let api_server = axum::serve(api_listener, api_router).with_graceful_shutdown(async {
-        let _ = shutdown_rx.await;
-    });
+    let api_server =
+        axum::serve(api_listener, api_router).with_graceful_shutdown(stopping(shutdown_rx.clone()));
 
     let redirect_server = lynx::redirect::RedirectServer::start(
         redirect_listener,
@@ -628,12 +621,16 @@ async fn run_server() -> Result<()> {
             analytics: analytics_aggregator
                 .as_ref()
                 .map(|aggregator| (config.analytics.clone(), Arc::clone(aggregator))),
-            flush_interval: std::time::Duration::from_millis(config.cache.actor_flush_interval_ms),
+            flush_interval: Duration::from_millis(config.cache.actor_flush_interval_ms),
             cores: std::thread::available_parallelism().map_or(1, usize::from),
         },
     )?;
 
-    let result = api_server.await;
+    // Request that never ends must not keep clicks from being saved.
+    let result = tokio::select! {
+        result = api_server => result,
+        () = async { stopping(shutdown_rx).await; tokio::time::sleep(API_GRACE).await } => Ok(()),
+    };
     redirect_server.shutdown().await;
 
     info!("Flushing cached data before shutdown...");
@@ -656,9 +653,7 @@ async fn run_server() -> Result<()> {
 fn format_time(seconds: i64) -> String {
     // httpdate covers 1970 to 9999.
     if (0..253_402_300_800).contains(&seconds) {
-        httpdate::fmt_http_date(
-            std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds as u64),
-        )
+        httpdate::fmt_http_date(std::time::UNIX_EPOCH + Duration::from_secs(seconds as u64))
     } else {
         seconds.to_string()
     }
