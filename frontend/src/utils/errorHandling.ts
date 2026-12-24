@@ -8,6 +8,6 @@ export const statusOf = (err: unknown): number | undefined => (err as ApiErrorSh
 /** Server's reason, if it gave one. `failure`: what did not happen, when it has none. */
 export const extractErrorMessage = (err: unknown, failure: string): string => {
     const { response } = err as ApiErrorShape;
-    if (!response) return 'Lynx did not respond.';
+    if (!response) return 'No response';
     return (statusOf(err)! < 500 && response.data?.error) || failure;
 };

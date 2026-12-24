@@ -16,7 +16,7 @@ import { clearToken, readToken, writeToken } from '../auth/tokenStore';
 import { AuthContext, type AuthContextValue } from '../contexts/AuthContext';
 import { ME } from '../sources';
 
-const NO_CLIENT = 'OAuth is not configured. Contact the server administrator.';
+const NO_CLIENT = 'OAuth is not configured';
 
 /** Reducer says which transitions exist, this says when a request goes out. */
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {

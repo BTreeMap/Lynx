@@ -21,7 +21,7 @@ export const Login = () => {
                 <Button kind="main" onClick={() => window.location.reload()}>
                     Try again
                 </Button>
-                <Note>Lynx did not respond.</Note>
+                <Note>No response</Note>
             </Gate>
         );
     }
@@ -29,7 +29,7 @@ export const Login = () => {
     const start = () => {
         setPhase({ tag: 'starting' });
         beginOAuthSignIn().catch((cause: unknown) => {
-            const message = cause instanceof Error ? cause.message : 'Sign-in failed.';
+            const message = cause instanceof Error ? cause.message : 'Sign-in failed';
             setPhase({ tag: 'failed', message });
         });
     };

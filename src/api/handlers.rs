@@ -158,7 +158,7 @@ fn random_code(length: usize) -> String {
 }
 
 pub(super) fn no_such_link() -> ApiError {
-    ApiError::NotFound("There is no link with this short code.".to_string())
+    ApiError::NotFound("This link does not exist.".to_string())
 }
 
 fn fits(text: &str, what: &str, most: usize) -> Result<(), ApiError> {
@@ -178,17 +178,13 @@ fn destination(text: &str) -> Result<&str, ApiError> {
     }
     fits(destination, "destination", MAX_DESTINATION_BYTES)?;
     if location_header(destination).is_none() {
-        return Err(ApiError::BadRequest(
-            "A destination takes only ASCII. Percent-encode the rest.".to_string(),
-        ));
+        return Err(ApiError::BadRequest("Not percent-encoded.".to_string()));
     }
     // `example.com:80` parses: scheme with dot, then no slash.
     let absolute = Url::parse(destination)
         .is_ok_and(|url| !(url.cannot_be_a_base() && url.scheme().contains('.')));
     if !absolute {
-        return Err(ApiError::BadRequest(
-            "Enter a full URL, starting with https://.".to_string(),
-        ));
+        return Err(ApiError::BadRequest("Not a valid URL.".to_string()));
     }
     Ok(destination)
 }
@@ -249,13 +245,11 @@ pub async fn create_url(
             .map_err(|e| {
                 // PostgreSQL text cannot hold NUL. It looks anyway, so nothing here does.
                 if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("22021") {
-                    return ApiError::BadRequest(
-                        "A short code cannot contain a NUL character.".to_string(),
-                    );
+                    return ApiError::BadRequest("Contains a NUL character.".to_string());
                 }
                 ApiError::Internal(format!("Failed to create URL with custom code: {}", e))
             })?
-            .ok_or_else(|| ApiError::Conflict("This short code is taken.".to_string()))?
+            .ok_or_else(|| ApiError::Conflict("Already taken.".to_string()))?
     } else {
         let state = Arc::clone(&state);
         finish(async move { create_with_random_code(&state, &url, created_by.as_deref()).await })
@@ -430,9 +424,9 @@ async fn visible_to(db: &PgPool, claims: &Option<AuthClaims>) -> Result<Option<S
         return Ok(None);
     }
     let caller = claims.as_ref().and_then(AuthClaims::user_id);
-    caller.map(Some).ok_or_else(|| {
-        ApiError::Forbidden("Your sign-in does not identify a user. Sign in again.".to_string())
-    })
+    caller
+        .map(Some)
+        .ok_or_else(|| ApiError::Forbidden("Your sign-in has no user ID.".to_string()))
 }
 
 fn position(cursor: &str) -> Result<(i64, i64), ApiError> {

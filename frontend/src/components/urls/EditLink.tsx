@@ -16,7 +16,7 @@ export const EditLink = ({ destination, onSave, onClose }: { destination: string
                 event.preventDefault();
                 if (draft.trim() === destination) return onClose();
                 void run(async () => {
-                    const problem = tooLong('The destination', normalizeOriginalUrl(draft), SIZE.link);
+                    const problem = tooLong(normalizeOriginalUrl(draft), SIZE.link);
                     if (problem) throw new Error(problem);
                     await onSave(draft);
                     onClose();

@@ -92,7 +92,7 @@ const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUr
                 {question}
             </section>
             {editing && (
-                <Edit answer={answer} onSave={(next) => lead(next, 'Could not save.')} onClose={() => edit(false)} />
+                <Edit answer={answer} onSave={(next) => lead(next, 'Could not save')} onClose={() => edit(false)} />
             )}
             {url.clicks > 0 ? (
                 <>
@@ -111,7 +111,7 @@ const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUr
                     {history.value && (
                         <History
                             destinations={destinationsOf(url, history.value)}
-                            onRestore={(previous) => lead(previous, 'Could not restore.')}
+                            onRestore={(previous) => lead(previous, 'Could not restore')}
                         />
                     )}
                 </Unroll>

@@ -75,7 +75,7 @@ The message stands where the person already looks, and nothing moves. Four place
 
 - **It never blocks.** The first key, click, tap or paste brings the input back, and that key counts. A finger that only scrolls does not. So the timer is for someone who reads.
 - **As long as reading takes.** `useBrief` gives 0.75 s to notice and then 17 characters a second, the speed subtitles allow adults, and never less than 2 s.
-- **Two lines on a phone.** That is about 60 characters. Leave out what the screen shows: the button to try again stands beside the message.
+- **One line on a phone.** That is 24 characters in the narrowest row. The place shows what failed and the button shows what to do next, so the message gives only the cause: "Already taken", "No response", "Could not save". Never a status code or the name of an exception: they help only who can open the developer tools, and are there. It is a phrase without a full stop, and sentences from a server lose theirs (`alone`). A longer one, which is rare, gets a second line.
 - **An input stays solid under it.** Only its text turns transparent. iOS hides the caret of an input that is itself see-through.
 
 `useAction` holds the message of one action, so each row has its own. Throw `Invalid` to name the field whose value was turned down, and call `clear` when someone types. What does not exist is an answer and no failure: its source gives `null`, and the page shows `Empty`.

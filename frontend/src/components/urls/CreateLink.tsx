@@ -23,12 +23,12 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
         if (!destination.trim()) return first.current?.focus();
         const custom_code = code.trim() || undefined;
         void run(async () => {
-            const long = tooLong('The destination', normalizeOriginalUrl(destination), SIZE.link);
+            const long = tooLong(normalizeOriginalUrl(destination), SIZE.link);
             if (long) throw new Error(long);
-            const longCode = tooLong('The short code', custom_code ?? '', SIZE.name);
+            const longCode = tooLong(custom_code ?? '', SIZE.name);
             if (longCode) throw new Invalid('code', longCode);
             const url = await apiClient.createUrl({ url: destination, custom_code }).catch((cause: unknown): never => {
-                const words = extractErrorMessage(cause, 'Could not create.');
+                const words = extractErrorMessage(cause, 'Could not create');
                 throw statusOf(cause) === 409 ? new Invalid('code', words) : new Error(words);
             });
             onCreated(url);

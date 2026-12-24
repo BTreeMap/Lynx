@@ -38,8 +38,8 @@ export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActi
         if (active && !(await confirm(ask))) return;
         void run(async () => {
             const [change, failure] = active
-                ? [apiClient.deactivateUrl(code), 'Could not deactivate.']
-                : [apiClient.reactivateUrl(code), 'Could not reactivate.'];
+                ? [apiClient.deactivateUrl(code), 'Could not deactivate']
+                : [apiClient.reactivateUrl(code), 'Could not reactivate'];
             await change.catch(readable(failure));
             showLink({ ...url, is_active: !active });
         });

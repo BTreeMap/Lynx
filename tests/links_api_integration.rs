@@ -148,7 +148,7 @@ async fn test_create_refuses_a_destination_http_cannot_carry(db: PgPool) {
     for body in bodies {
         let (status, error) = send(&app, "POST", "/api/urls", Some(body)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(error["error"].as_str().unwrap().contains("Percent-encode"));
+        assert!(error["error"].as_str().unwrap().contains("percent-encoded"));
     }
     let (status, _) = send(&app, "GET", &format!("/api/urls/{}", encoded("raw")), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);

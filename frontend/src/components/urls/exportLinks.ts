@@ -61,7 +61,7 @@ export const useLinkExport = (): LinkExport => {
             })
             .catch((cause: unknown) => {
                 if (controller.signal.aborted) return;
-                setError(extractErrorMessage(cause, 'Could not export.'));
+                setError(extractErrorMessage(cause, 'Could not export'));
             })
             .finally(() => {
                 controllerRef.current = null;

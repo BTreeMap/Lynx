@@ -13,6 +13,7 @@ import { decodeShortCodeFromApi } from './utils/url';
 export const readable = (failure: string) => (error: unknown): never => {
     throw new Error(extractErrorMessage(error, failure), { cause: error });
 };
+const unread = readable('Could not load');
 
 // Error passes as it is: refused token means sign in again.
 export const ME: Source<UserInfo> = {
@@ -34,15 +35,15 @@ export const linksPage = async (filters: Filters, cursor: string | null, signal?
 export const links = (filters: Filters): Source<Pages<ShortenedUrl>> => ({
     key: isFiltered(filters) ? `links:${writeFilters(filters)}` : 'links',
     read: async (signal) => {
-        const problem = tooLong('The search', filters.q, SIZE.line);
+        const problem = tooLong(filters.q, SIZE.line);
         if (problem) throw new Error(problem);
-        return linksPage(filters, null, signal).catch(readable('Links could not be loaded'));
+        return linksPage(filters, null, signal).catch(unread);
     },
     join: (before, now) => renew(before, now, byId),
 });
 
 export const moreLinks = async (filters: Filters, next: string): Promise<void> => {
-    const page = await linksPage(filters, next).catch(readable('More links could not be loaded'));
+    const page = await linksPage(filters, next).catch(unread);
     extend(links(filters), (list) => append(list, next, page, byId));
 };
 
@@ -52,7 +53,7 @@ export const link = (code: string): Source<ShortenedUrl | null> => ({
     read: (signal) =>
         apiClient
             .getUrl(code, { signal })
-            .catch((error: unknown) => (statusOf(error) === 404 ? null : readable('This link could not be loaded')(error))),
+            .catch((error: unknown) => (statusOf(error) === 404 ? null : unread(error))),
 });
 
 // On its page and in every list.
@@ -69,7 +70,7 @@ export const historyOf = (code: string): Source<readonly UrlHistoryEntry[]> => (
     read: (signal) =>
         apiClient
             .getUrlHistory(code, { signal })
-            .catch(readable('History could not be loaded')),
+            .catch(unread),
 });
 
 // With its history, together.
@@ -78,7 +79,6 @@ export const showMoved = async (url: ShortenedUrl): Promise<void> => {
     showLink(url);
 };
 
-const noClicks = readable('Clicks could not be loaded');
 const GROUPS = 20;
 
 export const clicks = ({ short_code: code, created_at: created }: ShortenedUrl): Source<AnalyticsAggregateResponse> => ({
@@ -91,17 +91,17 @@ export const clicks = ({ short_code: code, created_at: created }: ShortenedUrl):
                 limit: 1000,
                 signal,
             })
-            .catch(noClicks),
+            .catch(unread),
 });
 
 export const groups = (code: string, by: Dimension | 'latest'): Source<readonly Group[]> => ({
     key: `clicks:${code}:${by}`,
     read: (signal) =>
         by === 'latest'
-            ? apiClient.getAnalytics(code, { limit: GROUPS, signal }).then(({ entries }) => toHours(entries), noClicks)
+            ? apiClient.getAnalytics(code, { limit: GROUPS, signal }).then(({ entries }) => toHours(entries), unread)
             : apiClient
                   .getAnalyticsAggregate(code, { groupBy: by, limit: GROUPS, signal })
-                  .then(({ aggregates, clicks }) => toGroups(aggregates, clicks, by), noClicks),
+                  .then(({ aggregates, clicks }) => toGroups(aggregates, clicks, by), unread),
 });
 
 export const sourcesOf = ({ pathname, search }: { pathname: string; search: string }): readonly Source<unknown>[] => {
