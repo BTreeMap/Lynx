@@ -139,6 +139,8 @@ pub enum Owner {
 
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
+    /// Who asks. `None`: admin.
+    pub visible_to: Option<String>,
     pub owner: Owner,
     /// In code with case, in destination without.
     pub text: Option<String>,
@@ -171,6 +173,9 @@ pub async fn find(db: &PgPool, filter: &Filter, limit: i64) -> Result<Vec<Shorte
             .push(" OR lower(original_url) LIKE lower(")
             .push_bind(&pattern)
             .push("))");
+    }
+    if let Some(id) = &filter.visible_to {
+        query.push(" AND created_by = ").push_bind(id);
     }
     match &filter.owner {
         Owner::Anyone => {}
@@ -435,6 +440,21 @@ mod tests {
                     ..Filter::default()
                 },
                 vec!["none"],
+            ),
+            (
+                Filter {
+                    visible_to: Some("ann".to_owned()),
+                    ..Filter::default()
+                },
+                vec!["ann2", "ann1"],
+            ),
+            (
+                Filter {
+                    visible_to: Some("joe".to_owned()),
+                    owner: ann.clone(),
+                    ..Filter::default()
+                },
+                vec![],
             ),
             (
                 Filter {

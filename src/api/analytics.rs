@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
-    Json,
+    Extension, Json,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -9,7 +9,8 @@ use std::sync::Arc;
 use crate::analytics::{AnalyticsAggregate, AnalyticsAggregator, AnalyticsEntry, AnalyticsGroupBy};
 
 use super::code_param::decode_code_path_param;
-use super::handlers::ApiError;
+use super::handlers::{authorized_link, ApiError};
+use crate::auth::AuthClaims;
 use crate::cache::LinkCache;
 use crate::db::visits::{self, Period};
 
@@ -60,17 +61,14 @@ pub struct AnalyticsAggregateResponse {
 
 pub async fn get_analytics(
     State(state): State<Arc<AnalyticsState>>,
+    Extension(claims): Extension<Option<AuthClaims>>,
     Path(encoded_code): Path<String>,
     Query(params): Query<AnalyticsQueryParams>,
 ) -> Result<Json<AnalyticsResponse>, ApiError> {
     let short_code = decode_code_path_param(&encoded_code)?;
+    let link = authorized_link(&state.db, &state.links, &claims, &short_code).await?;
 
     let limit = params.limit.clamp(1, 1000);
-
-    let clicks = match state.links.get(&short_code).await {
-        Ok(Some(url)) => url.clicks,
-        _ => 0,
-    };
 
     let entries = visits::recent(&state.db, &short_code, params.period(), limit)
         .await
@@ -78,16 +76,18 @@ pub async fn get_analytics(
     Ok(Json(AnalyticsResponse {
         total: entries.len(),
         entries,
-        clicks,
+        clicks: link.clicks,
     }))
 }
 
 pub async fn get_analytics_aggregate(
     State(state): State<Arc<AnalyticsState>>,
+    Extension(claims): Extension<Option<AuthClaims>>,
     Path(encoded_code): Path<String>,
     Query(params): Query<AnalyticsQueryParams>,
 ) -> Result<Json<AnalyticsAggregateResponse>, ApiError> {
     let short_code = decode_code_path_param(&encoded_code)?;
+    let link = authorized_link(&state.db, &state.links, &claims, &short_code).await?;
 
     let limit = params.limit.clamp(1, 1000);
     let group_by = params.group_by.unwrap_or(AnalyticsGroupBy::Country);
@@ -127,14 +127,9 @@ pub async fn get_analytics_aggregate(
         db_aggregates
     };
 
-    let clicks = match state.links.get(&short_code).await {
-        Ok(Some(url)) => url.clicks,
-        _ => 0,
-    };
-
     Ok(Json(AnalyticsAggregateResponse {
         total: combined_aggregates.len(),
         aggregates: combined_aggregates,
-        clicks,
+        clicks: link.clicks,
     }))
 }

@@ -67,8 +67,7 @@ Create a self-hosted Access application for the management port's hostname and c
 | Operation | Permitted to |
 |---|---|
 | List and search | Every user for their own links, admins for all links |
-| Read a link and its clicks by code | Every signed-in user |
-| Change a destination, read its history | The link's creator and admins |
+| Open a link, its clicks and its history, change its destination | The link's creator and admins |
 | Switch a link off or on | Admins |
 
 A user is an admin if the token grants the role (`"is_admin": true`, or `admin` in a `roles` or `role` claim), or if they were promoted with the CLI. A promotion applies to a pair of user id and authentication mode:

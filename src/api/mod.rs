@@ -6,4 +6,4 @@ pub mod routes;
 mod sent;
 pub mod static_files;
 
-pub use routes::create_api_router;
+pub use routes::{create_api_router, signed_in};

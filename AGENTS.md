@@ -45,8 +45,8 @@ Ranked; earlier wins on conflict. Every rule below serves one.
 
 - `AuthService::authenticate` → `AuthClaims`. `oauth`: Bearer JWT. `cloudflare`: `Cf-Access-Jwt-Assertion`. Both: one `TokenValidator` (`auth/token.rs`): signature, `iss`, `aud`, `exp`, all required, since `jsonwebtoken` alone lets missing claim pass. Key set: renewed in background, old keys stay if that fails, unknown key id = at most one fetch in 30 s, in task that client cannot cancel. Provider outage never stops start, never makes known key wait. `none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`.
 - `AUTH_MODE=none` for tests and trials only. Never weaken a check to make a test pass.
-- Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes inside protected router.
-- Admin = claim (`is_admin`, `roles`, `role`) or `users.promoted_at` set (`is_user_admin`). Deactivate, reactivate: admin. Update, history: owner or admin (`authorize_url_mutation`). List, search: own links unless admin (`visible_owner`).
+- Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes into `signed_in`, and into `tests/access.rs`: who may use it.
+- Admin = claim (`is_admin`, `roles`, `role`) or `users.promoted_at` set (`is_user_admin`). Deactivate, reactivate: admin. Rest of one link, clicks too: creator or admin (`authorized_link`, creator first: no query for own link). List, search: `Filter::visible_to` says what caller may see, `created_by` only narrows it.
 - User id = `sub` claim, only identity anywhere. `/user/info` upserts `users`, and gives `email` claim back for display. Email never stored, never logged, never in query: `users` has no column for it.
 - Cursors = payload + HMAC-SHA256 (`cursor.rs`), key from `LYNX_SERVER_SECRET`. Client never builds one.
 - Never log `DATABASE_URL`, tokens, secrets.

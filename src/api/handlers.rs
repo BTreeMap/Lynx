@@ -273,18 +273,15 @@ pub async fn create_url(
 
 pub async fn get_url(
     State(state): State<Arc<AppState>>,
+    Extension(claims): Extension<Option<AuthClaims>>,
     Path(encoded_code): Path<String>,
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-
-    match state.links.get(&code).await {
-        Ok(Some(url)) => Ok(Json(ShortenedUrlResponse::with_base(
-            url,
-            Some(state.config.redirect_base_url.as_str()),
-        ))),
-        Ok(None) => Err(no_such_link()),
-        Err(e) => Err(ApiError::Internal(format!("Failed to get URL: {}", e))),
-    }
+    let url = authorized_link(&state.db, &state.links, &claims, &code).await?;
+    Ok(Json(ShortenedUrlResponse::with_base(
+        url,
+        Some(state.config.redirect_base_url.as_str()),
+    )))
 }
 
 pub async fn deactivate_url(
@@ -339,8 +336,8 @@ pub async fn reactivate_url(
     }
 }
 
-/// Owner or admin. Gives link back: no second fetch.
-async fn authorize_url_mutation(
+/// Creator or admin. Creator first: database is asked only about someone else's link.
+pub(super) async fn authorized_link(
     db: &PgPool,
     links: &LinkCache,
     claims: &Option<AuthClaims>,
@@ -348,27 +345,17 @@ async fn authorize_url_mutation(
 ) -> Result<ShortenedUrl, ApiError> {
     let url = match links.get(code).await {
         Ok(Some(url)) => url,
-        Ok(None) => {
-            return Err(no_such_link());
-        }
-        Err(e) => {
-            return Err(ApiError::Internal(format!("Failed to load URL: {}", e)));
-        }
+        Ok(None) => return Err(no_such_link()),
+        Err(e) => return Err(ApiError::Internal(format!("Failed to load URL: {}", e))),
     };
 
-    if is_user_admin(db, claims).await {
+    let caller = claims.as_ref().and_then(AuthClaims::user_id);
+    let own = caller.is_some() && caller == url.created_by;
+    if own || is_user_admin(db, claims).await {
         return Ok(url);
     }
-
-    let caller = claims.as_ref().and_then(|c| c.user_id());
-    if let (Some(caller), Some(owner)) = (caller.as_deref(), url.created_by.as_deref()) {
-        if caller == owner {
-            return Ok(url);
-        }
-    }
-
     Err(ApiError::Forbidden(
-        "Only an admin or the user who created this link can change it.".to_string(),
+        "Only an admin or the user who created this link can open or change it.".to_string(),
     ))
 }
 
@@ -383,7 +370,7 @@ pub async fn update_url(
 
     let new_url = destination(&payload.url)?;
 
-    authorize_url_mutation(&state.db, &state.links, &claims, &code).await?;
+    authorized_link(&state.db, &state.links, &claims, &code).await?;
 
     let updated_by = claims.as_ref().and_then(|c| c.user_id());
 
@@ -407,7 +394,7 @@ pub async fn get_url_history(
 ) -> Result<Json<Vec<UrlHistoryEntry>>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
-    authorize_url_mutation(&state.db, &state.links, &claims, &code).await?;
+    authorized_link(&state.db, &state.links, &claims, &code).await?;
 
     match db::links::history(&state.db, &code).await {
         Ok(history) => Ok(Json(history)),
@@ -424,7 +411,7 @@ pub async fn list_urls(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<PaginatedUrlsResponse>, ApiError> {
     let filter = Filter {
-        owner: visible_owner(&state.db, &claims, None).await?,
+        visible_to: visible_to(&state.db, &claims).await?,
         after: query.cursor.as_deref().map(position).transpose()?,
         ..Filter::default()
     };
@@ -438,26 +425,15 @@ pub async fn list_urls(
     }))
 }
 
-/// Admin sees anyone's links, others only their own.
-async fn visible_owner(
-    db: &PgPool,
-    claims: &Option<AuthClaims>,
-    created_by: Option<String>,
-) -> Result<Owner, ApiError> {
+/// Admin sees everyone's links (`None`), others only their own.
+async fn visible_to(db: &PgPool, claims: &Option<AuthClaims>) -> Result<Option<String>, ApiError> {
     if is_user_admin(db, claims).await {
-        return Ok(match created_by {
-            None => Owner::Anyone,
-            Some(id) if id == "__null__" => Owner::Nobody,
-            Some(id) => Owner::User(id),
-        });
+        return Ok(None);
     }
-    claims
-        .as_ref()
-        .and_then(AuthClaims::user_id)
-        .map(Owner::User)
-        .ok_or_else(|| {
-            ApiError::Forbidden("Your sign-in names no user. Sign in again.".to_string())
-        })
+    let caller = claims.as_ref().and_then(AuthClaims::user_id);
+    caller.map(Some).ok_or_else(|| {
+        ApiError::Forbidden("Your sign-in names no user. Sign in again.".to_string())
+    })
 }
 
 fn position(cursor: &str) -> Result<(i64, i64), ApiError> {
@@ -591,24 +567,23 @@ mod authorization_tests {
     }
 
     #[sqlx::test]
-    async fn owner_may_mutate_their_url(db: PgPool) {
+    async fn creator_may_open_and_change_their_link(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let result = authorize_url_mutation(&db, &links, &claims("owner-1", false), "authz").await;
+        let result = authorized_link(&db, &links, &claims("owner-1", false), "authz").await;
         assert!(result.is_ok());
     }
 
     #[sqlx::test]
-    async fn admin_may_mutate_any_url(db: PgPool) {
+    async fn admin_may_open_and_change_any_link(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let result =
-            authorize_url_mutation(&db, &links, &claims("someone-else", true), "authz").await;
+        let result = authorized_link(&db, &links, &claims("someone-else", true), "authz").await;
         assert!(result.is_ok());
     }
 
     #[sqlx::test]
     async fn non_owner_non_admin_is_forbidden(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let err = authorize_url_mutation(&db, &links, &claims("intruder", false), "authz")
+        let err = authorized_link(&db, &links, &claims("intruder", false), "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
@@ -617,7 +592,7 @@ mod authorization_tests {
     #[sqlx::test]
     async fn unauthenticated_caller_is_forbidden(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let err = authorize_url_mutation(&db, &links, &None, "authz")
+        let err = authorized_link(&db, &links, &None, "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
@@ -626,34 +601,24 @@ mod authorization_tests {
     #[sqlx::test]
     async fn missing_url_is_not_found(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let err = authorize_url_mutation(&db, &links, &claims("owner-1", false), "ghost")
+        let err = authorized_link(&db, &links, &claims("owner-1", false), "ghost")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::NOT_FOUND);
     }
     #[sqlx::test]
-    async fn only_an_admin_may_ask_for_other_peoples_links(db: PgPool) {
-        let ask = |claims, created_by: Option<&str>| {
-            let (db, created_by) = (db.clone(), created_by.map(str::to_owned));
-            async move { visible_owner(&db, &claims, created_by).await }
-        };
-
-        let own = ask(claims("ann", false), Some("joe")).await.unwrap();
-        assert!(matches!(own, Owner::User(id) if id == "ann"));
-        let other = ask(claims("root", true), Some("joe")).await.unwrap();
-        assert!(matches!(other, Owner::User(id) if id == "joe"));
-        let all = ask(claims("root", true), None).await.unwrap();
-        assert!(matches!(all, Owner::Anyone));
-
+    async fn only_an_admin_sees_other_peoples_links(db: PgPool) {
+        let ann = claims("ann", false);
+        assert_eq!(visible_to(&db, &ann).await.unwrap().as_deref(), Some("ann"));
+        assert_eq!(visible_to(&db, &claims("root", true)).await.unwrap(), None);
         db::users::promote(&db, "ann", "oauth").await.unwrap();
-        let nobody = ask(claims("ann", false), Some("__null__")).await.unwrap();
-        assert!(matches!(nobody, Owner::Nobody));
+        assert_eq!(visible_to(&db, &ann).await.unwrap(), None);
     }
 
     #[sqlx::test]
     async fn a_token_without_an_id_sees_no_links(db: PgPool) {
         let nameless = AuthClaims(Arc::new(json!({ "auth_method": "oauth" })));
-        let refused = visible_owner(&db, &Some(nameless), None).await.unwrap_err();
+        let refused = visible_to(&db, &Some(nameless)).await.unwrap_err();
         assert_eq!(refused.status_code(), StatusCode::FORBIDDEN);
     }
 }
@@ -702,7 +667,12 @@ pub async fn search_urls(
     fits(q, "search", MAX_SEARCH_BYTES)?;
 
     let filter = Filter {
-        owner: visible_owner(&state.db, &claims, query.created_by).await?,
+        visible_to: visible_to(&state.db, &claims).await?,
+        owner: match query.created_by {
+            None => Owner::Anyone,
+            Some(id) if id == "__null__" => Owner::Nobody,
+            Some(id) => Owner::User(id),
+        },
         text: (!q.is_empty()).then(|| q.to_string()),
         created_from: query.created_from,
         created_to: query.created_to,
