@@ -1,5 +1,6 @@
 import { again, amend, extend, settle, type Source } from '#kit/answers.ts';
 import { append, renew, type Pages } from '#kit/pages.ts';
+import { SIZE, tooLong } from '#kit/sizes.ts';
 import { apiClient } from './api';
 import { daysSince } from './components/analytics/days';
 import { toGroups, toHours, type Dimension, type Group } from './components/analytics/dimensions';
@@ -32,8 +33,11 @@ export const linksPage = async (filters: Filters, cursor: string | null, signal?
 
 export const links = (filters: Filters): Source<Pages<ShortenedUrl>> => ({
     key: isFiltered(filters) ? `links:${writeFilters(filters)}` : 'links',
-    read: (signal) =>
-        linksPage(filters, null, signal).catch(readable('Lynx could not load your links. Reload the page to try again.')),
+    read: async (signal) => {
+        const problem = tooLong('The search', filters.q, SIZE.line);
+        if (problem) throw new Error(problem);
+        return linksPage(filters, null, signal).catch(readable('Lynx could not load your links. Reload the page to try again.'));
+    },
     join: (before, now) => renew(before, now, byId),
 });
 
