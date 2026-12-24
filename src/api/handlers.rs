@@ -536,6 +536,72 @@ pub async fn get_auth_mode(State(state): State<Arc<AppState>>) -> Json<AuthModeR
     })
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    /// Absent when there is filter only.
+    #[serde(default)]
+    pub q: String,
+    /// "__null__": links without creator.
+    pub created_by: Option<String>,
+    /// Inclusive.
+    pub created_from: Option<i64>,
+    /// Exclusive.
+    pub created_to: Option<i64>,
+    pub is_active: Option<bool>,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
+    pub cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct SearchResponse {
+    pub items: Vec<ShortenedUrlResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+pub async fn search_urls(
+    State(state): State<Arc<AppState>>,
+    Extension(claims): Extension<Option<AuthClaims>>,
+    Query(query): Query<SearchQuery>,
+) -> Result<Json<SearchResponse>, ApiError> {
+    let q = query.q.trim();
+    let filtered = query.created_by.is_some()
+        || query.created_from.is_some()
+        || query.created_to.is_some()
+        || query.is_active.is_some();
+    if q.is_empty() && !filtered {
+        return Err(ApiError::BadRequest(
+            "Enter a search term or choose a filter.".to_string(),
+        ));
+    }
+
+    fits(q, "search", MAX_SEARCH_BYTES)?;
+
+    let filter = Filter {
+        visible_to: visible_to(&state.db, &claims).await?,
+        owner: match query.created_by {
+            None => Owner::Anyone,
+            Some(id) if id == "__null__" => Owner::Nobody,
+            Some(id) => Owner::User(id),
+        },
+        text: (!q.is_empty()).then(|| q.to_string()),
+        created_from: query.created_from,
+        created_to: query.created_to,
+        active: query.is_active,
+        after: query.cursor.as_deref().map(position).transpose()?,
+    };
+    let (items, next_cursor) = page(&state, &filter, query.limit)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Search failed: {}", e)))?;
+    Ok(Json(SearchResponse {
+        items,
+        has_more: next_cursor.is_some(),
+        next_cursor,
+    }))
+}
+
 #[cfg(test)]
 mod authorization_tests {
     use super::*;
@@ -614,70 +680,4 @@ mod authorization_tests {
         let refused = visible_to(&db, &Some(nameless)).await.unwrap_err();
         assert_eq!(refused.status_code(), StatusCode::FORBIDDEN);
     }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SearchQuery {
-    /// Absent when there is filter only.
-    #[serde(default)]
-    pub q: String,
-    /// "__null__": links without creator.
-    pub created_by: Option<String>,
-    /// Inclusive.
-    pub created_from: Option<i64>,
-    /// Exclusive.
-    pub created_to: Option<i64>,
-    pub is_active: Option<bool>,
-    #[serde(default = "default_limit")]
-    pub limit: i64,
-    pub cursor: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct SearchResponse {
-    pub items: Vec<ShortenedUrlResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-    pub has_more: bool,
-}
-
-pub async fn search_urls(
-    State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
-    Query(query): Query<SearchQuery>,
-) -> Result<Json<SearchResponse>, ApiError> {
-    let q = query.q.trim();
-    let filtered = query.created_by.is_some()
-        || query.created_from.is_some()
-        || query.created_to.is_some()
-        || query.is_active.is_some();
-    if q.is_empty() && !filtered {
-        return Err(ApiError::BadRequest(
-            "Enter a search term or choose a filter.".to_string(),
-        ));
-    }
-
-    fits(q, "search", MAX_SEARCH_BYTES)?;
-
-    let filter = Filter {
-        visible_to: visible_to(&state.db, &claims).await?,
-        owner: match query.created_by {
-            None => Owner::Anyone,
-            Some(id) if id == "__null__" => Owner::Nobody,
-            Some(id) => Owner::User(id),
-        },
-        text: (!q.is_empty()).then(|| q.to_string()),
-        created_from: query.created_from,
-        created_to: query.created_to,
-        active: query.is_active,
-        after: query.cursor.as_deref().map(position).transpose()?,
-    };
-    let (items, next_cursor) = page(&state, &filter, query.limit)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Search failed: {}", e)))?;
-    Ok(Json(SearchResponse {
-        items,
-        has_more: next_cursor.is_some(),
-        next_cursor,
-    }))
 }
