@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { timeFor } from "./useBrief.ts";
 
 export type Copying = "idle" | "busy" | "done" | "failed";
 
@@ -8,13 +9,14 @@ export function useCopy(text: string | (() => Promise<string>), ms = 1500, after
     const timer = useRef<number>(undefined);
     useEffect(() => () => window.clearTimeout(timer.current), []);
 
-    const settle = (result: Copying) => {
+    const settle = (result: "done" | "failed") => {
         window.clearTimeout(timer.current);
         setState(result);
-        timer.current = window.setTimeout(() => {
+        const back = () => {
             setState("idle");
-            after?.();
-        }, ms);
+            if (result === "done") after?.();
+        };
+        timer.current = window.setTimeout(back, result === "done" ? ms : timeFor(""));
     };
     const copy = async () => {
         if (state === "busy") return;

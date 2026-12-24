@@ -7,7 +7,7 @@ It has four layers, and each works without the one above it.
 1. `kit.css` is plain CSS. A page without React can use it, also under a content policy that forbids inline styles.
 2. `tone.ts` turns any string into colours. `words.ts` shortens IDs and dates. `sizes.ts` says how long a text can be.
 3. `answers.ts` keeps what the server said, with its rules in `times.ts` and `pages.ts`. It needs no React.
-4. The `.tsx` files are thin React components over the classes in `kit.css`, and `useAnswer.ts` connects them to the answers. They need React and `lucide-react`, and know no router, no server and no app.
+4. The `.tsx` files are thin React components over the classes in `kit.css`. `useAnswer.ts` connects them to the answers, and `useAction.ts` runs what a button does. They need React and `lucide-react`, and know no router, no server and no app.
 
 ## Principles
 
@@ -16,7 +16,10 @@ It has four layers, and each works without the one above it.
 - **One clear next step.** A screen has one `main` button. Others have a thin ring, and the rest go under `Menu`.
 - **A picture before a word.** Prefer a tile, a chart or an icon to a sentence.
 - **Close means related.** 8 px inside a thing, 16 px between things, 48 px between groups. `.line`, `.group` and `.page` hold these three distances, so a screen needs no margins of its own.
-- **Weight rests in the middle.** `Gate` centres icon, name and button by weight.
+- **One column of words.** On a page, words start at its edge or at `--words` from it, whether a tile, a field's icon or a note's icon stands before them. Two columns a few pixels apart look like a mistake, even to people who cannot say where it is.
+- **Weight rests in the middle.** `Gate` centres icon, name and button by weight. On a centred screen nothing stands beside words: an icon is heavier than it is wide, and pulls them to its side.
+- **What is there stays put.** Nothing moves because something failed: see [What fails](#what-fails).
+- **Say what a person does not know.** A prompt that was closed needs no message: whoever closed it knows, and the button is still there.
 - **Someone is home.** The animal sleeps on locked and empty screens, and wakes when you reach for the button.
 
 ## Colours from a string
@@ -33,7 +36,7 @@ One tone stands behind an icon or a letter (`Tile`). Two make a person (`Avatar`
 
 A value that people use elsewhere (an ID, a hash, an address, a command) stands on a slip of paper: `Slip`. One click copies all of it.
 
-- **It fits where text fits.** It is as high as its line and takes its size from it, so it works in a sentence or a row without rules of its own.
+- **It fits where text fits.** It is as high as its line and takes its size from it, so it works in a sentence or a row without rules of its own. At the start of a `.line` its words stand on the edge, and its paper hangs over.
 - **It shows what tells it apart.** A UUID or a hash shows eight characters. An address or a command shows whole, and is cut at the end where the room ends.
 - **It only copies.** What opens something is a link, and what filters is a chip.
 - **A person's slip has their circle** (`UserId`).
@@ -57,10 +60,32 @@ A page shows at once whatever is known, and nothing on it ever jumps. Two rules 
 
 Before you reach for `Unroll`, see if the height can be known. A chart can draw its axes first. A long list can show its first rows and lead to the rest from the last one. Where one question follows another in the same place, as in tabs or a search, `useKept` leaves the old answer there until the new one is here.
 
+## What fails
+
+The message stands where the person already looks, and nothing moves. Four places, by what can be done next:
+
+| What failed | Where it says so | How long |
+|---|---|---|
+| Something typed, or sending it | Over the input, in a red ring | A moment, the ring until someone types |
+| An action on a row, a page or a section | Over the second line, or over the section's title | A moment |
+| Loading | `Unread`: the animal and **Try again**, which asks again for all that failed on the page | Until it is loaded |
+| Signing in | Under the button of a `Gate`, and the animal shakes its head | Until the next try |
+
+`InPlace` does the first two. The message lies over its children, which keep their room, their focus and what was typed.
+
+- **It never blocks.** The first key, click, tap or paste brings the input back, and that key counts. A finger that only scrolls does not. So the timer is for someone who reads.
+- **As long as reading takes.** `useBrief` gives 0.75 s to notice and then 17 characters a second, the speed subtitles allow adults, and never less than 2 s.
+- **Two lines on a phone.** That is about 60 characters. Leave out what the screen shows: the button to try again stands beside the message.
+- **An input stays solid under it.** Only its text turns transparent. iOS hides the caret of an input that is itself see-through.
+
+`useAction` holds the message of one action, so each row has its own. Throw `Invalid` to name the field whose value was turned down, and call `clear` when someone types. What does not exist is an answer and no failure: its source gives `null`, and the page shows `Empty`.
+
+Advice is no error. It is amber, has an icon, and stays.
+
 ## Using it
 
 Import through `#kit/`, for example `import { Menu } from "#kit/Menu.tsx"`. The `imports` field of `package.json` says where that is. Rules in an app's own CSS always win, because `kit.css` sits in a layer.
 
 ## Changing it
 
-Change it in one app, look at the result in all four, and copy the folder. `diff -r` between two apps must print nothing except their test files.
+Change it in one app, look at the result in all four, and copy the folder. `diff -r` between two apps must print nothing, except that the tests in Lynx import vitest.

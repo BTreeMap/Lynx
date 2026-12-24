@@ -49,6 +49,7 @@ function check(r: Rules): number {
             yield ["failure", redrawn({ ...rest, t: failed }, now)];
         }
         if (s.since) {
+            if (r.isLost(s.t)) yield ["retry", redrawn({ ...s, t: r.change(s.t, now) }, now)];
             yield ["close", { ...s, since: 0, t: r.callOff(s.t) }];
             return;
         }
@@ -68,7 +69,9 @@ function check(r: Rules): number {
         if (fresh) {
             assert.ok(!lacks, "a fresh value has every change");
             assert.ok(t.told > since, "a fresh value was asked for in time");
-        } else if (!failed) {
+        } else if (failed) {
+            assert.ok(r.isLost(t), "a retry asks again for every failure on screen");
+        } else {
             assert.ok(t.live > since, "nobody waits for nothing");
             assert.ok(r.isFresh(r.hear(t, t.live), since), "the answer under way is the one that is wanted");
             assert.ok(r.isFailed(r.fail(t, t.live), since), "and if it fails, the screen says so");
@@ -109,6 +112,7 @@ const broken: Record<string, Partial<Rules>> = {
     "settles a change while an answer is under way": { settle: (t, now) => ({ ...t, told: now }) },
     "calls any value fresh": { isFresh: rules.isKnown },
     "shows a failure from before the screen opened": { isFailed: (t) => t.failed > NONE },
+    "retries nothing": { isLost: () => false },
     "waits for an answer from before the screen opened": { isDue: (t, since) => !rules.isFresh(t, since) && !rules.isFailed(t, since) && t.live === NONE },
 };
 for (const [what, change] of Object.entries(broken)) {

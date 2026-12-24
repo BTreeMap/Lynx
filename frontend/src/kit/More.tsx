@@ -1,27 +1,17 @@
-import { useState } from "react";
 import { Button } from "./Button.tsx";
-import { Note } from "./Note.tsx";
+import { useAction } from "./useAction.ts";
+import { useBrief } from "./useBrief.ts";
 
 // `next` null: no more pages.
 export function More({ next, read }: { next: string | null; read: (next: string) => Promise<void> }) {
-    const [state, setState] = useState<{ next: string; error?: string }>();
+    const { busy, error, run } = useAction();
+    const [failed] = useBrief(error && "Could not load. Try again");
     if (next === null) return null;
-    const { error } = state?.next === next ? state : {};
-    const go = () => {
-        setState({ next });
-        read(next).then(
-            () => setState(undefined),
-            (e: Error) => setState({ next, error: e.message }),
-        );
-    };
     return (
-        <>
-            {error && <Note>{error}</Note>}
-            <div className="line center">
-                <Button busy={state?.next === next && !error} onClick={go}>
-                    Show more
-                </Button>
-            </div>
-        </>
+        <div className="line center">
+            <Button kind={failed ? "danger" : ""} busy={busy} onClick={() => run(() => read(next))}>
+                {failed ?? "Show more"}
+            </Button>
+        </div>
     );
 }

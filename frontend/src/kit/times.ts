@@ -32,3 +32,5 @@ export const isLive = (t: Times) => t.live > NEVER;
 export const isFresh = (t: Times, since: number) => t.told > from(t, since);
 export const isFailed = (t: Times, since: number) => !isFresh(t, since) && t.failed > from(t, since);
 export const isDue = (t: Times, since: number) => !isFresh(t, since) && !isFailed(t, since) && t.live <= from(t, since);
+// Last question failed, whoever asks.
+export const isLost = (t: Times) => t.failed > Math.max(t.told, t.changed);

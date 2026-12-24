@@ -36,6 +36,8 @@
         --inside: 8px;
         --between: 16px;
         --groups: 48px;
+        /* Edge to words: 40 px tile and 14, in field 20 and 20 px icon and 14. One column for all. */
+        --words: 54px;
     }
 
     @media (prefers-color-scheme: dark) {
@@ -133,8 +135,8 @@
             gap: 16px;
             min-height: 36px;
 
-            > .back { margin: 0 -4px 0 -10px; color: var(--ink); }
-            > .app { display: flex; flex: 1; align-items: center; gap: 12px; font-weight: 500; }
+            > .back { margin: 0 -4px 0 -14px; color: var(--ink); } /* arrow's tip on edge */
+            > .app { display: flex; flex: 1; align-items: center; gap: calc(var(--words) - 36px); font-weight: 500; }
         }
         > main { display: flex; flex-direction: column; gap: var(--groups); min-width: 0; }
     }
@@ -143,7 +145,7 @@
     .line.center { justify-content: center; }
     .line.top { align-items: flex-start; }
     .grow { flex: 1; min-width: 0; }
-    .ends { display: flex; margin-right: -8px; } /* icons end on edge, not their boxes */
+    .ends { display: flex; gap: 4px; margin-right: -8px; } /* icons end on edge, not their boxes */
     /* Title keeps own height. */
     h2 ~ .ends { margin-block: -8px; }
     h2 ~ .chip { height: 28px; margin-block: -4px; padding: 0 10px; > select { inset: -8px 0; height: auto; } }
@@ -170,13 +172,18 @@
         &.main { color: var(--on); background: var(--main); box-shadow: none; }
         &.main:is(a, :enabled):hover { background: var(--ink); }
         &.danger { color: var(--bad); }
+        &[aria-expanded="true"] { background: var(--press); }
+        > .lucide-plus { transition: rotate 0.2s var(--ease); }
+        &[aria-expanded="true"] > .lucide-plus { rotate: 45deg; }
 
         &.icon, &.quiet { padding: 0; color: var(--soft); box-shadow: none; }
         &.icon { width: 36px; height: 36px; }
         &.icon.ring { width: 40px; height: 40px; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ring); }
         &.icon > .avatar { width: 32px; height: 32px; }
         &.icon:has(> .avatar) { margin-right: -2px; }
-        &.icon:is(:hover, [aria-expanded="true"], [aria-current], [aria-pressed="true"]) { color: var(--ink); background: var(--press); }
+        /* On without box: icon's box stands out over page's edge. */
+        &.icon:is([aria-expanded="true"], [aria-pressed="true"]) { color: var(--ink); background: none; }
+        &.icon:is(:hover, [aria-current]) { color: var(--ink); background: var(--press); }
         &.quiet { height: 36px; margin: -7px 0; background: none; }
         &.quiet:is(:hover, [aria-current], [aria-pressed="true"]) { color: var(--ink); }
     }
@@ -192,15 +199,15 @@
     .field {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 14px;
         min-height: 44px;
-        padding: 0 14px;
+        padding: 0 20px;
         border-radius: 12px;
 
         > .lucide { color: var(--soft); }
         > input { flex: 1; align-self: stretch; }
         /* Field a page starts from. */
-        &.first { flex-wrap: wrap; min-height: 60px; padding: 10px 10px 10px 18px; border-radius: 16px; }
+        &.first { flex-wrap: wrap; min-height: 60px; padding: 10px 10px 10px 20px; border-radius: 16px; }
     }
     .field, .paper { transition: box-shadow 0.2s var(--ease); }
     .field:focus-within, .paper:has(:is(input, textarea):focus) { box-shadow: 0 0 0 1.5px var(--ink), 0 12px 24px var(--shade); }
@@ -227,6 +234,7 @@
         &:active { box-shadow: inset 0 0 0 1px var(--ring); }
         &::after { content: ""; position: absolute; inset: -2px 0; } /* 24 px to tap */
         .line > & { max-width: 100%; margin-inline: 0; } /* line has own distance */
+        .line > &:first-child { margin-left: -0.45em; } /* words stand on edge, not paper */
         > code { align-self: baseline; overflow: hidden; font: 0.875em/1.6 var(--mono); text-overflow: ellipsis; }
         > .lucide { color: var(--soft); }
         > .avatar { width: 12px; height: 12px; }
@@ -263,6 +271,7 @@
     .menu > .who { display: flex; flex-direction: column; align-items: center; padding: 20px 12px 12px; font-weight: 500; }
     .menu > .who > .cut { max-width: 100%; margin-top: 12px; }
     .menu-root { position: relative; display: flex; }
+    .ends .menu { right: 8px; } /* on page's edge, as icon is */
     .menu-root:has(> .menu) { z-index: 2; }
 
     .dialog {
@@ -398,12 +407,12 @@
     .time {
         position: relative;
         display: flex;
-        gap: 14px;
+        gap: calc(var(--words) - 28px);
 
         &:not(:last-child) { padding-bottom: 14px; }
         > .patches { margin-top: 9px; }
         .ends { margin-top: 5px; }
-        p:nth-child(2) { margin-top: 4px; }
+        .in-place { margin-top: 4px; }
         &:not(:last-child)::before { content: ""; position: absolute; top: 41px; bottom: -5px; left: 13px; width: 2px; border-radius: 1px; background: var(--line); }
     }
 
@@ -420,14 +429,69 @@
     :is(.waited, main > :has(.waited)) ~ * { animation: follow 0.3s 0.16s var(--ease) both; }
     ul { transition: opacity 0.2s; }
     ul[aria-busy="true"] { opacity: 0.45; transition-delay: 0.2s; }
-    .caret { display: block; width: 8px; height: 16px; margin-block: calc((1lh - 16px) / 2); border-radius: 2px; background: var(--edge); animation: wait 0.7s 0.15s ease-in-out infinite alternate both; }
+    .caret { display: block; width: 8px; height: 16px; margin-block: calc((1lh - 16px) / 2); border-radius: 2px; background: var(--edge); animation: appear 0.7s 0.15s ease-in-out infinite alternate both; }
 
-    .note { display: flex; gap: 12px; overflow-wrap: anywhere; }
+    /* Icon under tiles, or under icon of field above. */
+    .note {
+        display: flex;
+        gap: 14px;
+        overflow-wrap: anywhere;
+
+        > .lucide { margin: 0 10px; }
+        :is(.field, .paper) ~ & { padding: 0 20px; > .lucide { margin: 0; } }
+        /* Alone on axis: nothing to tell it from, and icon beside words pulls them off. */
+        :is(.gate, .made) > & { display: block; padding: 0; > .lucide { display: none; } }
+    }
+    /* Message lies over what it stands for, which keeps its room: nothing moves. */
+    .in-place {
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        min-width: 0;
+
+        > .over {
+            display: -webkit-box;
+            overflow: hidden;
+            font: 0.875rem/1.125rem var(--sans);
+            overflow-wrap: anywhere;
+            text-wrap: balance;
+            pointer-events: none;
+            animation: appear 0.2s var(--ease);
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+        }
+        > * + .over { position: absolute; inset: 0 0 auto; }
+        > :not(.over) { transition: opacity 0.2s var(--ease); }
+        &:has(> .over) > :not(.over) { opacity: 0; transition: none; }
+
+        .row & { font-size: 0.875rem; line-height: 1.25rem; }
+        h2 > & > .over { top: 50%; translate: 0 -50%; }
+        :is(.field, .paper) & {
+            display: flex;
+            align-items: center;
+
+            /* Only text goes: iOS hides caret of input that is see-through. */
+            > :is(input, textarea, .line) { flex: 1; opacity: 1 !important; transition: -webkit-text-fill-color 0.2s var(--ease); }
+            &:has(> .over) > :is(input, textarea, .line) { -webkit-text-fill-color: transparent; caret-color: transparent; transition: none; }
+            > * + .over { top: 50%; translate: 0 -50%; }
+        }
+    }
+    .field > .in-place { flex: 1; align-self: stretch; text-align: start; > input { align-self: stretch; } }
+    /* Message needs whole line on phone. */
+    h2:has(.over) { flex: 1; ~ :is(.chip, .grow) { display: none; } }
+    /* Value was turned down: until someone types. */
+    :is(.field, .paper):has([aria-invalid="true"]) { box-shadow: 0 0 0 1.5px var(--bad), 0 12px 24px var(--shade); }
+
+    .field.first ~ :is(p, .line) { padding-left: var(--words); }
+    h1, h2, p, .note { text-wrap: balance; }
     .ok { color: var(--ok); }
     .warn { color: var(--warn); }
     .bad { color: var(--bad); }
 
-    .empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 0; color: var(--soft); }
+    .empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 0; color: var(--soft); text-align: center; }
+    .unread { display: flex; flex-direction: column; align-items: center; padding-bottom: 16px; }
+    /* One press asks again for all: one animal is enough. */
+    :is(.unread, main > :has(.unread)) ~ :is(.unread, :has(.unread)) { display: none; }
 
     /* Padding lifts icon, name and button to optical middle. */
     .gate {
@@ -441,10 +505,14 @@
         padding: 40px 24px 139px;
         text-align: center;
 
+        /* Note takes room that is free below, so button stays under pointer. */
+        &::before, &::after, > .note { flex: 1 0 0px; }
+        &::before, &:not(:has(> .note))::after { content: ""; }
         > .name { display: flex; flex-direction: column; align-items: center; gap: 18px; }
         h1 { font-size: 2.125rem; line-height: 2.5rem; }
         > .button.main { width: 200px; height: 44px; border-radius: 11px; }
-        > .note { max-width: 320px; text-align: left; }
+        > .note { max-width: 320px; translate: 0 -8px; }
+        &:has(> .note.bad) .asleep { animation: refuse 0.42s; }
         > .foot { position: absolute; right: 0; bottom: calc(32px + env(safe-area-inset-bottom)); left: 0; display: flex; justify-content: center; }
     }
 
@@ -469,11 +537,16 @@
 @keyframes arrive {
     from { opacity: 0; transform: translateY(4px) scale(0.98); }
 }
+@keyframes appear {
+    from { opacity: 0; }
+}
+@keyframes refuse {
+    20% { translate: -7px; }
+    45% { translate: 6px; }
+    70% { translate: -3px; }
+}
 @keyframes spin {
     to { transform: rotate(1turn); }
-}
-@keyframes wait {
-    from { opacity: 0; }
 }
 /* All placed from first frame. Only visible part grows. */
 @keyframes unroll {
