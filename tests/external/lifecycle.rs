@@ -40,8 +40,7 @@ pub async fn run_shutdown_suite(service: &ExternalService, config: &ExternalConf
         .container_name
         .as_deref()
         .context("LYNX_E2E_CONTAINER is required for lifecycle tests")?;
-    let auth = service.auth_mode().await?;
-    let codes = CodeFactory::new(auth.short_code_max_length)?;
+    let codes = CodeFactory::new()?;
 
     for signal in [ShutdownSignal::Terminate, ShutdownSignal::Interrupt] {
         run_shutdown_cycle(service, config, container, signal, &codes).await?;

@@ -5,7 +5,6 @@ use axum::{
 use lynx::cache::LinkCache;
 use lynx::config::CacheConfig;
 use rand::RngExt;
-use serde_json::Value;
 use sqlx::PgPool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -104,53 +103,6 @@ async fn test_concurrent_different_short_codes(db: PgPool) {
     }
 
     assert_eq!(success_count, 10, "All 10 creations should succeed");
-}
-
-#[sqlx::test]
-async fn test_short_code_max_length_enforced(db: PgPool) {
-    let mut config = config();
-    config.short_code_max_length = 5;
-    let app = api(&db, config, None).await;
-
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/urls")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    r#"{"url": "https://example.com", "custom_code": "exceeds"}"#,
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let json: Value = serde_json::from_slice(&body).unwrap();
-    let error = json["error"].as_str().unwrap_or_default();
-    assert!(error.contains("1 to 5"));
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/urls")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    r#"{"url": "https://example.com", "custom_code": "short"}"#,
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::CREATED);
 }
 
 #[sqlx::test]

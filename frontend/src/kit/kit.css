@@ -144,7 +144,9 @@
     .line.top { align-items: flex-start; }
     .grow { flex: 1; min-width: 0; }
     .ends { display: flex; margin-right: -8px; } /* icons end on edge, not their boxes */
-    h2 ~ .ends { margin-block: -8px; } /* title keeps own height */
+    /* Title keeps own height. */
+    h2 ~ .ends { margin-block: -8px; }
+    h2 ~ .chip { height: 28px; margin-block: -4px; padding: 0 10px; > select { inset: -8px 0; height: auto; } }
 
     /* One main action a screen. Others: thin ring. Rest: menu. */
     .button {
@@ -388,6 +390,7 @@
         &:hover { background: var(--press); }
         &:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
         > .lucide { color: var(--soft); }
+        > .avatar { width: 20px; height: 20px; margin-left: -4px; }
         > select { position: absolute; inset: 0; width: 100%; opacity: 0; }
     }
 

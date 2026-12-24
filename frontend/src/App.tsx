@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { useEffectEvent, useLayoutEffect, useRef } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { isAuthorized, isBooting } from './auth/model';
 import { AuthProvider } from './components/AuthProvider';
 import { Dashboard } from './components/Dashboard';
@@ -13,8 +14,22 @@ export const App = () => (
     </AuthProvider>
 );
 
+// New page starts at top. Same page with other filters keeps place, and browser does for Back and Forward.
+const usePlace = () => {
+    const { key, pathname } = useLocation();
+    const how = useNavigationType();
+    const shown = useRef(pathname);
+    const arrive = useEffectEvent(() => {
+        const stays = how === 'POP' || (how === 'REPLACE' && pathname === shown.current);
+        shown.current = pathname;
+        if (!stays) window.scrollTo(0, 0);
+    });
+    useLayoutEffect(() => arrive(), [key]);
+};
+
 const Screens = () => {
     const { state } = useAuth();
+    usePlace();
     if (isBooting(state)) return null;
 
     return (

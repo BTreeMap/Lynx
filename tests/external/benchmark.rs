@@ -93,7 +93,7 @@ pub async fn run_from_env() -> Result<PathBuf> {
         auth.mode == "none",
         "benchmark harness requires AUTH_MODE=none"
     );
-    let codes = CodeFactory::new(auth.short_code_max_length)?;
+    let codes = CodeFactory::new()?;
     let mut report = new_report(
         config.label.clone(),
         service.api_base().to_owned(),

@@ -5,7 +5,7 @@ The look and the small controls that Lynx, Serval, Eider and Nuthatch share. The
 It has four layers, and each works without the one above it.
 
 1. `kit.css` is plain CSS. A page without React can use it, also under a content policy that forbids inline styles.
-2. `tone.ts` turns any string into colours. `words.ts` shortens IDs and dates.
+2. `tone.ts` turns any string into colours. `words.ts` shortens IDs and dates. `sizes.ts` says how long a text can be.
 3. `answers.ts` keeps what the server said, with its rules in `times.ts` and `pages.ts`. It needs no React.
 4. The `.tsx` files are thin React components over the classes in `kit.css`, and `useAnswer.ts` connects them to the answers. They need React and `lucide-react`, and know no router, no server and no app.
 

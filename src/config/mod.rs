@@ -98,8 +98,6 @@ pub struct Config {
     pub auth: AuthConfig,
     pub cache: CacheConfig,
     pub pagination: PaginationConfig,
-    #[serde(default = "Config::default_short_code_max_length")]
-    pub short_code_max_length: usize,
     #[serde(default)]
     pub analytics: AnalyticsConfig,
     #[serde(default)]
@@ -267,10 +265,6 @@ impl OAuthConfig {
 }
 
 impl Config {
-    const fn default_short_code_max_length() -> usize {
-        50
-    }
-
     pub fn from_env() -> anyhow::Result<Self> {
         dotenvy::dotenv().ok();
 
@@ -367,10 +361,6 @@ impl Config {
             .ok()
             .filter(|secret| !secret.is_empty());
 
-        let short_code_max_length = setting("SHORT_CODE_MAX_LENGTH")?
-            .unwrap_or_else(Config::default_short_code_max_length)
-            .min(crate::models::MAX_SHORT_CODE_BYTES);
-
         if cursor_hmac_secret.is_none() {
             tracing::warn!(
                 "LYNX_SERVER_SECRET is not set. Using a dynamic key generated at runtime. \
@@ -458,7 +448,6 @@ impl Config {
                 actor_flush_interval_ms,
             },
             pagination: PaginationConfig { cursor_hmac_secret },
-            short_code_max_length,
             analytics,
             redirect_status,
         })

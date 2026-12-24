@@ -14,6 +14,7 @@ use reqwest::Url;
 
 use crate::api::code_param::decode_code_path_param;
 use crate::api::finish::finish;
+use crate::api::sent::Sent;
 use crate::auth::AuthClaims;
 use crate::cache::LinkCache;
 use crate::config::Config;
@@ -21,6 +22,7 @@ use crate::db;
 use crate::db::links::{Filter, Owner};
 use crate::models::{
     location_header, CreateUrlRequest, ShortenedUrl, UpdateUrlRequest, UrlHistoryEntry,
+    MAX_DESTINATION_BYTES, MAX_SHORT_CODE_BYTES,
 };
 
 pub struct AppState {
@@ -44,6 +46,7 @@ pub enum ApiError {
     Forbidden(String),
     NotFound(String),
     Conflict(String),
+    TooLarge,
     Internal(String),
 }
 
@@ -54,6 +57,7 @@ impl ApiError {
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
+            ApiError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -66,6 +70,10 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, m),
             ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
+            ApiError::TooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "This is more than Lynx takes at once: 2 MiB.".to_string(),
+            ),
             ApiError::Internal(cause) => {
                 tracing::error!("{cause}");
                 let told = "Lynx could not finish this. Try again.".to_string();
@@ -135,6 +143,7 @@ async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
 }
 
 const MIN_SHORT_CODE_LENGTH: usize = 3;
+const MAX_SEARCH_BYTES: usize = 1 << 10;
 /// Drawn at once, shortest first, this many of each length.
 const CODES_PER_LENGTH: usize = 4;
 const CODES: usize = 4 * CODES_PER_LENGTH;
@@ -148,12 +157,17 @@ fn random_code(length: usize) -> String {
         .collect()
 }
 
-fn validated_short_code_max_length(max_length: usize) -> usize {
-    max_length.max(MIN_SHORT_CODE_LENGTH)
-}
-
 pub(super) fn no_such_link() -> ApiError {
     ApiError::NotFound("Lynx has no link with this short code.".to_string())
+}
+
+fn fits(text: &str, what: &str, most: usize) -> Result<(), ApiError> {
+    if text.len() <= most {
+        return Ok(());
+    }
+    Err(ApiError::BadRequest(format!(
+        "The {what} is longer than {most} bytes. Shorten it."
+    )))
 }
 
 /// What browser can follow, wherever short link is opened.
@@ -162,6 +176,7 @@ fn destination(text: &str) -> Result<&str, ApiError> {
     if destination.is_empty() {
         return Err(ApiError::BadRequest("Enter a destination.".to_string()));
     }
+    fits(destination, "destination", MAX_DESTINATION_BYTES)?;
     if location_header(destination).is_none() {
         return Err(ApiError::BadRequest(
             "A destination can have only visible ASCII characters. Percent-encode the rest."
@@ -184,7 +199,6 @@ async fn create_with_random_code(
     state: &AppState,
     original_url: &str,
     created_by: Option<&str>,
-    max_length: usize,
 ) -> sqlx::Result<Option<ShortenedUrl>> {
     let links = &state.links;
     // Cheapest while most codes are free.
@@ -196,10 +210,10 @@ async fn create_with_random_code(
         }
     }
     // Nothing free, or another request took it first: go on one character longer.
-    for longer in 0..max_length - MIN_SHORT_CODE_LENGTH + LAST_LOOKS {
+    for longer in 0..MAX_SHORT_CODE_BYTES - MIN_SHORT_CODE_LENGTH + LAST_LOOKS {
         let codes: Vec<_> = (0..CODES)
             .map(|n| MIN_SHORT_CODE_LENGTH + longer + n / CODES_PER_LENGTH)
-            .map(|length| random_code(length.min(max_length)))
+            .map(|length| random_code(length.min(MAX_SHORT_CODE_BYTES)))
             .collect();
         let created = links.create_first_free(&codes, original_url, created_by);
         if let Some(created) = created.await? {
@@ -214,46 +228,41 @@ async fn create_with_random_code(
 pub async fn create_url(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
-    Json(payload): Json<CreateUrlRequest>,
+    Sent(payload): Sent<CreateUrlRequest>,
 ) -> Result<(StatusCode, Json<ShortenedUrlResponse>), ApiError> {
     let base = Some(state.config.redirect_base_url.as_str());
 
     let CreateUrlRequest { url, custom_code } = payload;
-    let max_short_code_length = validated_short_code_max_length(state.config.short_code_max_length);
 
     let url = destination(&url)?.to_owned();
 
     let created_by = claims.as_ref().and_then(|c| c.user_id());
 
+    let custom_code = custom_code
+        .map(|code| code.trim().to_owned())
+        .filter(|code| !code.is_empty());
     let created = if let Some(custom) = custom_code {
-        if custom.is_empty() || custom.len() > max_short_code_length {
-            return Err(ApiError::BadRequest(format!(
-                "A short code can have 1 to {} bytes.",
-                max_short_code_length
-            )));
-        }
-        if custom.contains('\0') {
-            return Err(ApiError::BadRequest(
-                "A short code cannot contain a NUL character.".to_string(),
-            ));
-        }
+        fits(&custom, "short code", MAX_SHORT_CODE_BYTES)?;
 
         let links = Arc::clone(&state.links);
         finish(async move { links.create(&custom, &url, created_by.as_deref()).await })
             .await
             .map_err(|e| {
+                // PostgreSQL text cannot hold NUL. It looks anyway, so nothing here does.
+                if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("22021") {
+                    return ApiError::BadRequest(
+                        "A short code cannot contain a NUL character.".to_string(),
+                    );
+                }
                 ApiError::Internal(format!("Failed to create URL with custom code: {}", e))
             })?
             .ok_or_else(|| ApiError::Conflict("This short code is taken.".to_string()))?
     } else {
         let state = Arc::clone(&state);
-        finish(async move {
-            create_with_random_code(&state, &url, created_by.as_deref(), max_short_code_length)
-                .await
-        })
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
-        .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?
+        finish(async move { create_with_random_code(&state, &url, created_by.as_deref()).await })
+            .await
+            .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
+            .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?
     };
 
     Ok((
@@ -264,18 +273,15 @@ pub async fn create_url(
 
 pub async fn get_url(
     State(state): State<Arc<AppState>>,
+    Extension(claims): Extension<Option<AuthClaims>>,
     Path(encoded_code): Path<String>,
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-
-    match state.links.get(&code).await {
-        Ok(Some(url)) => Ok(Json(ShortenedUrlResponse::with_base(
-            url,
-            Some(state.config.redirect_base_url.as_str()),
-        ))),
-        Ok(None) => Err(no_such_link()),
-        Err(e) => Err(ApiError::Internal(format!("Failed to get URL: {}", e))),
-    }
+    let url = authorized_link(&state.db, &state.links, &claims, &code).await?;
+    Ok(Json(ShortenedUrlResponse::with_base(
+        url,
+        Some(state.config.redirect_base_url.as_str()),
+    )))
 }
 
 pub async fn deactivate_url(
@@ -330,8 +336,8 @@ pub async fn reactivate_url(
     }
 }
 
-/// Owner or admin. Gives link back: no second fetch.
-async fn authorize_url_mutation(
+/// Creator or admin. Creator first: database is asked only about someone else's link.
+pub(super) async fn authorized_link(
     db: &PgPool,
     links: &LinkCache,
     claims: &Option<AuthClaims>,
@@ -339,27 +345,17 @@ async fn authorize_url_mutation(
 ) -> Result<ShortenedUrl, ApiError> {
     let url = match links.get(code).await {
         Ok(Some(url)) => url,
-        Ok(None) => {
-            return Err(no_such_link());
-        }
-        Err(e) => {
-            return Err(ApiError::Internal(format!("Failed to load URL: {}", e)));
-        }
+        Ok(None) => return Err(no_such_link()),
+        Err(e) => return Err(ApiError::Internal(format!("Failed to load URL: {}", e))),
     };
 
-    if is_user_admin(db, claims).await {
+    let caller = claims.as_ref().and_then(AuthClaims::user_id);
+    let own = caller.is_some() && caller == url.created_by;
+    if own || is_user_admin(db, claims).await {
         return Ok(url);
     }
-
-    let caller = claims.as_ref().and_then(|c| c.user_id());
-    if let (Some(caller), Some(owner)) = (caller.as_deref(), url.created_by.as_deref()) {
-        if caller == owner {
-            return Ok(url);
-        }
-    }
-
     Err(ApiError::Forbidden(
-        "Only an admin or the user who created this link can change it.".to_string(),
+        "Only an admin or the user who created this link can open or change it.".to_string(),
     ))
 }
 
@@ -368,13 +364,13 @@ pub async fn update_url(
     State(state): State<Arc<AppState>>,
     Extension(claims): Extension<Option<AuthClaims>>,
     Path(encoded_code): Path<String>,
-    Json(payload): Json<UpdateUrlRequest>,
+    Sent(payload): Sent<UpdateUrlRequest>,
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
     let new_url = destination(&payload.url)?;
 
-    authorize_url_mutation(&state.db, &state.links, &claims, &code).await?;
+    authorized_link(&state.db, &state.links, &claims, &code).await?;
 
     let updated_by = claims.as_ref().and_then(|c| c.user_id());
 
@@ -398,7 +394,7 @@ pub async fn get_url_history(
 ) -> Result<Json<Vec<UrlHistoryEntry>>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
-    authorize_url_mutation(&state.db, &state.links, &claims, &code).await?;
+    authorized_link(&state.db, &state.links, &claims, &code).await?;
 
     match db::links::history(&state.db, &code).await {
         Ok(history) => Ok(Json(history)),
@@ -415,7 +411,7 @@ pub async fn list_urls(
     Query(query): Query<ListQuery>,
 ) -> Result<Json<PaginatedUrlsResponse>, ApiError> {
     let filter = Filter {
-        owner: visible_owner(&state.db, &claims, None).await?,
+        visible_to: visible_to(&state.db, &claims).await?,
         after: query.cursor.as_deref().map(position).transpose()?,
         ..Filter::default()
     };
@@ -429,26 +425,15 @@ pub async fn list_urls(
     }))
 }
 
-/// Admin sees anyone's links, others only their own.
-async fn visible_owner(
-    db: &PgPool,
-    claims: &Option<AuthClaims>,
-    created_by: Option<String>,
-) -> Result<Owner, ApiError> {
+/// Admin sees everyone's links (`None`), others only their own.
+async fn visible_to(db: &PgPool, claims: &Option<AuthClaims>) -> Result<Option<String>, ApiError> {
     if is_user_admin(db, claims).await {
-        return Ok(match created_by {
-            None => Owner::Anyone,
-            Some(id) if id == "__null__" => Owner::Nobody,
-            Some(id) => Owner::User(id),
-        });
+        return Ok(None);
     }
-    claims
-        .as_ref()
-        .and_then(AuthClaims::user_id)
-        .map(Owner::User)
-        .ok_or_else(|| {
-            ApiError::Forbidden("Your sign-in names no user. Sign in again.".to_string())
-        })
+    let caller = claims.as_ref().and_then(AuthClaims::user_id);
+    caller.map(Some).ok_or_else(|| {
+        ApiError::Forbidden("Your sign-in names no user. Sign in again.".to_string())
+    })
 }
 
 fn position(cursor: &str) -> Result<(i64, i64), ApiError> {
@@ -463,8 +448,8 @@ async fn page(
     filter: &Filter,
     limit: i64,
 ) -> anyhow::Result<(Vec<ShortenedUrlResponse>, Option<String>)> {
-    let limit = limit.max(0);
-    let mut urls = state.links.find(filter, limit.saturating_add(1)).await?;
+    let limit = limit.clamp(1, 1000);
+    let mut urls = state.links.find(filter, limit + 1).await?;
     let has_more = urls.len() as i64 > limit;
     urls.truncate(limit as usize);
     let next_cursor = match urls.last() {
@@ -520,7 +505,6 @@ pub async fn get_user_info(
 #[derive(Serialize)]
 pub struct AuthModeResponse {
     pub mode: String,
-    pub short_code_max_length: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oauth: Option<OAuthFrontendConfig>,
 }
@@ -555,33 +539,8 @@ pub async fn get_auth_mode(State(state): State<Arc<AppState>>) -> Json<AuthModeR
 
     Json(AuthModeResponse {
         mode: mode.to_string(),
-        short_code_max_length: state.config.short_code_max_length,
         oauth,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{validated_short_code_max_length, MIN_SHORT_CODE_LENGTH};
-
-    #[test]
-    fn test_validated_short_code_max_length_uses_minimum() {
-        assert_eq!(validated_short_code_max_length(1), MIN_SHORT_CODE_LENGTH);
-        assert_eq!(validated_short_code_max_length(0), MIN_SHORT_CODE_LENGTH);
-    }
-
-    #[test]
-    fn test_validated_short_code_max_length_keeps_config_value() {
-        assert_eq!(validated_short_code_max_length(50), 50);
-    }
-
-    #[test]
-    fn test_validated_short_code_max_length_allows_minimum() {
-        assert_eq!(
-            validated_short_code_max_length(MIN_SHORT_CODE_LENGTH),
-            MIN_SHORT_CODE_LENGTH
-        );
-    }
 }
 
 #[cfg(test)]
@@ -608,24 +567,23 @@ mod authorization_tests {
     }
 
     #[sqlx::test]
-    async fn owner_may_mutate_their_url(db: PgPool) {
+    async fn creator_may_open_and_change_their_link(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let result = authorize_url_mutation(&db, &links, &claims("owner-1", false), "authz").await;
+        let result = authorized_link(&db, &links, &claims("owner-1", false), "authz").await;
         assert!(result.is_ok());
     }
 
     #[sqlx::test]
-    async fn admin_may_mutate_any_url(db: PgPool) {
+    async fn admin_may_open_and_change_any_link(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let result =
-            authorize_url_mutation(&db, &links, &claims("someone-else", true), "authz").await;
+        let result = authorized_link(&db, &links, &claims("someone-else", true), "authz").await;
         assert!(result.is_ok());
     }
 
     #[sqlx::test]
     async fn non_owner_non_admin_is_forbidden(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let err = authorize_url_mutation(&db, &links, &claims("intruder", false), "authz")
+        let err = authorized_link(&db, &links, &claims("intruder", false), "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
@@ -634,7 +592,7 @@ mod authorization_tests {
     #[sqlx::test]
     async fn unauthenticated_caller_is_forbidden(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let err = authorize_url_mutation(&db, &links, &None, "authz")
+        let err = authorized_link(&db, &links, &None, "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
@@ -643,34 +601,24 @@ mod authorization_tests {
     #[sqlx::test]
     async fn missing_url_is_not_found(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let err = authorize_url_mutation(&db, &links, &claims("owner-1", false), "ghost")
+        let err = authorized_link(&db, &links, &claims("owner-1", false), "ghost")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::NOT_FOUND);
     }
     #[sqlx::test]
-    async fn only_an_admin_may_ask_for_other_peoples_links(db: PgPool) {
-        let ask = |claims, created_by: Option<&str>| {
-            let (db, created_by) = (db.clone(), created_by.map(str::to_owned));
-            async move { visible_owner(&db, &claims, created_by).await }
-        };
-
-        let own = ask(claims("ann", false), Some("joe")).await.unwrap();
-        assert!(matches!(own, Owner::User(id) if id == "ann"));
-        let other = ask(claims("root", true), Some("joe")).await.unwrap();
-        assert!(matches!(other, Owner::User(id) if id == "joe"));
-        let all = ask(claims("root", true), None).await.unwrap();
-        assert!(matches!(all, Owner::Anyone));
-
+    async fn only_an_admin_sees_other_peoples_links(db: PgPool) {
+        let ann = claims("ann", false);
+        assert_eq!(visible_to(&db, &ann).await.unwrap().as_deref(), Some("ann"));
+        assert_eq!(visible_to(&db, &claims("root", true)).await.unwrap(), None);
         db::users::promote(&db, "ann", "oauth").await.unwrap();
-        let nobody = ask(claims("ann", false), Some("__null__")).await.unwrap();
-        assert!(matches!(nobody, Owner::Nobody));
+        assert_eq!(visible_to(&db, &ann).await.unwrap(), None);
     }
 
     #[sqlx::test]
     async fn a_token_without_an_id_sees_no_links(db: PgPool) {
         let nameless = AuthClaims(Arc::new(json!({ "auth_method": "oauth" })));
-        let refused = visible_owner(&db, &Some(nameless), None).await.unwrap_err();
+        let refused = visible_to(&db, &Some(nameless)).await.unwrap_err();
         assert_eq!(refused.status_code(), StatusCode::FORBIDDEN);
     }
 }
@@ -687,13 +635,9 @@ pub struct SearchQuery {
     /// Exclusive.
     pub created_to: Option<i64>,
     pub is_active: Option<bool>,
-    #[serde(default = "default_search_limit")]
-    pub limit: u32,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
     pub cursor: Option<String>,
-}
-
-fn default_search_limit() -> u32 {
-    50
 }
 
 #[derive(Serialize)]
@@ -720,17 +664,22 @@ pub async fn search_urls(
         ));
     }
 
-    let limit = query.limit.clamp(1, 200) as i64;
+    fits(q, "search", MAX_SEARCH_BYTES)?;
 
     let filter = Filter {
-        owner: visible_owner(&state.db, &claims, query.created_by).await?,
+        visible_to: visible_to(&state.db, &claims).await?,
+        owner: match query.created_by {
+            None => Owner::Anyone,
+            Some(id) if id == "__null__" => Owner::Nobody,
+            Some(id) => Owner::User(id),
+        },
         text: (!q.is_empty()).then(|| q.to_string()),
         created_from: query.created_from,
         created_to: query.created_to,
         active: query.is_active,
         after: query.cursor.as_deref().map(position).transpose()?,
     };
-    let (items, next_cursor) = page(&state, &filter, limit)
+    let (items, next_cursor) = page(&state, &filter, query.limit)
         .await
         .map_err(|e| ApiError::Internal(format!("Search failed: {}", e)))?;
     Ok(Json(SearchResponse {

@@ -7,6 +7,7 @@ import { Button } from '#kit/Button.tsx';
 import { CopyButton } from '#kit/Copy.tsx';
 import { Menu } from '#kit/Menu.tsx';
 import { Note } from '#kit/Note.tsx';
+import { SIZE, tooLong } from '#kit/sizes.ts';
 import { Unroll } from '#kit/Unroll.tsx';
 import { useAnswer, useStart } from '#kit/useAnswer.ts';
 import { apiClient } from '../api';
@@ -14,7 +15,7 @@ import { lynx } from '../face';
 import { historyOf, link, showMoved } from '../sources';
 import type { ShortenedUrl } from '../types';
 import { extractErrorMessage } from '../utils/errorHandling';
-import { buildShortLink, decodeShortCodeFromApi, linkPath, withoutHttps } from '../utils/url';
+import { buildShortLink, decodeShortCodeFromApi, linkPath, normalizeOriginalUrl, withoutHttps } from '../utils/url';
 import { Breakdown } from './analytics/Breakdown';
 import { Clicks } from './analytics/Clicks';
 import { Page } from './Page';
@@ -103,7 +104,11 @@ const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUr
                 <Edit
                     answer={answer}
                     busy={busy}
-                    onSave={(next) => void lead(next, 'Lynx could not save the destination. Try again.')}
+                    onSave={(next) => {
+                        const message = tooLong('The destination', normalizeOriginalUrl(next), SIZE.link);
+                        if (message) return setSaveError(message);
+                        void lead(next, 'Lynx could not save the destination. Try again.');
+                    }}
                     onClose={() => edit(false)}
                 />
             )}

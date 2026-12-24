@@ -31,8 +31,33 @@ pub fn create_api_router(
         crowded: false.into(),
     });
 
-    let auth_service_clone1 = Arc::clone(&auth_service);
-    let protected_routes = Router::new()
+    let analytics = Arc::new(AnalyticsState {
+        db,
+        links,
+        aggregator: analytics_aggregator,
+    });
+    let signed_in = signed_in(Arc::clone(&state), analytics).route_layer(middleware::from_fn(
+        move |headers, req, next| auth_middleware(Arc::clone(&auth_service), headers, req, next),
+    ));
+
+    let api_routes = Router::new()
+        .route("/health", get(health_check))
+        .route("/auth/mode", get(get_auth_mode))
+        .with_state(state)
+        .merge(signed_in);
+
+    Router::new()
+        .nest("/api", api_routes)
+        .fallback(serve_static)
+}
+
+/// Routes that take `AuthClaims`. Caller adds sign-in.
+pub fn signed_in(state: Arc<AppState>, analytics: Arc<AnalyticsState>) -> Router {
+    let analytics = Router::new()
+        .route("/analytics/{code}", get(get_analytics))
+        .route("/analytics/{code}/aggregate", get(get_analytics_aggregate))
+        .with_state(analytics);
+    Router::new()
         .route("/urls", post(create_url))
         .route("/urls", get(list_urls))
         .route("/urls/search", get(search_urls))
@@ -42,35 +67,6 @@ pub fn create_api_router(
         .route("/urls/{code}/reactivate", put(reactivate_url))
         .route("/urls/{code}/history", get(get_url_history))
         .route("/user/info", get(get_user_info))
-        .route_layer(middleware::from_fn(move |headers, req, next| {
-            let auth = Arc::clone(&auth_service_clone1);
-            auth_middleware(auth, headers, req, next)
-        }))
-        .with_state(Arc::clone(&state));
-
-    let analytics_state = Arc::new(AnalyticsState {
-        db,
-        links,
-        aggregator: analytics_aggregator,
-    });
-    let auth_service_clone2 = Arc::clone(&auth_service);
-    let analytics_routes = Router::new()
-        .route("/analytics/{code}", get(get_analytics))
-        .route("/analytics/{code}/aggregate", get(get_analytics_aggregate))
-        .route_layer(middleware::from_fn(move |headers, req, next| {
-            let auth = Arc::clone(&auth_service_clone2);
-            auth_middleware(auth, headers, req, next)
-        }))
-        .with_state(analytics_state);
-
-    let api_routes = Router::new()
-        .route("/health", get(health_check))
-        .route("/auth/mode", get(get_auth_mode))
-        .merge(protected_routes)
-        .merge(analytics_routes)
-        .with_state(Arc::clone(&state));
-
-    Router::new()
-        .nest("/api", api_routes)
-        .fallback(serve_static)
+        .with_state(state)
+        .merge(analytics)
 }

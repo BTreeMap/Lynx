@@ -17,12 +17,7 @@ pub struct CodeFactory {
 }
 
 impl CodeFactory {
-    pub fn new(max_length: usize) -> Result<Self> {
-        const MINIMUM_TEST_CODE_LENGTH: usize = 20;
-        ensure!(
-            max_length >= MINIMUM_TEST_CODE_LENGTH,
-            "external harness needs SHORT_CODE_MAX_LENGTH >= {MINIMUM_TEST_CODE_LENGTH}, got {max_length}"
-        );
+    pub fn new() -> Result<Self> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .context("system clock predates Unix epoch")?
@@ -49,7 +44,7 @@ pub async fn run_functional_suite(
         auth.mode == "none",
         "external suite requires AUTH_MODE=none"
     );
-    let codes = CodeFactory::new(auth.short_code_max_length)?;
+    let codes = CodeFactory::new()?;
 
     let primary_code = codes.code();
     let primary_target = "https://example.com/functional-primary";
@@ -236,8 +231,7 @@ pub async fn run_concurrency_suite(
     config: &ExternalConfig,
 ) -> Result<()> {
     service.wait_until_ready(config.readiness_timeout).await?;
-    let auth = service.auth_mode().await?;
-    let codes = CodeFactory::new(auth.short_code_max_length)?;
+    let codes = CodeFactory::new()?;
     let concurrency = config.concurrency.get();
 
     let created = create_urls_concurrently(service, &codes, concurrency, "concurrent").await?;

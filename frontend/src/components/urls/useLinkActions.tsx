@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ExternalLink, Fingerprint, Pencil, Power, PowerOff, UserRound } from 'lucide-react';
-import { CopyItem } from '#kit/Copy.tsx';
+import { ExternalLink, Pencil, Power, PowerOff } from 'lucide-react';
 import { MenuItem } from '#kit/Menu.tsx';
 import { useConfirm } from '#kit/useConfirm.tsx';
+import { UserItems } from '#kit/Whose.tsx';
 import { apiClient } from '../../api';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
@@ -49,17 +49,10 @@ export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActi
     const items = (
         <>
             {creator && creator !== user?.user_id && (
-                <>
-                    <MenuItem
-                        icon={UserRound}
-                        onSelect={() => navigate(`/?${writeFilters({ ...NO_FILTERS, by: creator })}`)}
-                    >
-                        All by this user
-                    </MenuItem>
-                    <CopyItem text={creator} icon={Fingerprint}>
-                        Copy user ID
-                    </CopyItem>
-                </>
+                <UserItems
+                    id={creator}
+                    onAll={() => navigate(`/?${writeFilters({ ...NO_FILTERS, by: creator })}`)}
+                />
             )}
             <MenuItem icon={ExternalLink} href={url.original_url}>
                 Open destination

@@ -11,15 +11,9 @@ export type AuthConfig =
 
 export interface ServerConfig {
     readonly auth: AuthConfig;
-    readonly shortCodeMaxLength: number;
 }
 
-export const DEFAULT_SHORT_CODE_MAX_LENGTH = 50;
-
-export const UNREACHABLE_SERVER: ServerConfig = {
-    auth: { mode: 'unknown' },
-    shortCodeMaxLength: DEFAULT_SHORT_CODE_MAX_LENGTH,
-};
+export const UNREACHABLE_SERVER: ServerConfig = { auth: { mode: 'unknown' } };
 
 const parseAuthConfig = (raw: AuthModeResponse): AuthConfig => {
     switch (raw.mode) {
@@ -38,10 +32,6 @@ const parseAuthConfig = (raw: AuthModeResponse): AuthConfig => {
 /** Only place where `/auth/mode` becomes a type we trust. */
 export const parseServerConfig = (raw: AuthModeResponse): ServerConfig => ({
     auth: parseAuthConfig(raw),
-    shortCodeMaxLength:
-        Number.isInteger(raw.short_code_max_length) && raw.short_code_max_length > 0
-            ? raw.short_code_max_length
-            : DEFAULT_SHORT_CODE_MAX_LENGTH,
 });
 
 /** `ambient`: proxy or nothing says who user is, client holds no secret. */
@@ -140,9 +130,6 @@ export const isAdmin = (state: AuthState): boolean => currentUser(state)?.is_adm
 
 export const authMode = (state: AuthState): AuthConfig['mode'] | null =>
     state.tag === 'ready' ? state.config.auth.mode : null;
-
-export const shortCodeMaxLength = (state: AuthState): number =>
-    state.tag === 'ready' ? state.config.shortCodeMaxLength : DEFAULT_SHORT_CODE_MAX_LENGTH;
 
 export const oauthClient = (state: AuthState): OAuthFrontendConfig | null =>
     state.tag === 'ready' && state.config.auth.mode === 'oauth' ? state.config.auth.oauth : null;
