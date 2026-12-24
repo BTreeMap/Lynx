@@ -169,7 +169,7 @@ async fn test_lengths_are_limited_in_bytes(db: PgPool) {
     ] {
         let (status, error) = send(&app, "POST", "/api/urls", Some(body)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(error["error"].as_str().unwrap().contains("is longer than"));
+        assert!(error["error"].as_str().unwrap().contains("is too long"));
     }
     for (bytes, expected) in [(1024, StatusCode::OK), (1025, StatusCode::BAD_REQUEST)] {
         let uri = format!("/api/urls/search?q={}", "a".repeat(bytes));

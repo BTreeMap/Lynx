@@ -28,9 +28,9 @@ impl<S: Sync, T: DeserializeOwned> FromRequest<S> for Sent<T> {
         let sent = to_bytes(req.into_body(), MAX_BODY)
             .await
             .map_err(|_| ApiError::TooLarge)?;
-        serde_json::from_slice(&sent)
-            .map(Self)
-            .map_err(|e| ApiError::BadRequest(format!("Lynx cannot read this request: {e}.")))
+        serde_json::from_slice(&sent).map(Self).map_err(|e| {
+            ApiError::BadRequest(format!("The server could not read this request: {e}."))
+        })
     }
 }
 

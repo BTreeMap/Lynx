@@ -72,11 +72,11 @@ impl IntoResponse for ApiError {
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
             ApiError::TooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
-                "This is more than Lynx takes at once: 2 MiB.".to_string(),
+                "This request is too large. The limit is 2 MiB.".to_string(),
             ),
             ApiError::Internal(cause) => {
                 tracing::error!("{cause}");
-                let told = "Lynx could not finish this. Try again.".to_string();
+                let told = "The request failed.".to_string();
                 (StatusCode::INTERNAL_SERVER_ERROR, told)
             }
         };
@@ -158,7 +158,7 @@ fn random_code(length: usize) -> String {
 }
 
 pub(super) fn no_such_link() -> ApiError {
-    ApiError::NotFound("Lynx has no link with this short code.".to_string())
+    ApiError::NotFound("There is no link with this short code.".to_string())
 }
 
 fn fits(text: &str, what: &str, most: usize) -> Result<(), ApiError> {
@@ -166,7 +166,7 @@ fn fits(text: &str, what: &str, most: usize) -> Result<(), ApiError> {
         return Ok(());
     }
     Err(ApiError::BadRequest(format!(
-        "The {what} is longer than {most} bytes. Shorten it."
+        "The {what} is too long. The limit is {most} bytes."
     )))
 }
 
@@ -179,8 +179,7 @@ fn destination(text: &str) -> Result<&str, ApiError> {
     fits(destination, "destination", MAX_DESTINATION_BYTES)?;
     if location_header(destination).is_none() {
         return Err(ApiError::BadRequest(
-            "A destination can have only visible ASCII characters. Percent-encode the rest."
-                .to_string(),
+            "A destination takes only ASCII. Percent-encode the rest.".to_string(),
         ));
     }
     // `example.com:80` parses: scheme with dot, then no slash.
@@ -188,7 +187,7 @@ fn destination(text: &str) -> Result<&str, ApiError> {
         .is_ok_and(|url| !(url.cannot_be_a_base() && url.scheme().contains('.')));
     if !absolute {
         return Err(ApiError::BadRequest(
-            "Enter the whole destination, starting with https://.".to_string(),
+            "Enter a full URL, starting with https://.".to_string(),
         ));
     }
     Ok(destination)
@@ -432,7 +431,7 @@ async fn visible_to(db: &PgPool, claims: &Option<AuthClaims>) -> Result<Option<S
     }
     let caller = claims.as_ref().and_then(AuthClaims::user_id);
     caller.map(Some).ok_or_else(|| {
-        ApiError::Forbidden("Your sign-in names no user. Sign in again.".to_string())
+        ApiError::Forbidden("Your sign-in does not identify a user. Sign in again.".to_string())
     })
 }
 
@@ -660,7 +659,7 @@ pub async fn search_urls(
         || query.is_active.is_some();
     if q.is_empty() && !filtered {
         return Err(ApiError::BadRequest(
-            "Enter something to search for, or choose a filter.".to_string(),
+            "Enter a search term or choose a filter.".to_string(),
         ));
     }
 

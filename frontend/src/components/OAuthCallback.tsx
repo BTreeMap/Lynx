@@ -56,7 +56,7 @@ export const OAuthCallback = () => {
                 setPhase({
                     tag: 'failed',
                     message:
-                        error instanceof Error ? error.message : 'The sign-in did not finish. Try again.',
+                        error instanceof Error ? error.message : 'Sign-in failed.',
                 });
             },
         );
@@ -74,7 +74,7 @@ export const OAuthCallback = () => {
             case 'denied':
                 return callback.message;
             case 'malformed':
-                return 'The identity provider sent back an incomplete answer. Sign in again.';
+                return 'The identity provider returned an incomplete response.';
             case 'granted':
                 return phase.tag === 'failed' ? phase.message : null;
             default:

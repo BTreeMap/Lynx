@@ -2,14 +2,15 @@ import { useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Download, Search, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { Empty } from '#kit/Animal.tsx';
-import { changed } from '#kit/answers.ts';
+import { changed, type Answer } from '#kit/answers.ts';
 import { IconButton } from '#kit/Button.tsx';
 import { CopyButton } from '#kit/Copy.tsx';
+import { InPlace } from '#kit/InPlace.tsx';
 import { Made } from '#kit/Made.tsx';
 import { More } from '#kit/More.tsx';
-import { Note } from '#kit/Note.tsx';
 import { SearchField } from '#kit/SearchField.tsx';
 import type { Pages } from '#kit/pages.ts';
+import { Unread } from '#kit/Unread.tsx';
 import { Unroll } from '#kit/Unroll.tsx';
 import { useAnswer, useKept } from '#kit/useAnswer.ts';
 import { Whose } from '#kit/Whose.tsx';
@@ -31,7 +32,7 @@ export const Dashboard = () => {
     const [params, setParams] = useSearchParams();
     const filters = useMemo(() => readFilters(params), [params]);
     // Rows stay while next answer is on its way: typing never blinks.
-    const [{ value: list, error }, isAsking] = useKept(useAnswer(links(filters)));
+    const [answer, isAsking] = useKept(useAnswer(links(filters)));
     const [made, setMade] = useState<ShortenedUrl | null>(null);
 
     return (
@@ -40,7 +41,7 @@ export const Dashboard = () => {
                 <Created url={made} onAgain={() => setMade(null)} />
             ) : (
                 <CreateLink
-                    base={list?.items[0]?.redirect_base_url}
+                    base={answer.value?.items[0]?.redirect_base_url}
                     onCreated={(url) => {
                         setMade(url);
                         changed('links');
@@ -48,9 +49,8 @@ export const Dashboard = () => {
                 />
             )}
             <Links
-                list={list}
+                answer={answer}
                 isAsking={isAsking}
-                error={error}
                 filters={filters}
                 onFilter={(next) => setParams(writeFilters(next), { replace: true })}
             />
@@ -78,14 +78,14 @@ const Created = ({ url, onAgain }: { url: ShortenedUrl; onAgain: () => void }) =
 };
 
 interface LinksProps {
-    readonly list?: Pages<ShortenedUrl>;
+    readonly answer: Answer<Pages<ShortenedUrl>>;
     readonly isAsking: boolean;
-    readonly error?: string;
     readonly filters: Filters;
     readonly onFilter: (filters: Filters) => void;
 }
 
-const Links = ({ list, isAsking, error: unread, filters, onFilter }: LinksProps) => {
+const Links = ({ answer, isAsking, filters, onFilter }: LinksProps) => {
+    const { value: list, error: unread } = answer;
     const { search: address } = useLocation();
     const { state } = useAuth();
     const user = currentUser(state);
@@ -104,12 +104,15 @@ const Links = ({ list, isAsking, error: unread, filters, onFilter }: LinksProps)
         setFiltering(!filtersOpen);
         if (filtersOpen) onFilter({ ...NO_FILTERS, q: filters.q, by: filters.by });
     };
-    const error = unread ?? exporting.error;
 
     return (
         <section className="group">
             <div className="line">
-                <h2>Links</h2>
+                <h2>
+                    <InPlace error={exporting.error ?? (list && unread)}>
+                        <span>Links</span>
+                    </InPlace>
+                </h2>
                 {user?.user_id && (
                     <Whose
                         me={user.user_id}
@@ -127,8 +130,11 @@ const Links = ({ list, isAsking, error: unread, filters, onFilter }: LinksProps)
             </div>
             {searchOpen && <SearchField q={filters.q} onSearch={(q) => onFilter({ ...filters, q })} onClose={toggleSearch} />}
             {filtersOpen && <FilterChips filters={filters} onChange={onFilter} />}
-            {error && <Note>{error}</Note>}
-            {(list || !unread) && (
+            {answer.tag === 'failed' ? (
+                <Unread face={lynx} busy={answer.busy}>
+                    {answer.error}
+                </Unread>
+            ) : (
                 <Unroll ready={list !== undefined}>
                     {list?.items.length === 0 && (
                         <Empty face={lynx}>{isFiltered(filters) ? 'Nothing found' : 'No links yet'}</Empty>
