@@ -39,7 +39,6 @@ export interface UserInfo {
 
 export interface AuthModeResponse {
     readonly mode: string;
-    readonly short_code_max_length: number;
     readonly oauth?: OAuthFrontendConfig;
 }
 

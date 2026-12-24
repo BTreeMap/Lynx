@@ -2,12 +2,11 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Link as LinkIcon } from 'lucide-react';
 import { Button } from '#kit/Button.tsx';
 import { Note } from '#kit/Note.tsx';
+import { SIZE, tooLong } from '#kit/sizes.ts';
 import { apiClient } from '../../api';
-import { shortCodeMaxLength } from '../../auth/model';
-import { useAuth } from '../../hooks/useAuth';
 import type { ShortenedUrl } from '../../types';
 import { extractErrorMessage } from '../../utils/errorHandling';
-import { withoutHttps } from '../../utils/url';
+import { normalizeOriginalUrl, withoutHttps } from '../../utils/url';
 
 type Creating =
     | { readonly tag: 'idle' }
@@ -15,7 +14,6 @@ type Creating =
     | { readonly tag: 'failed'; readonly message: string };
 
 export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreated: (url: ShortenedUrl) => void }) => {
-    const { state } = useAuth();
     const [destination, setDestination] = useState('');
     const [code, setCode] = useState('');
     const [creating, setCreating] = useState<Creating>({ tag: 'idle' });
@@ -25,9 +23,13 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
         event.preventDefault();
         if (creating.tag === 'busy') return;
         if (!destination.trim()) return first.current?.focus();
+        const custom_code = code.trim() || undefined;
+        const message =
+            tooLong('The destination', normalizeOriginalUrl(destination), SIZE.link) ??
+            tooLong('The short code', custom_code ?? '', SIZE.name);
+        if (message) return setCreating({ tag: 'failed', message });
         setCreating({ tag: 'busy' });
         try {
-            const custom_code = code.trim() || undefined;
             onCreated(await apiClient.createUrl({ url: destination, custom_code }));
         } catch (cause) {
             const message = extractErrorMessage(cause, 'Lynx could not create the link. Try again.');
@@ -63,7 +65,6 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
                             autoCapitalize="none"
                             autoComplete="off"
                             spellCheck={false}
-                            maxLength={shortCodeMaxLength(state)}
                             value={code}
                             onChange={(event) => setCode(event.target.value)}
                         />

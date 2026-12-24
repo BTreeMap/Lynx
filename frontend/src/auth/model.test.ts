@@ -10,7 +10,6 @@ import {
     oauthClient,
     parseServerConfig,
     pendingCredential,
-    shortCodeMaxLength,
     type AuthState,
 } from './model';
 
@@ -23,7 +22,6 @@ const OAUTH_CLIENT: OAuthFrontendConfig = {
 
 const response = (overrides: Partial<AuthModeResponse> = {}): AuthModeResponse => ({
     mode: 'oauth',
-    short_code_max_length: 50,
     ...overrides,
 });
 
@@ -61,23 +59,6 @@ describe('parseServerConfig', () => {
             mode: 'oauth',
             oauth: null,
         });
-    });
-
-    it.each([
-        ['zero', 0],
-        ['negative', -1],
-        ['fractional', 12.5],
-        ['not a number', Number.NaN],
-    ])('falls back to the default length when the server sends a %s value', (_label, value) => {
-        expect(
-            shortCodeMaxLength(boot(response({ mode: 'none', short_code_max_length: value }))),
-        ).toBe(50);
-    });
-
-    it('keeps a valid length', () => {
-        expect(
-            shortCodeMaxLength(boot(response({ mode: 'none', short_code_max_length: 12 }))),
-        ).toBe(12);
     });
 });
 
