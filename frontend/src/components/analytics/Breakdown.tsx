@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Button } from '#kit/Button.tsx';
-import { Note } from '#kit/Note.tsx';
+import { Unread } from '#kit/Unread.tsx';
 import { Unroll } from '#kit/Unroll.tsx';
 import { useAnswer, useKept } from '#kit/useAnswer.ts';
 import { day } from '#kit/words.ts';
+import { lynx } from '../../face';
 import { groups } from '../../sources';
 import { formatCount, formatHour } from '../../utils/format';
 import type { Group } from './dimensions';
@@ -22,7 +23,8 @@ const ROWS = 6;
 export const Breakdown = ({ code }: { code: string }) => {
     const [by, setBy] = useState<(typeof TABS)[number]['by']>('country');
     // Old rows stay until next are here: what is below keeps its place.
-    const [{ value, error }, isAsking] = useKept(useAnswer(groups(code, by)));
+    const [answer, isAsking] = useKept(useAnswer(groups(code, by)));
+    const { value } = answer;
     return (
         <section className="group">
             <div className="tabs" role="group" aria-label="Clicks by">
@@ -32,8 +34,11 @@ export const Breakdown = ({ code }: { code: string }) => {
                     </Button>
                 ))}
             </div>
-            {error && <Note>{error}</Note>}
-            {(value || !error) && (
+            {answer.tag === 'failed' ? (
+                <Unread face={lynx} busy={answer.busy}>
+                    {answer.error}
+                </Unread>
+            ) : (
                 <Unroll ready={value !== undefined}>{value && <Bars key={by} groups={value} isAsking={isAsking} />}</Unroll>
             )}
         </section>

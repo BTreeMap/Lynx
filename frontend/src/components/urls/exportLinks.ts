@@ -35,13 +35,13 @@ const downloadJson = (filename: string, payload: unknown): void => {
 
 export interface LinkExport {
     readonly isExporting: boolean;
-    readonly error: string | null;
+    readonly error: string | undefined;
     readonly exportJson: () => void;
 }
 
 export const useLinkExport = (): LinkExport => {
     const [isExporting, setIsExporting] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<string>();
     const controllerRef = useRef<AbortController | null>(null);
 
     useEffect(() => () => controllerRef.current?.abort(), []);
@@ -51,7 +51,7 @@ export const useLinkExport = (): LinkExport => {
         const controller = new AbortController();
         controllerRef.current = controller;
         setIsExporting(true);
-        setError(null);
+        setError(undefined);
 
         void collectAllLinks(controller.signal)
             .then((links) => {
@@ -61,7 +61,7 @@ export const useLinkExport = (): LinkExport => {
             })
             .catch((cause: unknown) => {
                 if (controller.signal.aborted) return;
-                setError(extractErrorMessage(cause, 'Lynx could not export your links. Try again.'));
+                setError(extractErrorMessage(cause, 'Could not export'));
             })
             .finally(() => {
                 controllerRef.current = null;

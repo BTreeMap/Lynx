@@ -1,7 +1,8 @@
 import { useId, useMemo, useState, type PointerEvent } from 'react';
-import { Note } from '#kit/Note.tsx';
+import { Unread } from '#kit/Unread.tsx';
 import { useAnswer } from '#kit/useAnswer.ts';
 import { day } from '#kit/words.ts';
+import { lynx } from '../../face';
 import { clicks } from '../../sources';
 import type { ShortenedUrl } from '../../types';
 import { formatCount } from '../../utils/format';
@@ -12,7 +13,8 @@ export const Clicks = ({ url }: { url: ShortenedUrl }) => {
     const created = url.created_at;
     const [now] = useState(Date.now);
     const days = useMemo(() => daysSince(created * 1000, now), [created, now]);
-    const { value: response, error } = useAnswer(clicks(url));
+    const answer = useAnswer(clicks(url));
+    const { value: response } = answer;
     const [waited] = useState(!response);
     const counts = useMemo(() => clicksPerDay(days, response?.aggregates ?? []), [days, response]);
     const [at, setAt] = useState<number | null>(null);
@@ -28,8 +30,11 @@ export const Clicks = ({ url }: { url: ShortenedUrl }) => {
                     {at !== null && `, ${day(days[at])}`}
                 </span>
             </p>
-            {error && <Note>{error}</Note>}
-            {(response || !error) && (
+            {answer.tag === 'failed' ? (
+                <Unread face={lynx} busy={answer.busy}>
+                    {answer.error}
+                </Unread>
+            ) : (
                 <div className={waited && response ? 'rise' : undefined} aria-busy={!response}>
                     <Chart days={days} counts={counts} at={at} onPoint={setAt} />
                     <div className="line soft small">

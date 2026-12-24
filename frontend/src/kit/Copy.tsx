@@ -14,7 +14,7 @@ const shown = (state: Copying, icon: LucideIcon) => ({ idle: icon, busy: icon, d
 // Screen readers miss icon change.
 const Said = ({ state }: { state: Copying }) => (
     <span role="status" className="said">
-        {{ idle: "", busy: "", done: "Copied", failed: "Your browser did not allow the copy" }[state]}
+        {{ idle: "", busy: "", done: "Copied", failed: "Not copied" }[state]}
     </span>
 );
 

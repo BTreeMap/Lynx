@@ -16,7 +16,7 @@ export type Fresh<T> = { readonly tag: "fresh"; readonly value: T; readonly erro
 export type Answer<T> =
     | { readonly tag: "waiting"; readonly value?: undefined; readonly error?: undefined }
     | { readonly tag: "old"; readonly value: T; readonly error?: string }
-    | { readonly tag: "failed"; readonly value?: undefined; readonly error: string }
+    | { readonly tag: "failed"; readonly value?: undefined; readonly error: string; readonly busy: boolean } // busy: asked again
     | Fresh<T>;
 
 export const WAITING: Answer<never> = { tag: "waiting" };
@@ -125,6 +125,11 @@ export function changed(name: string): void {
     each(name, (cell) => cell.put(time.change(cell.times, now())));
 }
 
+// Failed questions of open screens, once more.
+export function retry(): void {
+    for (const cell of [...cells.values()]) if (cell.screens.size > 0 && time.isLost(cell.times)) cell.put(time.change(cell.times, now()));
+}
+
 // Same for one, done when new answer here.
 export function again<T>(source: Source<T>): Promise<T> {
     changed(source.key);
@@ -147,6 +152,8 @@ export function extend<T>(source: Source<T>, how: (value: T) => T): void {
     const cell = cellOf<T>(source.key);
     if (time.isKnown(cell.times)) cell.put(cell.times, how(cell.value as T));
 }
+
+const isSame = (a: Partial<Record<string, unknown>>, b: Partial<Record<string, unknown>>) => ["tag", "value", "error", "busy"].every((part) => a[part] === b[part]);
 
 // One screen showing one source.
 export class Look<T> {
@@ -180,13 +187,17 @@ export class Look<T> {
 
     // Same object until something changes.
     readonly answer = (): Answer<T> => {
-        const { times, value, failure } = this.cell;
-        const fresh = time.isFresh(times, this.since);
-        const known = fresh || time.isKnown(times);
-        const failed = time.isFailed(times, this.since);
-        const next = { tag: fresh ? "fresh" : known ? "old" : failed ? "failed" : "waiting", value: known ? value : undefined, error: failed ? (failure as Error).message : undefined };
-        const { seen } = this;
-        if (next.tag !== seen.tag || next.value !== seen.value || next.error !== seen.error) this.seen = next as Answer<T>;
+        const { cell, since, seen } = this;
+        const { times } = cell;
+        const value = cell.value as T;
+        const error = time.isFailed(times, since) ? (cell.failure as Error).message : undefined;
+        let next: Answer<T> = WAITING;
+        if (time.isFresh(times, since)) next = { tag: "fresh", value };
+        else if (time.isKnown(times)) next = { tag: "old", value, error };
+        else if (error !== undefined) next = { tag: "failed", error, busy: false };
+        // asked again: stays until answer is here
+        else if (seen.tag === "failed") next = { ...seen, busy: true };
+        if (!isSame(next, seen)) this.seen = next;
         return this.seen;
     };
 }

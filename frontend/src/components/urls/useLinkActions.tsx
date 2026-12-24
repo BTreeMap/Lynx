@@ -1,22 +1,22 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ExternalLink, Pencil, Power, PowerOff } from 'lucide-react';
 import { MenuItem } from '#kit/Menu.tsx';
+import { useAction } from '#kit/useAction.ts';
 import { useConfirm } from '#kit/useConfirm.tsx';
 import { UserItems } from '#kit/Whose.tsx';
 import { apiClient } from '../../api';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
-import { showLink } from '../../sources';
+import { readable, showLink } from '../../sources';
 import type { ShortenedUrl } from '../../types';
-import { extractErrorMessage } from '../../utils/errorHandling';
 import { NO_FILTERS, writeFilters } from './filters';
 import { LinkTile } from './LinkTile';
 
 export interface LinkActions {
     readonly items: ReactNode;
     readonly question: ReactNode;
-    readonly error: string | null;
+    readonly error: string | undefined;
 }
 
 /** For row and page alike. */
@@ -24,7 +24,7 @@ export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActi
     const user = currentUser(useAuth().state);
     const navigate = useNavigate();
     const [question, confirm] = useConfirm();
-    const [error, setError] = useState<string | null>(null);
+    const { error, run } = useAction();
     const { short_code: code, created_by: creator, is_active: active } = url;
 
     // Deactivate cuts people off, so asks. Reactivate undoes itself.
@@ -36,14 +36,13 @@ export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActi
             action: 'Deactivate',
         };
         if (active && !(await confirm(ask))) return;
-        setError(null);
-        try {
-            await (active ? apiClient.deactivateUrl(code) : apiClient.reactivateUrl(code));
+        void run(async () => {
+            const [change, failure] = active
+                ? [apiClient.deactivateUrl(code), 'Could not deactivate']
+                : [apiClient.reactivateUrl(code), 'Could not reactivate'];
+            await change.catch(readable(failure));
             showLink({ ...url, is_active: !active });
-        } catch (cause) {
-            const verb = active ? 'deactivate' : 'reactivate';
-            setError(extractErrorMessage(cause, `Lynx could not ${verb} the link. Try again.`));
-        }
+        });
     };
 
     const items = (

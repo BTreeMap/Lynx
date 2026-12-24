@@ -72,11 +72,11 @@ impl IntoResponse for ApiError {
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
             ApiError::TooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
-                "This is more than Lynx takes at once: 2 MiB.".to_string(),
+                "This request is too large. The limit is 2 MiB.".to_string(),
             ),
             ApiError::Internal(cause) => {
                 tracing::error!("{cause}");
-                let told = "Lynx could not finish this. Try again.".to_string();
+                let told = "The request failed.".to_string();
                 (StatusCode::INTERNAL_SERVER_ERROR, told)
             }
         };
@@ -158,7 +158,7 @@ fn random_code(length: usize) -> String {
 }
 
 pub(super) fn no_such_link() -> ApiError {
-    ApiError::NotFound("Lynx has no link with this short code.".to_string())
+    ApiError::NotFound("This link does not exist.".to_string())
 }
 
 fn fits(text: &str, what: &str, most: usize) -> Result<(), ApiError> {
@@ -166,7 +166,7 @@ fn fits(text: &str, what: &str, most: usize) -> Result<(), ApiError> {
         return Ok(());
     }
     Err(ApiError::BadRequest(format!(
-        "The {what} is longer than {most} bytes. Shorten it."
+        "The {what} is too long. The limit is {most} bytes."
     )))
 }
 
@@ -178,18 +178,13 @@ fn destination(text: &str) -> Result<&str, ApiError> {
     }
     fits(destination, "destination", MAX_DESTINATION_BYTES)?;
     if location_header(destination).is_none() {
-        return Err(ApiError::BadRequest(
-            "A destination can have only visible ASCII characters. Percent-encode the rest."
-                .to_string(),
-        ));
+        return Err(ApiError::BadRequest("Not percent-encoded.".to_string()));
     }
     // `example.com:80` parses: scheme with dot, then no slash.
     let absolute = Url::parse(destination)
         .is_ok_and(|url| !(url.cannot_be_a_base() && url.scheme().contains('.')));
     if !absolute {
-        return Err(ApiError::BadRequest(
-            "Enter the whole destination, starting with https://.".to_string(),
-        ));
+        return Err(ApiError::BadRequest("Not a valid URL.".to_string()));
     }
     Ok(destination)
 }
@@ -250,13 +245,11 @@ pub async fn create_url(
             .map_err(|e| {
                 // PostgreSQL text cannot hold NUL. It looks anyway, so nothing here does.
                 if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("22021") {
-                    return ApiError::BadRequest(
-                        "A short code cannot contain a NUL character.".to_string(),
-                    );
+                    return ApiError::BadRequest("Contains a NUL character.".to_string());
                 }
                 ApiError::Internal(format!("Failed to create URL with custom code: {}", e))
             })?
-            .ok_or_else(|| ApiError::Conflict("This short code is taken.".to_string()))?
+            .ok_or_else(|| ApiError::Conflict("Already taken.".to_string()))?
     } else {
         let state = Arc::clone(&state);
         finish(async move { create_with_random_code(&state, &url, created_by.as_deref()).await })
@@ -431,9 +424,9 @@ async fn visible_to(db: &PgPool, claims: &Option<AuthClaims>) -> Result<Option<S
         return Ok(None);
     }
     let caller = claims.as_ref().and_then(AuthClaims::user_id);
-    caller.map(Some).ok_or_else(|| {
-        ApiError::Forbidden("Your sign-in names no user. Sign in again.".to_string())
-    })
+    caller
+        .map(Some)
+        .ok_or_else(|| ApiError::Forbidden("Your sign-in has no user ID.".to_string()))
 }
 
 fn position(cursor: &str) -> Result<(i64, i64), ApiError> {
@@ -543,6 +536,72 @@ pub async fn get_auth_mode(State(state): State<Arc<AppState>>) -> Json<AuthModeR
     })
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    /// Absent when there is filter only.
+    #[serde(default)]
+    pub q: String,
+    /// "__null__": links without creator.
+    pub created_by: Option<String>,
+    /// Inclusive.
+    pub created_from: Option<i64>,
+    /// Exclusive.
+    pub created_to: Option<i64>,
+    pub is_active: Option<bool>,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
+    pub cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct SearchResponse {
+    pub items: Vec<ShortenedUrlResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+pub async fn search_urls(
+    State(state): State<Arc<AppState>>,
+    Extension(claims): Extension<Option<AuthClaims>>,
+    Query(query): Query<SearchQuery>,
+) -> Result<Json<SearchResponse>, ApiError> {
+    let q = query.q.trim();
+    let filtered = query.created_by.is_some()
+        || query.created_from.is_some()
+        || query.created_to.is_some()
+        || query.is_active.is_some();
+    if q.is_empty() && !filtered {
+        return Err(ApiError::BadRequest(
+            "Enter a search term or choose a filter.".to_string(),
+        ));
+    }
+
+    fits(q, "search", MAX_SEARCH_BYTES)?;
+
+    let filter = Filter {
+        visible_to: visible_to(&state.db, &claims).await?,
+        owner: match query.created_by {
+            None => Owner::Anyone,
+            Some(id) if id == "__null__" => Owner::Nobody,
+            Some(id) => Owner::User(id),
+        },
+        text: (!q.is_empty()).then(|| q.to_string()),
+        created_from: query.created_from,
+        created_to: query.created_to,
+        active: query.is_active,
+        after: query.cursor.as_deref().map(position).transpose()?,
+    };
+    let (items, next_cursor) = page(&state, &filter, query.limit)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Search failed: {}", e)))?;
+    Ok(Json(SearchResponse {
+        items,
+        has_more: next_cursor.is_some(),
+        next_cursor,
+    }))
+}
+
 #[cfg(test)]
 mod authorization_tests {
     use super::*;
@@ -621,70 +680,4 @@ mod authorization_tests {
         let refused = visible_to(&db, &Some(nameless)).await.unwrap_err();
         assert_eq!(refused.status_code(), StatusCode::FORBIDDEN);
     }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SearchQuery {
-    /// Absent when there is filter only.
-    #[serde(default)]
-    pub q: String,
-    /// "__null__": links without creator.
-    pub created_by: Option<String>,
-    /// Inclusive.
-    pub created_from: Option<i64>,
-    /// Exclusive.
-    pub created_to: Option<i64>,
-    pub is_active: Option<bool>,
-    #[serde(default = "default_limit")]
-    pub limit: i64,
-    pub cursor: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct SearchResponse {
-    pub items: Vec<ShortenedUrlResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-    pub has_more: bool,
-}
-
-pub async fn search_urls(
-    State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
-    Query(query): Query<SearchQuery>,
-) -> Result<Json<SearchResponse>, ApiError> {
-    let q = query.q.trim();
-    let filtered = query.created_by.is_some()
-        || query.created_from.is_some()
-        || query.created_to.is_some()
-        || query.is_active.is_some();
-    if q.is_empty() && !filtered {
-        return Err(ApiError::BadRequest(
-            "Enter something to search for, or choose a filter.".to_string(),
-        ));
-    }
-
-    fits(q, "search", MAX_SEARCH_BYTES)?;
-
-    let filter = Filter {
-        visible_to: visible_to(&state.db, &claims).await?,
-        owner: match query.created_by {
-            None => Owner::Anyone,
-            Some(id) if id == "__null__" => Owner::Nobody,
-            Some(id) => Owner::User(id),
-        },
-        text: (!q.is_empty()).then(|| q.to_string()),
-        created_from: query.created_from,
-        created_to: query.created_to,
-        active: query.is_active,
-        after: query.cursor.as_deref().map(position).transpose()?,
-    };
-    let (items, next_cursor) = page(&state, &filter, query.limit)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Search failed: {}", e)))?;
-    Ok(Json(SearchResponse {
-        items,
-        has_more: next_cursor.is_some(),
-        next_cursor,
-    }))
 }

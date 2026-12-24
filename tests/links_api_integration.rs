@@ -148,7 +148,7 @@ async fn test_create_refuses_a_destination_http_cannot_carry(db: PgPool) {
     for body in bodies {
         let (status, error) = send(&app, "POST", "/api/urls", Some(body)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(error["error"].as_str().unwrap().contains("Percent-encode"));
+        assert!(error["error"].as_str().unwrap().contains("percent-encoded"));
     }
     let (status, _) = send(&app, "GET", &format!("/api/urls/{}", encoded("raw")), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -169,7 +169,7 @@ async fn test_lengths_are_limited_in_bytes(db: PgPool) {
     ] {
         let (status, error) = send(&app, "POST", "/api/urls", Some(body)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(error["error"].as_str().unwrap().contains("is longer than"));
+        assert!(error["error"].as_str().unwrap().contains("is too long"));
     }
     for (bytes, expected) in [(1024, StatusCode::OK), (1025, StatusCode::BAD_REQUEST)] {
         let uri = format!("/api/urls/search?q={}", "a".repeat(bytes));

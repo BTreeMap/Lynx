@@ -1,7 +1,13 @@
 /** As axios throws it, body = server's `ErrorResponse`. */
 interface ApiErrorShape {
-    response?: { data?: { error?: string } };
+    response?: { status?: number; data?: { error?: string } };
 }
 
-export const extractErrorMessage = (err: unknown, fallback: string): string =>
-    (err as ApiErrorShape).response?.data?.error || fallback;
+export const statusOf = (err: unknown): number | undefined => (err as ApiErrorShape).response?.status;
+
+/** Server's reason, if it gave one. `failure`: what did not happen, when it has none. */
+export const extractErrorMessage = (err: unknown, failure: string): string => {
+    const { response } = err as ApiErrorShape;
+    if (!response) return 'No response';
+    return (statusOf(err)! < 500 && response.data?.error) || failure;
+};
