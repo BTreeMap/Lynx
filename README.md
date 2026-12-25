@@ -82,4 +82,4 @@ Clicks are written every few seconds. `docker stop` lets Lynx write the last one
 
 [AGENTS.md](AGENTS.md) has the build commands and the rules every change follows. [docs/performance.md](docs/performance.md) explains the design of the redirect path.
 
-MIT licensed. Lynx has three siblings: [Serval](https://github.com/BTreeMap/Serval) serves text from stable URLs, [Eider](https://github.com/BTreeMap/Eider) keeps a list of your DuckDuckGo aliases, and [Nuthatch](https://github.com/BTreeMap/Nuthatch) is a server for the Bitwarden apps.
+MIT licensed.
