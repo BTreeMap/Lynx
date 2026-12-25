@@ -11,7 +11,7 @@ permissions: {}
 jobs:
   external-harness:
     name: External Harness
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'workflow_dispatch' }}
     permissions:
       contents: read
@@ -20,7 +20,7 @@ jobs:
       DATABASE_URL: postgresql://lynx:lynx_password@localhost:5432/lynx
     services:
       postgres:
-        image: postgres:18-alpine3.23
+        image: postgres:19-alpine3.23
         env:
           POSTGRES_USER: lynx
           POSTGRES_PASSWORD: lynx_password
