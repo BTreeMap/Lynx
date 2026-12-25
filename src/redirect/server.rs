@@ -331,14 +331,7 @@ fn redirect(
         framing.close,
     );
     if let Some((config, _)) = &core.shared.analytics {
-        let header = |name: &str| {
-            request
-                .headers
-                .iter()
-                .find(|header| header.name.eq_ignore_ascii_case(name))
-                .and_then(|header| std::str::from_utf8(header.value).ok())
-        };
-        let mut client_ip = extract_client_ip(&header, peer, config);
+        let mut client_ip = extract_client_ip(request.headers, peer, config);
         if config.ip_anonymization {
             client_ip = anonymize_ip(client_ip);
         }

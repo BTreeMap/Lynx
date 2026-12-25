@@ -100,7 +100,7 @@ Behind a proxy, the peer address is that of the proxy, so `ANALYTICS_TRUSTED_PRO
 | Mode | Source |
 |---|---|
 | `none` | The peer address. Correct only without a proxy |
-| `standard` | `Forwarded` or `X-Forwarded-For`, read from the right, past the trusted proxies: the ranges in `ANALYTICS_TRUSTED_PROXIES`, or the last `ANALYTICS_NUM_TRUSTED_PROXIES` |
+| `standard` | `X-Forwarded-For`, or `Forwarded` in a request without it, read from the right, past the trusted proxies: the ranges in `ANALYTICS_TRUSTED_PROXIES`, or the last `ANALYTICS_NUM_TRUSTED_PROXIES`. A proxy that writes only `Forwarded` has to remove `X-Forwarded-For`, since a client could send it |
 | `cloudflare` | `CF-Connecting-IP`. Correct only if the redirect port is reachable through Cloudflare alone, since any other client could forge the header |
 
 With `ANALYTICS_IP_ANONYMIZATION=true`, Lynx truncates an IPv4 address to its first 24 bits and an IPv6 address to its first 48 bits before the lookup. This makes the locations coarser.
