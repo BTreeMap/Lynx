@@ -179,7 +179,7 @@ LYNX_E2E_CONTAINER=lynx LYNX_E2E_CONCURRENCY=100 \
   cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
 ```
 
-CI gate: `quality-gate.yml`, on pull requests to `main` or by manual dispatch.
+CI gate: `quality-gate.yml`, on pull requests and pushes to `main`, or by manual dispatch. Image is published only for push that passed it.
 
 ## Layout
 

@@ -2,8 +2,8 @@
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `quality-gate.yml` | Pull requests to `main`, or by hand | Format and lint; tests on PostgreSQL 16 and 18; build the amd64 image; external harness against it |
-| `docker-publish.yml` | Push to `main`, and daily at 04:00 and 16:00 UTC | Build the amd64 and arm64 images and publish them to GHCR, one run after another |
+| `quality-gate.yml` | Pull requests to `main`, push to `main`, or by hand | Format and lint; tests on PostgreSQL 16 and 18; build the amd64 image; external harness against it |
+| `docker-publish.yml` | After `quality-gate.yml` passes for a push to `main` | Build the amd64 and arm64 images and publish them to GHCR, one run after another |
 | `integration-tests.yml` | After `docker-publish.yml`, or by hand | External harness against the published image |
 | `performance-benchmark.yml` | After `docker-publish.yml`, or by hand | Load benchmarks and flamegraphs; see [docs/measurement.md](../../docs/measurement.md) |
 | `build-binaries.yml` | Push to `main` | Build Linux binaries (amd64, arm64), kept as artifacts for 30 days |
