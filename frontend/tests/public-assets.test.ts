@@ -50,26 +50,6 @@ describe('index.html', () => {
             expect(body).not.toContain('--');
         }
     });
-
-    /* Safari before 26 shows no SVG icon. */
-    it.each([
-        ['ICO fallback', /rel="icon"[^>]*href="\/favicon\.ico"/],
-        ['SVG icon', /rel="icon"[^>]*href="\/favicon\.svg"[^>]*type="image\/svg\+xml"/],
-        ['Apple touch icon', /rel="apple-touch-icon"[^>]*href="\/apple-touch-icon\.png"/],
-        ['web manifest', /rel="manifest"[^>]*href="\/manifest\.webmanifest"/],
-    ])('declares the %s', (_label, pattern) => {
-        expect(indexHtml()).toMatch(pattern);
-    });
-
-    it('ships every icon it declares', () => {
-        const declared = [...indexHtml().matchAll(/href="\/([^"]+\.(?:ico|svg|png|json))"/g)].map(
-            (match) => match[1],
-        );
-        expect(declared.length).toBeGreaterThan(0);
-        for (const file of declared) {
-            expect(readdirSync(publicDir)).toContain(file);
-        }
-    });
 });
 
 it('the drawn face is the icon', () => {

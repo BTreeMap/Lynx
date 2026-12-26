@@ -128,7 +128,7 @@ Here:
 - One way each: current time = `clock::unix_now()`; HTTP from dashboard = `apiClient` (`src/api.ts`: base URL, bearer token, code encoding, typing), never `fetch` or `axios` in component; token = `auth/tokenStore.ts`; wire types = `src/types.ts`.
 - Dashboard: platform APIs must be Baseline widely available. Never patch built-in prototypes. No chart library.
 - `analytics/aggregator.rs`, `api/handlers.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
-- Copies that change together: `public/favicon.svg` (only icon source), same shapes in `src/face.tsx`, rasters from `scripts/icons.sh` (rsvg-convert, ImageMagick, run by hand), four icon links in `index.html`; `tests/public-assets.test.ts` checks. Kit tests import vitest here.
+- Copies that change together: `icon/mark.svg` (only icon source), same shapes in `src/face.tsx`, icons and manifest in `public/` from `src/kit/icons.sh` (rsvg-convert, ImageMagick, run by hand); `kit/icons.test.ts`, `tests/public-assets.test.ts` check. Kit tests import vitest here.
 
 ## 7. Interface is calm, exact, consistent
 

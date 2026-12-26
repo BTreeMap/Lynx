@@ -22,6 +22,12 @@ It has four layers, and each works without the one above it.
 - **Say what a person does not know.** A prompt that was closed needs no message: whoever closed it knows, and the button is still there.
 - **Someone is home.** The animal sleeps on locked and empty screens, and wakes when you reach for the button.
 
+## The icon
+
+An app has one drawing of its animal, `icon/mark.svg`, on a tile of 32 by 32. `src/kit/icons.sh` makes the files in `public/` from it, with the app's name from the title in `index.html`. `icons.test.ts` fails when the page does not offer one of them.
+
+A phone cuts the tile to a shape of its own: an iPhone rounds the corners, and on Android the maker or the user chooses a circle, a rounded square or something else. `apple-touch-icon.png` and `icon-maskable-512.png` are therefore black to every edge. What makes the animal recognizable lies within a circle of 80% of the width, which no Android shape cuts.
+
 ## Colours from a string
 
 `tone(id)` gives one of eight tones, and `tones(id, n)` gives up to eight that never repeat. The first tone stays the same however many you ask for. `data-tone` on an element sets `--hue` and `--step`, and the theme in `kit.css` sets how light and how strong the colour is.
