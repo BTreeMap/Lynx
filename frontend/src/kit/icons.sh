@@ -19,11 +19,10 @@ png 7 1 512 icon-512
 # Phone cuts its own shape: black to every edge. No Android shape cuts centre circle, 80 % wide.
 png 0 0.9 180 apple-touch-icon
 png 0 0.78 512 icon-maskable-512
-# Safari before 26 shows no SVG icon.
-png 7 1 16 favicon-16
-png 7 1 32 favicon-32
-convert public/favicon-16.png public/favicon-32.png public/favicon.ico
-rm public/favicon-16.png public/favicon-32.png
+# Safari before 26 shows no SVG icon. It takes largest size in file; phone at 3x needs 48.
+png 7 1 48 favicon
+convert public/favicon.png public/favicon.ico
+rm public/favicon.png
 
 cat > public/manifest.webmanifest <<END
 {

@@ -8,7 +8,7 @@ const read = (path: string) => readFileSync(at(path), "utf8");
 test("the page offers an icon to every phone and browser", () => {
     const page = read("index.html");
     for (const link of [
-        `<link rel="icon" href="/favicon.ico" sizes="32x32" />`,
+        `<link rel="icon" href="/favicon.ico" sizes="48x48" />`,
         `<link rel="icon" href="/favicon.svg" type="image/svg+xml" />`,
         `<link rel="apple-touch-icon" href="/apple-touch-icon.png" />`,
         `<link rel="manifest" href="/manifest.webmanifest" />`,
