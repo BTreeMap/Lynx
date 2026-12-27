@@ -74,7 +74,7 @@ The [operations guide](docs/operations.md) covers OpenID Connect, clicks by plac
 
 Back up the PostgreSQL database. Everything Lynx knows is in it. The [operations guide](docs/operations.md#backup-and-recovery) has the commands.
 
-To upgrade, run `docker compose pull` and `docker compose up -d`. Lynx updates its tables when it starts. The compose file runs `latest`, the newest version on the main branch and the one this page describes. To stay on a [release](https://github.com/BTreeMap/Lynx/releases), set `LYNX_IMAGE_TAG` in `.env` and follow the README of that release, because its settings may differ.
+To upgrade, run `docker compose pull` and `docker compose up -d`. Lynx updates its tables when it starts. The compose file runs `latest`, the newest version on the main branch and the one this page describes. To follow [releases](https://github.com/BTreeMap/Lynx/releases) instead, set `LYNX_IMAGE_TAG=stable` in `.env` and read the README of that release, because its settings may differ.
 
 Clicks are written every few seconds. `docker stop` lets Lynx write the last ones; killing it loses them.
 

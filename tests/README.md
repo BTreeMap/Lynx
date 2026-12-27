@@ -52,6 +52,6 @@ cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
 
 ## CI
 
-- The PR quality gate runs the unit and integration tests on PostgreSQL 16 and 18, builds the image, and runs the external harness against it, with analytics on, a read-only file system and no capabilities.
-- After each image is published to GHCR, the integration workflow runs the external harness against that image.
-- The performance workflow runs the load benchmarks and flamegraphs; see [docs/measurement.md](../docs/measurement.md).
+- Every pull request runs the unit and integration tests on PostgreSQL 16 and 18. It also builds the image and runs the external harness against it, with analytics on, a read-only file system and no capabilities.
+- On `main`, the same checks run on the image that is then published.
+- The Performance workflow then runs the load benchmarks and flamegraphs on that image; see [docs/measurement.md](../docs/measurement.md).

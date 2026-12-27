@@ -94,7 +94,7 @@ The client shares the process, so most samples in `redirect-cached` are `reqwest
 
 ## CI
 
-The Performance Benchmarks workflow runs after each image is published to GHCR, or by hand. It has three jobs, each against PostgreSQL 18: the `standard` suite; the `analytics` suite with analytics off and then on, the second compared with the first; and both flamegraph scenarios. The reports and SVGs are uploaded as artifacts named after the commit, and the flamegraph summary appears on the run page.
+The Performance workflow measures each image of `main` after CI has published it, or by hand. It has three jobs, each against PostgreSQL 18: the `standard` suite; the `analytics` suite with analytics off and then on, the second compared with the first; and both flamegraph scenarios. The reports and SVGs are uploaded as artifacts named after the commit, and a summary appears on the run page.
 
 ## Evidence
 

@@ -89,7 +89,7 @@ Here:
 - Rust errors: `thiserror` types, `anyhow` at boundaries.
 - `docs/api.md` names every route, `docs/operations.md` every env var that code reads. `scripts/check-docs-drift.sh` compares; run it after touching routes or config.
 - `#[sqlx::test]` gives test a migrated database of its own (`DATABASE_URL` user must be allowed to create databases). CI runs PostgreSQL 16 and 18. GeoIP tests download MaxMind files, skip when download fails.
-- External harness (`tests/external/`) = black box against running container, started read-only, uid 1000, no capabilities, `no-new-privileges`. `tests/README.md` describes harnesses, `.github/workflows/README.md` CI and release flows.
+- External harness (`tests/external/`) = black box against running container, started read-only, uid 1000, no capabilities, `no-new-privileges`. `tests/README.md` describes harnesses.
 - Dashboard state lives in types. Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`; `components/urls/` `filters.ts`, `destinations.ts`; `components/analytics/` `days.ts`, `dimensions.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of what render can compute. Unions closed with `assertNever`. Untrusted input parsed at boundary (`parseServerConfig`, `decodeShortCodeFromApi`).
 - Dashboard tests: `x.test.ts` beside `x.ts`, node environment, pure modules only. New union variant, refused transition, parser rejection each get a case.
 - `docs/benchmarks/` = dated evidence, append-only while code it measured exists. Only place where past stays.
@@ -124,7 +124,7 @@ Here:
 Here:
 - Image holds `/lynx` and CA bundle, uid 1000. Writes no file.
 - Settings in `config/mod.rs`, read with `setting`, `choice`, `switch`. Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
-- Rust version in `Dockerfile` (1.100.1); CI takes stable. Node 26. TypeScript follows what `typescript-eslint` accepts.
+- Copies that change together: Rust version in `rust-toolchain.toml`, `Dockerfile`; Node version in `Dockerfile` and in `verify-npm-project` of BTreeMap/actions. TypeScript follows what `typescript-eslint` accepts.
 - One way each: current time = `clock::unix_now()`; HTTP from dashboard = `apiClient` (`src/api.ts`: base URL, bearer token, code encoding, typing), never `fetch` or `axios` in component; token = `auth/tokenStore.ts`; wire types = `src/types.ts`.
 - Dashboard: platform APIs must be Baseline widely available. Never patch built-in prototypes. No chart library.
 - `analytics/aggregator.rs`, `api/handlers.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
@@ -165,12 +165,13 @@ Here:
 ```bash
 cd frontend && npm ci && npm run verify          # build, lint, test
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments
+cargo clippy --all-targets -- -D warnings
 DATABASE_URL=postgresql://lynx:lynx@localhost:5432/lynx cargo test
-bash scripts/check-docs-drift.sh
+scripts/check-docs-drift.sh
+docker build -t lynx:dev . && .github/smoke-test.sh lynx:dev
 ```
 
-`build.rs` runs `npm install` and `npm run build` when npm is on PATH and `frontend/package.json` exists, then `rust-embed` embeds `frontend/dist`. Otherwise build uses whatever `frontend/dist` holds; Dockerfile relies on that, its own stage runs `npm run verify`. `docker build .` needs nothing prebuilt. `npm run dev` (port 5173) proxies `/api` to `localhost:8080`; `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env` name other servers.
+`build.rs` runs `npm ci` (when `node_modules` missing) and `npm run build`, then cargo embeds `frontend/dist`. `LYNX_SKIP_FRONTEND_BUILD=1` skips it; missing `dist` gets placeholder page. `npm run dev` (port 5173) proxies `/api` to `localhost:8080`; `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env` name other servers.
 
 Black-box suite against running server (ignored by default):
 
@@ -178,8 +179,6 @@ Black-box suite against running server (ignored by default):
 LYNX_E2E_CONTAINER=lynx LYNX_E2E_CONCURRENCY=100 \
   cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
 ```
-
-CI gate: `quality-gate.yml`, on pull requests and pushes to `main`, or by manual dispatch. Image is published only for push that passed it.
 
 ## Layout
 
@@ -195,12 +194,20 @@ CI gate: `quality-gate.yml`, on pull requests and pushes to `main`, or by manual
 | `src/cache/` | Link cache in front of `db::links`, click counter |
 | `src/analytics/` | Client IP extraction, GeoIP, aggregator |
 | `src/cursor.rs` | Signed pagination cursors |
-| `build.rs` | Code-length table, frontend build |
+| `build.rs` | Frontend build |
 | `frontend/src/kit/` | Look, loading and failure, same files in all four apps |
 | `frontend/src/` | Dashboard |
 | `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (pprof) |
 | `benches/` | Divan microbenchmarks |
 | `.github/skills/` | Submodule of [BTreeMap/SKILLs](https://github.com/BTreeMap/SKILLs); read-only here, `sync-skills.yml` bumps it |
+
+## CI and releases
+
+- Checks = `.github/workflows/checks.yml`, read rights only. Publishing waits for whole file: new check = job there, nowhere else.
+- `ci.yml`, `update-container-image-tags.yml` = same in every project. Jobs that write come only from [BTreeMap/actions](https://github.com/BTreeMap/actions); its AGENTS.md has rules for rights and caches.
+- Merge to `main` = version `x.y.z-date-commit`, published as pre-release once checks pass. x.y.z = `version` in `Cargo.toml`: change it, then `cargo check` for `Cargo.lock`. Never create release or Git tag by hand.
+- Release = pre-release box cleared on Releases page. Image tags follow.
+- Faster check still fails for every reason it failed before. Skipped, cached or narrowed so that it cannot = not a check.
 
 ## Commits
 
