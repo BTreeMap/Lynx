@@ -1,0 +1,51 @@
+name: CI
+
+# Same file in every project. Pull request: checks. Push to main: checks, then publish.
+# `publish` waits for all of checks.yml: new check goes there. `dependencies` helps later builds: nothing waits for it.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+cache-mode: none
+
+# New push to pull request ends its old run. Commits on main run side by side.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Version
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    uses: BTreeMap/actions/.github/workflows/create-version-tag.yml@main
+
+  checks:
+    name: Checks
+    permissions:
+      contents: read
+    cache-mode: write
+    uses: $/.github/workflows/checks.yml
+
+  dependencies:
+    name: Dependency cache
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    cache-mode: write
+    uses: BTreeMap/actions/.github/workflows/build-rust-dependency-cache.yml@main
+
+  publish:
+    name: Publish
+    needs: [version, checks]
+    permissions:
+      contents: write
+      packages: write
+    uses: BTreeMap/actions/.github/workflows/publish-container-image.yml@main
+    with:
+      version: ${{ needs.version.outputs.version }}

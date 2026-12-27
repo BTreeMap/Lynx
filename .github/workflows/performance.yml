@@ -1,0 +1,204 @@
+name: Performance
+
+# After CI published image of a commit on main: measures that image. docs/measurement.md.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      duration_seconds:
+        description: Duration of each stage in seconds
+        default: "30"
+      max_concurrency:
+        description: Highest number of workers
+        default: "10000"
+
+permissions: {}
+# Run after another workflow may not save caches of main: clients compile anew, 4 minutes.
+cache-mode: none
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  BENCHMARK_DURATION_SECS: ${{ inputs.duration_seconds || '30' }}
+  BENCHMARK_MAX_CONCURRENCY: ${{ inputs.max_concurrency || '10000' }}
+  LYNX_SKIP_FRONTEND_BUILD: "1"
+  RUST_LOG: info
+
+jobs:
+  load:
+    name: Load test
+    if: &published github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    services: &database
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: lynx
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 1s --health-retries 30
+    env:
+      DATABASE_URL: &url postgres://postgres:lynx@localhost:5432/postgres
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - name: Set up Rust
+        uses: BTreeMap/actions/setup-rust@main
+      - name: Start Lynx
+        run: |
+          docker run --detach --name lynx --network host --userns=host \
+            --env DATABASE_URL \
+            --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
+            --env CACHE_MAX_ENTRIES=500000 \
+            --env CACHE_FLUSH_INTERVAL_SECS=5 \
+            --env ACTOR_BUFFER_SIZE=1000000 \
+            --env ACTOR_FLUSH_INTERVAL_MS=100 \
+            "ghcr.io/${GITHUB_REPOSITORY,,}:sha-$SHA"
+      - name: Run benchmarks
+        run: |
+          ulimit -n 65535
+          cargo test --profile profiling --locked --test benchmark_harness \
+            native_external_benchmark -- --ignored --nocapture
+        env:
+          BENCHMARK_SUITE: standard
+          BENCHMARK_LABEL: postgres
+          BENCHMARK_OUTPUT_DIR: benchmark-results
+      - name: Write summary
+        if: always()
+        run: |
+          cat benchmark-results/native-benchmark-postgres.md >> "$GITHUB_STEP_SUMMARY"
+          docker logs lynx > benchmark-results/lynx-logs.txt 2>&1
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-test-${{ env.SHA }}
+          path: benchmark-results/
+          if-no-files-found: error
+          retention-days: 90
+
+  analytics:
+    name: Cost of analytics
+    if: *published
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    services: *database
+    env:
+      DATABASE_URL: *url
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - name: Set up Rust
+        uses: BTreeMap/actions/setup-rust@main
+      - name: Run benchmarks without analytics
+        run: |
+          docker run --detach --name lynx-baseline --network host --userns=host \
+            --env DATABASE_URL \
+            --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
+            --env CACHE_MAX_ENTRIES=500000 \
+            --env CACHE_FLUSH_INTERVAL_SECS=5 \
+            --env ACTOR_BUFFER_SIZE=1000000 \
+            --env ACTOR_FLUSH_INTERVAL_MS=100 \
+            --env ANALYTICS_ENABLED=false \
+            "ghcr.io/${GITHUB_REPOSITORY,,}:sha-$SHA"
+          ulimit -n 65535
+          cargo test --profile profiling --locked --test benchmark_harness \
+            native_external_benchmark -- --ignored --nocapture
+          docker rm --force lynx-baseline
+        env:
+          BENCHMARK_SUITE: analytics
+          BENCHMARK_LABEL: baseline
+          BENCHMARK_OUTPUT_DIR: benchmark-results-analytics
+      - name: Run benchmarks with analytics
+        run: |
+          docker run --detach --name lynx-analytics --network host --userns=host \
+            --env DATABASE_URL \
+            --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
+            --env CACHE_MAX_ENTRIES=500000 \
+            --env CACHE_FLUSH_INTERVAL_SECS=5 \
+            --env ACTOR_BUFFER_SIZE=1000000 \
+            --env ACTOR_FLUSH_INTERVAL_MS=100 \
+            --env ANALYTICS_ENABLED=true \
+            --env ANALYTICS_IP_ANONYMIZATION=true \
+            --env ANALYTICS_TRUSTED_PROXY_MODE=none \
+            --env ANALYTICS_FLUSH_INTERVAL_SECS=60 \
+            "ghcr.io/${GITHUB_REPOSITORY,,}:sha-$SHA"
+          ulimit -n 65535
+          cargo test --profile profiling --locked --test benchmark_harness \
+            native_external_benchmark -- --ignored --nocapture
+        env:
+          BENCHMARK_SUITE: analytics
+          BENCHMARK_LABEL: analytics
+          BENCHMARK_OUTPUT_DIR: benchmark-results-analytics
+          BENCHMARK_COMPARE_BASELINE: benchmark-results-analytics/native-benchmark-baseline.json
+      - name: Write summary
+        if: always()
+        run: |
+          cat benchmark-results-analytics/native-benchmark-analytics.md >> "$GITHUB_STEP_SUMMARY"
+          docker logs lynx-analytics > benchmark-results-analytics/lynx-analytics-logs.txt 2>&1
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cost-of-analytics-${{ env.SHA }}
+          path: benchmark-results-analytics/
+          if-no-files-found: error
+          retention-days: 90
+
+  flamegraphs:
+    name: Flamegraphs
+    if: *published
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services: *database
+    env:
+      DATABASE_URL: *url
+      RUSTFLAGS: -C force-frame-pointers=yes
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - name: Set up Rust
+        uses: BTreeMap/actions/setup-rust@main
+      - name: Capture flamegraphs
+        run: >-
+          cargo test --profile profiling --locked
+          --test performance_harness
+          representative_hot_path_flamegraphs
+          -- --ignored --nocapture
+        env:
+          PERF_FLAMEGRAPH_OUTPUT_DIR: target/flamegraphs
+          PERF_FLAMEGRAPH_FREQUENCY_HZ: "99"
+          PERF_FLAMEGRAPH_DURATION: ${{ env.BENCHMARK_DURATION_SECS }}s
+          PERF_FLAMEGRAPH_REDIRECT_CONCURRENCY: "256"
+          PERF_FLAMEGRAPH_API_CONCURRENCY: "64"
+      - name: Upload flamegraphs
+        id: flamegraphs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: flamegraphs-${{ env.SHA }}
+          path: target/flamegraphs/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Write summary
+        if: always()
+        run: |
+          {
+            cat target/flamegraphs/README.md
+            printf '\n[Download the flamegraphs](%s)\n' "$URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          URL: ${{ steps.flamegraphs.outputs.artifact-url }}
