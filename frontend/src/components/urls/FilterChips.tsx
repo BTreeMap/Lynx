@@ -1,4 +1,4 @@
-import { Choice } from '#kit/Choice.tsx';
+import { Choice } from 'noiseless';
 import { PERIODS, type Filters } from './filters';
 
 export const FilterChips = ({ filters, onChange }: { filters: Filters; onChange: (filters: Filters) => void }) => {

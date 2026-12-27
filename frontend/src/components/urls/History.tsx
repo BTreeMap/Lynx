@@ -1,10 +1,5 @@
 import { Undo2 } from 'lucide-react';
-import { IconButton } from '#kit/Button.tsx';
-import { UserId } from '#kit/Copy.tsx';
-import { InPlace } from '#kit/InPlace.tsx';
-import { Patches } from '#kit/Tile.tsx';
-import { useAction } from '#kit/useAction.ts';
-import { day } from '#kit/words.ts';
+import { day, IconButton, InPlace, Patches, useAction, UserId } from 'noiseless';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
 import { withoutHttps } from '../../utils/url';

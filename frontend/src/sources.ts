@@ -1,6 +1,4 @@
-import { again, amend, extend, settle, type Source } from '#kit/answers.ts';
-import { append, renew, type Pages } from '#kit/pages.ts';
-import { SIZE, tooLong } from '#kit/sizes.ts';
+import { answers, pages, SIZE, tooLong, type Pages, type Source } from 'noiseless';
 import { apiClient } from './api';
 import { daysSince } from './components/analytics/days';
 import { toGroups, toHours, type Dimension, type Group } from './components/analytics/dimensions';
@@ -39,12 +37,12 @@ export const links = (filters: Filters): Source<Pages<ShortenedUrl>> => ({
         if (problem) throw new Error(problem);
         return linksPage(filters, null, signal).catch(unread);
     },
-    join: (before, now) => renew(before, now, byId),
+    join: (before, now) => pages.renew(before, now, byId),
 });
 
 export const moreLinks = async (filters: Filters, next: string): Promise<void> => {
     const page = await linksPage(filters, next).catch(unread);
-    extend(links(filters), (list) => append(list, next, page, byId));
+    answers.extend(links(filters), (list) => pages.append(list, next, page, byId));
 };
 
 /** `null`: there is no such link. */
@@ -58,8 +56,8 @@ export const link = (code: string): Source<ShortenedUrl | null> => ({
 
 // On its page and in every list.
 export const showLink = (url: ShortenedUrl): void => {
-    settle(link(url.short_code), url);
-    amend<Pages<ShortenedUrl>>('links', (list) => ({
+    answers.settle(link(url.short_code), url);
+    answers.amend<Pages<ShortenedUrl>>('links', (list) => ({
         ...list,
         items: list.items.map((item) => (item.id === url.id ? url : item)),
     }));
@@ -75,7 +73,7 @@ export const historyOf = (code: string): Source<readonly UrlHistoryEntry[]> => (
 
 // With its history, together.
 export const showMoved = async (url: ShortenedUrl): Promise<void> => {
-    await again(historyOf(url.short_code)).catch(() => {});
+    await answers.again(historyOf(url.short_code)).catch(() => {});
     showLink(url);
 };
 

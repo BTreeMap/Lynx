@@ -1,4 +1,4 @@
-import { Tile } from '#kit/Tile.tsx';
+import { Tile } from 'noiseless';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
 import type { ShortenedUrl } from '../../types';

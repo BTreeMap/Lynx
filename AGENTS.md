@@ -43,7 +43,7 @@ Click counted = click kept:
 
 Client is someone else's software, value may be pasted from anywhere: honest one is never refused, never cut.
 - Input: take all that standard allows, and some drift: longer, padded, other case. Refuse only what no honest client sends, such as NUL, which PostgreSQL text cannot hold: 4xx, never 500, and honest request pays nothing for check. Output: exactly as standard says.
-- Length = one `len()` where value is saved, in server only. Bytes: name 256, line 1,024, note 16 KiB, link 64 KiB, text 8 MiB. Page allows a quarter in UTF-16 units (`kit/sizes.ts`) and says when text is longer; never `maxLength`, which cuts pasted text unseen. Columns = `text`, no length. What software makes (id, key, token) = its own format, no size here. Whole request = twice largest honest one, at least.
+- Length = one `len()` where value is saved, in server only. Bytes: name 256, line 1,024, note 16 KiB, link 64 KiB, text 8 MiB. Page allows a quarter in UTF-16 units (`SIZE` of `noiseless`) and says when text is longer; never `maxLength`, which cuts pasted text unseen. Columns = `text`, no length. What software makes (id, key, token) = its own format, no size here. Whole request = twice largest honest one, at least.
 
 ## 2. Only verified identity manages
 
@@ -114,7 +114,7 @@ Here:
 
 - First check that problem exists, then simplest design. Prefer deleting to adding. One implementation per concern. Abstraction only for second real use. Files small, single-purpose.
 - One fact, one place. So no `.env.example`. Copies that cannot be avoided are named under "Here" and change together.
-- One maintainer, four apps: same problem = same solution, same name, same words; difference needs reason. Same outright: `frontend/src/kit/`, names in `docs/`, shape of `docker-compose.yml` and `.env`, input sizes.
+- One maintainer, four apps: same problem = same solution, same name, same words; difference needs reason. Same outright: UI kit (npm package `noiseless`: change it in BTreeMap/ui, then raise it here), `frontend/icon/icons.sh`, names in `docs/`, shape of `docker-compose.yml` and `.env`, input sizes.
 - Linux only: no code, CI job or binary for another system.
 - Image = `scratch` and one static musl binary; runs as plain user, read-only, without capabilities. New runtime file only if binary cannot run without it. arm64 binary is non-PIE (Rust aarch64 musl has no static-pie): accepted.
 - Dependencies latest stable, none unused, no unused feature, test-only crate under `[dev-dependencies]`. Official actions pinned to `v{major}`.
@@ -128,7 +128,7 @@ Here:
 - One way each: current time = `clock::unix_now()`; HTTP from dashboard = `apiClient` (`src/api.ts`: base URL, bearer token, code encoding, typing), never `fetch` or `axios` in component; token = `auth/tokenStore.ts`; wire types = `src/types.ts`.
 - Dashboard: platform APIs must be Baseline widely available. Never patch built-in prototypes. No chart library.
 - `analytics/aggregator.rs`, `api/handlers.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
-- Copies that change together: `icon/mark.svg` (only icon source), same shapes in `src/face.tsx`, icons and manifest in `public/` from `src/kit/icons.sh` (rsvg-convert, ImageMagick, run by hand); `kit/icons.test.ts`, `tests/public-assets.test.ts` check. Kit tests import vitest here.
+- Copies that change together: `icon/mark.svg` (only icon source), same shapes in `src/emblem.tsx`, icons and manifest in `public/` from `icon/icons.sh` (rsvg-convert, ImageMagick, run by hand); `src/icons.test.ts`, `tests/public-assets.test.ts` check.
 
 ## 7. Interface is calm, exact, consistent
 
@@ -142,10 +142,10 @@ Who reads what:
 Words:
 - Text on screen, in CLI, log and error = least that works. Three jobs only: name a thing, say what a choice costs before it is made, say how to recover from failure. None of them, or screen already says it = delete.
 - Standard term, one name per thing. No hype, no homely word ("bound to its hostname", not "belongs to it forever"). Heading, label = noun. Button = verb. Labels of one set = one shape. Placeholder = name of value. Server "responds" and "returns"; who runs it = "server administrator". No dash, no "(s)", no "optional".
-- Full sentence only for note, question, log line, server's error. Error on screen = cause alone, one line on phone (kit README, "What fails"), so server's message is written for user.
+- Full sentence only for note, question, log line, server's error. Error on screen = cause alone, one line on phone (design guide of `noiseless`, "Failing"), so server's message is written for user.
 
 Behavior:
-- Screen work: read `frontend/src/kit/README.md` first: look, what takes time, what fails. New class in app's own CSS only when kit has none. No Tailwind, no web font, no second icon set.
+- Screen work: read `frontend/node_modules/noiseless/docs/design.md` first: look, waiting, failing. New class in app's own CSS only when `noiseless` has none. No Tailwind, no web font, no second icon set.
 - What page waits for = `Source`, shown by `useAnswer`. No loading flag, no fetch in component.
 - Nothing typed is lost; nothing on screen moves for passing state. Ask before what cannot be taken back, never before what undoes another action. Light and dark follow device.
 
@@ -153,7 +153,7 @@ Here:
 - Sources in `src/sources.ts`. Link page stands from first frame: head and number from pressed row (router `state`), chart from days alone, its line lies flat until clicks are here. First page's sources (`sourcesOf`) are read before first render, beside sign-in check: new page = add it there.
 - Changed link: `showLink` puts it on its page and in every remembered list.
 - New page starts at top (`usePlace`), same page with other filters stays.
-- Search and filters live in address (`filters.ts`), so Back, reload and bookmark keep them. Admin starts with everyone's links and narrows by `Whose` (kit) beside heading, same as in Serval. Link page gets that address in router state for its back arrow.
+- Search and filters live in address (`filters.ts`), so Back, reload and bookmark keep them. Admin starts with everyone's links and narrows by `Whose` beside heading, same as in Serval. Link page gets that address in router state for its back arrow.
 - User shows as email for self, first 8 characters of id for others. Full id always copyable (`UserId`, menus): admin acts on other people's links by it.
 - History mark = `Patches` from whole destination URL: same destination, same mark. Editor shows on it, and by `UserId` after date, only when someone else. History entry says who replaced destination; `destinationsOf` turns it into who chose it. Restore shows only where destination differs from live one.
 - Chart asks for hours and counts them by user's own days: server's `day` group is UTC. Aggregate `Unknown` in time group = clicks whose lookup is pending, so today.
@@ -195,7 +195,7 @@ LYNX_E2E_CONTAINER=lynx LYNX_E2E_CONCURRENCY=100 \
 | `src/analytics/` | Client IP extraction, GeoIP, aggregator |
 | `src/cursor.rs` | Signed pagination cursors |
 | `build.rs` | Frontend build |
-| `frontend/src/kit/` | Look, loading and failure, same files in all four apps |
+| `frontend/icon/` | Icon source `mark.svg`; `icons.sh` makes `public/` from it |
 | `frontend/src/` | Dashboard |
 | `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (pprof) |
 | `benches/` | Divan microbenchmarks |

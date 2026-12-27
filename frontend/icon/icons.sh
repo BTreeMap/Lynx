@@ -2,7 +2,7 @@
 # Every icon and manifest in public/, from icon/mark.svg and title in index.html.
 # Needs rsvg-convert, ImageMagick.
 set -eu
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/.."
 mark=$(cat icon/mark.svg)
 name=$(sed -n 's:.*<title>\(.*\)</title>.*:\1:p' index.html)
 

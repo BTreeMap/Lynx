@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { Button } from '#kit/Button.tsx';
-import { Gate } from '#kit/Gate.tsx';
-import { Note } from '#kit/Note.tsx';
+import { Button, Gate, Note } from 'noiseless';
 import { authMode } from '../auth/model';
-import { lynx } from '../face';
+import { lynx } from '../emblem';
 import { useAuth } from '../hooks/useAuth';
 import { assertNever } from '../lib/assertNever';
 
@@ -83,7 +81,7 @@ export const OAuthCallback = () => {
     })();
 
     return (
-        <Gate face={lynx}>
+        <Gate emblem={lynx}>
             <Button kind="main" busy={failure === null} onClick={() => navigate('/', { replace: true })}>
                 {failure === null ? 'Signing in' : 'Try again'}
             </Button>
