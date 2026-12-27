@@ -137,7 +137,17 @@ On a PostgreSQL server that you run yourself, the role that Lynx uses must own t
 
 ## Upgrades
 
-`docker compose pull` and `docker compose up -d` install the newest image of the main branch, or the release named by `LYNX_IMAGE_TAG`.
+`docker compose pull` and `docker compose up -d` install the newest version of the main branch. To follow releases, or to stay on one version, set `LYNX_IMAGE_TAG` in `.env`:
+
+| Tag | Image |
+|---|---|
+| `latest` | The newest version of the main branch (default) |
+| `stable` | The highest release |
+| `0.4` | The highest release of the 0.4 series |
+| `0.4.0` | The newest release numbered 0.4.0 |
+| `0.4.0-20261226-1a2b3c4` | Exactly this version |
+
+The [releases page](https://github.com/BTreeMap/Lynx/releases) lists every version. `docker compose exec lynx /lynx --version` prints the one in use.
 
 Lynx applies its schema migrations when it starts and records them in the database. An older image refuses to start on a database that a newer one has migrated, so take a backup before an upgrade: restoring it is the only way back.
 
