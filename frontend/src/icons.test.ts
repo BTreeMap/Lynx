@@ -1,7 +1,7 @@
 import { assert, test } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 
-const at = (path: string) => new URL(`../../${path}`, import.meta.url);
+const at = (path: string) => new URL(`../${path}`, import.meta.url);
 const read = (path: string) => readFileSync(at(path), "utf8");
 
 // Phone draws a letter in place of a missing icon, and nothing else fails.
@@ -21,5 +21,5 @@ test("the page offers an icon to every phone and browser", () => {
 });
 
 test("the icons are drawn from the mark", () => {
-    assert.ok(read("public/favicon.svg").includes(read("icon/mark.svg").trim()), "run src/kit/icons.sh");
+    assert.ok(read("public/favicon.svg").includes(read("icon/mark.svg").trim()), "run icon/icons.sh");
 });

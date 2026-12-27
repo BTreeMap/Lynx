@@ -1,9 +1,6 @@
 import { useState } from 'react';
 import { Link as LinkIcon } from 'lucide-react';
-import { Button } from '#kit/Button.tsx';
-import { InPlace } from '#kit/InPlace.tsx';
-import { SIZE, tooLong } from '#kit/sizes.ts';
-import { useAction } from '#kit/useAction.ts';
+import { Button, InPlace, SIZE, tooLong, useAction } from 'noiseless';
 import { normalizeOriginalUrl } from '../../utils/url';
 
 export const EditLink = ({ destination, onSave, onClose }: { destination: string; onSave: (destination: string) => Promise<void>; onClose: () => void }) => {

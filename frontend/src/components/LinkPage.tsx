@@ -1,16 +1,8 @@
 import { useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { Pencil } from 'lucide-react';
-import { Empty } from '#kit/Animal.tsx';
-import type { Answer } from '#kit/answers.ts';
-import { Button } from '#kit/Button.tsx';
-import { CopyButton } from '#kit/Copy.tsx';
-import { InPlace } from '#kit/InPlace.tsx';
-import { Menu } from '#kit/Menu.tsx';
-import { Unread } from '#kit/Unread.tsx';
-import { Unroll } from '#kit/Unroll.tsx';
-import { useAnswer, useStart } from '#kit/useAnswer.ts';
+import { Button, CopyButton, Empty, InPlace, Menu, Unread, Unroll, useAnswer, useStart, type Answer } from 'noiseless';
 import { apiClient } from '../api';
-import { lynx } from '../face';
+import { lynx } from '../emblem';
 import { historyOf, link, readable, showMoved } from '../sources';
 import type { ShortenedUrl } from '../types';
 import { buildShortLink, decodeShortCodeFromApi, linkPath, withoutHttps } from '../utils/url';
@@ -35,11 +27,11 @@ export const LinkPage = () => {
     return (
         <Page back={`/${from?.list ?? ''}`}>
             {missing ? (
-                <Empty face={lynx}>This link does not exist</Empty>
+                <Empty emblem={lynx}>This link does not exist</Empty>
             ) : url ? (
                 <Loaded key={url.id} url={url} answer={answer} />
             ) : answer.tag === 'failed' ? (
-                <Unread face={lynx} busy={answer.busy}>
+                <Unread emblem={lynx} busy={answer.busy}>
                     {answer.error}
                 </Unread>
             ) : (
@@ -100,10 +92,10 @@ const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUr
                     <Breakdown code={code} />
                 </>
             ) : (
-                <Empty face={lynx}>No clicks yet</Empty>
+                <Empty emblem={lynx}>No clicks yet</Empty>
             )}
             {history.tag === 'failed' ? (
-                <Unread face={lynx} busy={history.busy}>
+                <Unread emblem={lynx} busy={history.busy}>
                     {history.error}
                 </Unread>
             ) : (
@@ -125,7 +117,7 @@ const Edit = ({ answer, ...rest }: { answer: Answer<ShortenedUrl | null>; onSave
     const start = useStart(answer);
     if (!start && answer.tag !== 'waiting' && answer.error) {
         return (
-            <Unread face={lynx} busy={answer.tag === 'failed' && answer.busy}>
+            <Unread emblem={lynx} busy={answer.tag === 'failed' && answer.busy}>
                 {answer.error}
             </Unread>
         );

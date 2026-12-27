@@ -1,21 +1,25 @@
 import { useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Download, Search, SlidersHorizontal, type LucideIcon } from 'lucide-react';
-import { Empty } from '#kit/Animal.tsx';
-import { changed, type Answer } from '#kit/answers.ts';
-import { IconButton } from '#kit/Button.tsx';
-import { CopyButton } from '#kit/Copy.tsx';
-import { InPlace } from '#kit/InPlace.tsx';
-import { Made } from '#kit/Made.tsx';
-import { More } from '#kit/More.tsx';
-import { SearchField } from '#kit/SearchField.tsx';
-import type { Pages } from '#kit/pages.ts';
-import { Unread } from '#kit/Unread.tsx';
-import { Unroll } from '#kit/Unroll.tsx';
-import { useAnswer, useKept } from '#kit/useAnswer.ts';
-import { Whose } from '#kit/Whose.tsx';
+import {
+    answers,
+    CopyButton,
+    Empty,
+    IconButton,
+    InPlace,
+    Made,
+    More,
+    SearchField,
+    Unread,
+    Unroll,
+    useAnswer,
+    useKept,
+    Whose,
+    type Answer,
+    type Pages,
+} from 'noiseless';
 import { authMode, currentUser } from '../auth/model';
-import { lynx } from '../face';
+import { lynx } from '../emblem';
 import { useAuth } from '../hooks/useAuth';
 import { links, moreLinks } from '../sources';
 import type { ShortenedUrl } from '../types';
@@ -44,7 +48,7 @@ export const Dashboard = () => {
                     base={answer.value?.items[0]?.redirect_base_url}
                     onCreated={(url) => {
                         setMade(url);
-                        changed('links');
+                        answers.changed('links');
                     }}
                 />
             )}
@@ -62,7 +66,7 @@ const Created = ({ url, onAgain }: { url: ShortenedUrl; onAgain: () => void }) =
     const link = buildShortLink(url.short_code, url.redirect_base_url);
     return (
         <Made
-            tile={<LinkTile url={url} large />}
+            mark={<LinkTile url={url} large />}
             name={link ? withoutHttps(link) : url.short_code}
             sub={withoutHttps(url.original_url)}
             again="New link"
@@ -131,13 +135,13 @@ const Links = ({ answer, isAsking, filters, onFilter }: LinksProps) => {
             {searchOpen && <SearchField q={filters.q} onSearch={(q) => onFilter({ ...filters, q })} onClose={toggleSearch} />}
             {filtersOpen && <FilterChips filters={filters} onChange={onFilter} />}
             {answer.tag === 'failed' ? (
-                <Unread face={lynx} busy={answer.busy}>
+                <Unread emblem={lynx} busy={answer.busy}>
                     {answer.error}
                 </Unread>
             ) : (
                 <Unroll ready={list !== undefined}>
                     {list?.items.length === 0 && (
-                        <Empty face={lynx}>{isFiltered(filters) ? 'Nothing found' : 'No links yet'}</Empty>
+                        <Empty emblem={lynx}>{isFiltered(filters) ? 'Nothing found' : 'No links yet'}</Empty>
                     )}
                     <ul className="list" aria-busy={isAsking}>
                         {list?.items.map((url) => <LinkRow key={url.id} url={url} list={address} />)}

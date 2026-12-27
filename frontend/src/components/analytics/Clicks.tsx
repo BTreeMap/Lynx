@@ -1,8 +1,6 @@
 import { useId, useMemo, useState, type PointerEvent } from 'react';
-import { Unread } from '#kit/Unread.tsx';
-import { useAnswer } from '#kit/useAnswer.ts';
-import { day } from '#kit/words.ts';
-import { lynx } from '../../face';
+import { day, Unread, useAnswer } from 'noiseless';
+import { lynx } from '../../emblem';
 import { clicks } from '../../sources';
 import type { ShortenedUrl } from '../../types';
 import { formatCount } from '../../utils/format';
@@ -31,7 +29,7 @@ export const Clicks = ({ url }: { url: ShortenedUrl }) => {
                 </span>
             </p>
             {answer.tag === 'failed' ? (
-                <Unread face={lynx} busy={answer.busy}>
+                <Unread emblem={lynx} busy={answer.busy}>
                     {answer.error}
                 </Unread>
             ) : (

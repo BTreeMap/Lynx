@@ -25,5 +25,5 @@
     "noUncheckedSideEffectImports": true
   },
   "include": ["src"],
-  "exclude": ["src/kit/icons.test.ts"]
+  "exclude": ["src/icons.test.ts"]
 }

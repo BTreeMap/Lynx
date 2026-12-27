@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer } from 'react';
 import type { ReactNode } from 'react';
 import { isAxiosError } from 'axios';
-import { forgetAll, get } from '#kit/answers.ts';
+import { answers } from 'noiseless';
 import { apiClient } from '../api';
 import {
     authReducer,
@@ -44,7 +44,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const signOut = useCallback(() => {
         clearToken();
-        forgetAll();
+        answers.forget();
         dispatch({ type: 'signedOut' });
     }, []);
 
@@ -60,7 +60,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     useEffect(() => {
         if (credentialKey === null) return;
         let left = false;
-        get(ME).then(
+        answers.get(ME).then(
             (user) => {
                 if (!left) dispatch({ type: 'identified', user });
             },
@@ -100,7 +100,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             const token = selectBearerToken(tokenResponse);
             // Storage first: dispatch starts probe, which reads token there.
             writeToken(token);
-            forgetAll();
+            answers.forget();
             dispatch({ type: 'signedIn', token });
         },
         [client],

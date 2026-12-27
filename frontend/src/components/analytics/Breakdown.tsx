@@ -1,10 +1,6 @@
 import { useState } from 'react';
-import { Button } from '#kit/Button.tsx';
-import { Unread } from '#kit/Unread.tsx';
-import { Unroll } from '#kit/Unroll.tsx';
-import { useAnswer, useKept } from '#kit/useAnswer.ts';
-import { day } from '#kit/words.ts';
-import { lynx } from '../../face';
+import { Button, day, Unread, Unroll, useAnswer, useKept } from 'noiseless';
+import { lynx } from '../../emblem';
 import { groups } from '../../sources';
 import { formatCount, formatHour } from '../../utils/format';
 import type { Group } from './dimensions';
@@ -35,7 +31,7 @@ export const Breakdown = ({ code }: { code: string }) => {
                 ))}
             </div>
             {answer.tag === 'failed' ? (
-                <Unread face={lynx} busy={answer.busy}>
+                <Unread emblem={lynx} busy={answer.busy}>
                     {answer.error}
                 </Unread>
             ) : (

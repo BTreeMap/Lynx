@@ -1,9 +1,7 @@
 import { memo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { MousePointerClick } from 'lucide-react';
-import { CopyIcon } from '#kit/Copy.tsx';
-import { InPlace } from '#kit/InPlace.tsx';
-import { Menu } from '#kit/Menu.tsx';
+import { CopyIconButton, InPlace, Menu } from 'noiseless';
 import type { ShortenedUrl } from '../../types';
 import { formatCount } from '../../utils/format';
 import { buildShortLink, linkPath, withoutHttps } from '../../utils/url';
@@ -46,7 +44,7 @@ export const LinkRow = memo(({ url, list }: LinkRowProps) => {
                 <span className="count">{formatCount(url.clicks)}</span>
             </span>
             <span className="ends">
-                {link && <CopyIcon text={link} label={`Copy ${code}`} />}
+                {link && <CopyIconButton text={link} label={`Copy ${code}`} />}
                 <Menu label={`More for ${code}`}>{items}</Menu>
             </span>
             {question}

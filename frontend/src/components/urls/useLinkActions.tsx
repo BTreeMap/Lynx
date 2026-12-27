@@ -1,10 +1,7 @@
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ExternalLink, Pencil, Power, PowerOff } from 'lucide-react';
-import { MenuItem } from '#kit/Menu.tsx';
-import { useAction } from '#kit/useAction.ts';
-import { useConfirm } from '#kit/useConfirm.tsx';
-import { UserItems } from '#kit/Whose.tsx';
+import { MenuItem, useAction, useConfirm, UserMenuItems } from 'noiseless';
 import { apiClient } from '../../api';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
@@ -30,7 +27,7 @@ export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActi
     // Deactivate cuts people off, so asks. Reactivate undoes itself.
     const power = async () => {
         const ask = {
-            tile: <LinkTile url={url} large />,
+            mark: <LinkTile url={url} large />,
             title: `Deactivate ${code}?`,
             body: 'The link stops working.',
             action: 'Deactivate',
@@ -48,7 +45,7 @@ export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActi
     const items = (
         <>
             {creator && creator !== user?.user_id && (
-                <UserItems
+                <UserMenuItems
                     id={creator}
                     onAll={() => navigate(`/?${writeFilters({ ...NO_FILTERS, by: creator })}`)}
                 />

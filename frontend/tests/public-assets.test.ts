@@ -52,11 +52,11 @@ describe('index.html', () => {
     });
 });
 
-it('the drawn face is the icon', () => {
-    const face = readFileSync(fileURLToPath(new URL('../src/face.tsx', import.meta.url)), 'utf8');
+it('the emblem is the icon', () => {
+    const emblem = readFileSync(fileURLToPath(new URL('../src/emblem.tsx', import.meta.url)), 'utf8');
     const icon = read('favicon.svg');
-    const paths = [...face.matchAll(/ d="([^"]+)"/g)].map(([, d]) => d);
-    const eyes = [...face.matchAll(/\[([\d.]+), ([\d.]+)\]/g)];
+    const paths = [...emblem.matchAll(/ d="([^"]+)"/g)].map(([, d]) => d);
+    const eyes = [...emblem.matchAll(/\[([\d.]+), ([\d.]+)\]/g)];
     expect(paths.length).toBeGreaterThan(0);
     expect(eyes).toHaveLength(2);
     for (const d of paths) expect(icon).toContain(`d="${d}"`);

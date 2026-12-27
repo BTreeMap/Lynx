@@ -1,9 +1,7 @@
 import { useState } from 'react';
-import { Button } from '#kit/Button.tsx';
-import { Gate } from '#kit/Gate.tsx';
-import { Note } from '#kit/Note.tsx';
+import { Button, Gate, Note } from 'noiseless';
 import { authMode } from '../auth/model';
-import { lynx } from '../face';
+import { lynx } from '../emblem';
 import { useAuth } from '../hooks/useAuth';
 
 type SignInPhase =
@@ -17,7 +15,7 @@ export const Login = () => {
 
     if (authMode(state) === 'unknown') {
         return (
-            <Gate face={lynx}>
+            <Gate emblem={lynx}>
                 <Button kind="main" onClick={() => window.location.reload()}>
                     Try again
                 </Button>
@@ -34,7 +32,7 @@ export const Login = () => {
         });
     };
     return (
-        <Gate face={lynx}>
+        <Gate emblem={lynx}>
             <Button kind="main" busy={phase.tag === 'starting'} onClick={start}>
                 Sign in
             </Button>
