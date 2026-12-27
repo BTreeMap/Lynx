@@ -17,8 +17,7 @@ on:
         default: "10000"
 
 permissions: {}
-# Run after another workflow may not save caches of main: clients compile anew, 4 minutes.
-cache-mode: none
+# No cache-mode: GitHub gives `write`, because CI ran for a push to main. Declared here, it would warn.
 
 env:
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -50,6 +49,8 @@ jobs:
           ref: ${{ env.SHA }}
       - name: Set up Rust
         uses: BTreeMap/actions/setup-rust@main
+        with:
+          cache: load-test
       - name: Start Lynx
         run: |
           docker run --detach --name lynx --network host --userns=host \
@@ -99,6 +100,9 @@ jobs:
           ref: ${{ env.SHA }}
       - name: Set up Rust
         uses: BTreeMap/actions/setup-rust@main
+        with:
+          cache: load-test
+          save-cache: false
       - name: Run benchmarks without analytics
         run: |
           docker run --detach --name lynx-baseline --network host --userns=host \
@@ -172,6 +176,8 @@ jobs:
           ref: ${{ env.SHA }}
       - name: Set up Rust
         uses: BTreeMap/actions/setup-rust@main
+        with:
+          cache: flamegraphs
       - name: Capture flamegraphs
         run: >-
           cargo test --profile profiling --locked
