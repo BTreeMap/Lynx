@@ -1,6 +1,6 @@
 [package]
 name = "lynx"
-version = "0.1.0"
+version = "0.4.0"
 edition = "2021"
 
 [lib]
@@ -58,6 +58,9 @@ clap = { version = "4", features = ["derive"] }
 maxminddb = { version = "0.34", features = ["mmap"] }
 
 ipnet = { version = "2", features = ["serde"] }
+
+[lints.clippy]
+too_many_arguments = "allow"
 
 [profile.release]
 opt-level = 3

@@ -16,8 +16,14 @@ use lynx::db::{self, visits::Detail};
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Version of this commit, `0.4.0-20261226-1a2b3c4`, set by CI. Without it, number alone.
+const VERSION: &str = match option_env!("BUILD_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser)]
-#[command(name = "lynx")]
+#[command(name = "lynx", version = VERSION)]
 #[command(about = "Lynx URL Shortener", long_about = None)]
 struct Cli {
     #[command(subcommand)]
@@ -572,6 +578,7 @@ async fn run_server() -> Result<()> {
     let api_listener = tokio::net::TcpListener::bind(api_addr)
         .await
         .with_context(|| format!("API server cannot listen on {api_addr}"))?;
+    info!("Lynx {VERSION}");
     info!("🚀 API server listening on http://{}", api_addr);
     info!(
         "   - API endpoints available at http://{}/api/...",
