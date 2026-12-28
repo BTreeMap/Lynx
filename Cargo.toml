@@ -55,7 +55,7 @@ mime_guess = "2"
 
 clap = { version = "4", features = ["derive"] }
 
-maxminddb = { version = "0.34", features = ["mmap"] }
+maxminddb = { version = "0.35", features = ["mmap"] }
 
 ipnet = { version = "2", features = ["serde"] }
 
