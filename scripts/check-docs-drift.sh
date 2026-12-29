@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `docs/api.md` must name every route, `docs/operations.md` every variable the code reads.
+# `docs/api.md` must name every route. Unit test of `src/config.rs` does the same for variables and `docs/operations.md`.
 
 set -euo pipefail
 
@@ -30,30 +30,6 @@ for rf in "${ROUTE_FILES[@]}"; do
       fi
     fi
   done < <(grep -oP '\.route\(\s*"\K[^"]+(?=")' "$rf")
-done
-
-echo "=== Checking env var coverage in docs/operations.md ==="
-
-ENV_SOURCES=(
-  "$REPO_ROOT/src/config/mod.rs"
-  "$REPO_ROOT/src/main.rs"
-)
-
-KNOWN_VARS=()
-for src in "${ENV_SOURCES[@]}"; do
-  if [[ ! -f "$src" ]]; then continue; fi
-  while IFS= read -r var; do
-    KNOWN_VARS+=("$var")
-  done < <(grep -oP '(env::var|from_env|setting|choice|switch)(::<\w+>)?\(\s*"\K[^"]+(?=")' "$src")
-done
-
-UNIQUE_VARS=($(printf '%s\n' "${KNOWN_VARS[@]}" | sort -u))
-
-for var in "${UNIQUE_VARS[@]}"; do
-  if ! grep -qF "$var" "$OPERATIONS_DOC"; then
-    echo "DRIFT: Env var '$var' (from source) not found in docs/operations.md"
-    DRIFT=1
-  fi
 done
 
 echo "=== Checking redirect status code documentation ==="
