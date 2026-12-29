@@ -57,6 +57,8 @@ The management port is an Axum application. It reads from the database through a
 
 A query waits for one round trip to the database. A pooled connection is tested first only if it was idle for a second or more, since only then can the database have gone away and come back unnoticed.
 
+The dashboard's files are compressed when the image is built. A browser keeps those under `/assets/` for good, because their names contain a hash of their content, so opening the dashboard again transfers one small page and the data.
+
 ## Limits
 
 - Each process keeps its own caches. A second process on the same database keeps serving a link after the first one changed it. The admin CLI is a separate process with the same limit.

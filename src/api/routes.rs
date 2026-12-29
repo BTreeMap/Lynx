@@ -16,7 +16,7 @@ use super::handlers::{
     create_url, deactivate_url, get_auth_mode, get_url, get_url_history, get_user_info,
     health_check, list_urls, reactivate_url, search_urls, update_url, AppState,
 };
-use super::static_files::serve_static;
+use super::static_files;
 
 pub fn create_api_router(
     db: PgPool,
@@ -45,7 +45,7 @@ pub fn create_api_router(
 
     Router::new()
         .nest("/api", api_routes)
-        .fallback(serve_static)
+        .fallback(static_files::serve)
 }
 
 /// Routes that take `Caller`. Whoever nests them adds sign-in.
