@@ -2,11 +2,11 @@ use clap::ValueEnum;
 use sqlx::{FromRow, PgPool, Postgres, QueryBuilder, Result};
 
 use crate::analytics::{
-    AnalyticsAggregate, AnalyticsEntry, AnalyticsGroupBy, AnalyticsKey, AnalyticsValue, Common,
+    AnalyticsAggregate, AnalyticsEntry, AnalyticsGroupBy, AnalyticsKey, Common,
 };
+use crate::tally::Sums;
 
-/// Keys must not repeat.
-pub async fn add(db: &PgPool, visits: &[(AnalyticsKey, AnalyticsValue)]) -> Result<()> {
+pub async fn add(db: &PgPool, visits: &Sums<AnalyticsKey>) -> Result<()> {
     let size = visits.len();
     let mut short_codes: Vec<&str> = Vec::with_capacity(size);
     let mut time_buckets = Vec::with_capacity(size);
@@ -16,18 +16,19 @@ pub async fn add(db: &PgPool, visits: &[(AnalyticsKey, AnalyticsValue)]) -> Resu
     let mut asns = Vec::with_capacity(size);
     let mut ip_versions = Vec::with_capacity(size);
     let mut counts = Vec::with_capacity(size);
-    for (key, value) in visits {
+    for (key, count) in visits {
+        let place = &key.place;
         short_codes.push(&key.short_code);
         time_buckets.push(key.time_bucket);
-        countries.push(key.country_code.as_deref());
-        regions.push(key.region.as_deref());
-        cities.push(key.city.as_deref());
-        asns.push(key.asn.map(i64::from));
-        ip_versions.push(i32::from(key.ip_version));
-        counts.push(value.count);
+        countries.push(place.country);
+        regions.push(place.region);
+        cities.push(place.city);
+        asns.push(place.asn.map(i64::from));
+        ip_versions.push(i32::from(place.ip_version));
+        counts.push(*count);
     }
 
-    sqlx::query(
+    let add = sqlx::query(
         "INSERT INTO visits (short_code, time_bucket, country_code, region, city, asn,
                              ip_version, visit_count)
          SELECT * FROM UNNEST($1::text[], $2::bigint[], $3::text[], $4::text[],
@@ -42,10 +43,8 @@ pub async fn add(db: &PgPool, visits: &[(AnalyticsKey, AnalyticsValue)]) -> Resu
     .bind(cities)
     .bind(asns)
     .bind(ip_versions)
-    .bind(counts)
-    .execute(db)
-    .await?;
-    Ok(())
+    .bind(counts);
+    super::once(db, async |saving| add.execute(saving).await.map(drop)).await
 }
 
 /// Unix seconds, both ends included.
@@ -53,6 +52,12 @@ pub async fn add(db: &PgPool, visits: &[(AnalyticsKey, AnalyticsValue)]) -> Resu
 pub struct Period {
     pub start: Option<i64>,
     pub end: Option<i64>,
+}
+
+impl Period {
+    pub fn holds(self, time: i64) -> bool {
+        self.start.is_none_or(|start| start <= time) && self.end.is_none_or(|end| time <= end)
+    }
 }
 
 fn push_link(query: &mut QueryBuilder<Postgres>, short_code: &str, period: Period) {
@@ -121,7 +126,10 @@ pub async fn summed(
     query
         .push(" GROUP BY ")
         .push(group)
-        .push(" ORDER BY visit_count DESC LIMIT ")
+        // Then by name: else equals change places, or fall out, from read to read.
+        .push(" ORDER BY visit_count DESC, ")
+        .push(group)
+        .push(" LIMIT ")
         .push_bind(limit);
     let sums: Vec<Sum> = query.build_query_as().fetch_all(db).await?;
     Ok(sums
@@ -184,29 +192,42 @@ pub async fn forget(db: &PgPool, cutoff: i64, details: &[Detail]) -> Result<(i64
 mod tests {
     use super::*;
 
-    type Place<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
+    use crate::analytics::Place;
 
-    const TORONTO: Place = (Some("CA"), Some("Ontario"), Some("Toronto"));
-    const OTTAWA: Place = (Some("CA"), Some("Ontario"), Some("Ottawa"));
-    const PORTLAND: Place = (Some("US"), None, Some("Portland"));
+    type Names = (
+        Option<&'static str>,
+        Option<&'static str>,
+        Option<&'static str>,
+    );
+
+    const TORONTO: Names = (Some("CA"), Some("Ontario"), Some("Toronto"));
+    const OTTAWA: Names = (Some("CA"), Some("Ontario"), Some("Ottawa"));
+    const PORTLAND: Names = (Some("US"), None, Some("Portland"));
     const HOUR: i64 = 1_698_768_000;
 
     fn visit(
         time_bucket: i64,
-        (country, region, city): Place,
+        (country, region, city): Names,
         asn: Option<u32>,
         count: i64,
-    ) -> (AnalyticsKey, AnalyticsValue) {
-        let key = AnalyticsKey {
-            short_code: "link".into(),
-            time_bucket,
-            country_code: country.map(str::to_owned),
-            region: region.map(str::to_owned),
-            city: city.map(str::to_owned),
+    ) -> (AnalyticsKey, i64) {
+        let place = Place {
+            country,
+            region,
+            city,
             asn,
             ip_version: 4,
         };
-        (key, AnalyticsValue { count })
+        let key = AnalyticsKey {
+            short_code: "link".into(),
+            time_bucket,
+            place,
+        };
+        (key, count)
+    }
+
+    async fn add<const N: usize>(db: &PgPool, visits: [(AnalyticsKey, i64); N]) {
+        super::add(db, &visits.into()).await.unwrap();
     }
 
     async fn counts(db: &PgPool, period: Period) -> Vec<(i64, i64)> {
@@ -229,13 +250,13 @@ mod tests {
 
     #[sqlx::test]
     async fn visits_of_one_hour_and_place_add_up(db: PgPool) {
-        add(&db, &[]).await.unwrap();
-        add(&db, &[visit(HOUR, TORONTO, Some(1), 5)]).await.unwrap();
+        add(&db, []).await;
+        add(&db, [visit(HOUR, TORONTO, Some(1), 5)]).await;
         let next = [
             visit(HOUR, TORONTO, Some(1), 3),
             visit(HOUR + 3_600, TORONTO, Some(1), 2),
         ];
-        add(&db, &next).await.unwrap();
+        add(&db, next).await;
 
         assert_eq!(
             counts(&db, Period::default()).await,
@@ -250,7 +271,7 @@ mod tests {
     #[sqlx::test]
     async fn a_period_includes_both_ends(db: PgPool) {
         let hours = [1_000, 2_000, 3_000].map(|hour| visit(hour, TORONTO, Some(1), hour));
-        add(&db, &hours).await.unwrap();
+        add(&db, hours).await;
 
         let cases = [
             (Some(2_000), None, vec![(3_000, 3_000), (2_000, 2_000)]),
@@ -277,7 +298,7 @@ mod tests {
             visit(HOUR + 86_400, PORTLAND, Some(2), 4),
             visit(HOUR, nowhere, None, 1),
         ];
-        add(&db, &visits).await.unwrap();
+        add(&db, visits).await;
 
         let named = |sums: &[(&str, i64)]| -> Vec<(String, i64)> {
             sums.iter()
@@ -322,7 +343,7 @@ mod tests {
                 visit(HOUR, (None, None, None), None, 1),
                 visit(HOUR, PORTLAND, None, 2),
             ];
-            add(&db, &batch).await.unwrap();
+            add(&db, batch).await;
         }
 
         let mut stored = counts(&db, Period::default()).await;
@@ -340,7 +361,7 @@ mod tests {
             visit(old + 3_600, OTTAWA, Some(1), 1),
             visit(new, TORONTO, Some(1), 4),
         ];
-        add(&db, &visits).await.unwrap();
+        add(&db, visits).await;
 
         let details = [Detail::City, Detail::Region];
         assert_eq!(forget(&db, new, &details).await.unwrap(), (3, 2));

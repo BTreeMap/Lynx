@@ -6,6 +6,7 @@ use axum::{
 use sqlx::PgPool;
 use std::sync::Arc;
 
+use crate::analytics::Visits;
 use crate::auth::{auth_middleware, AuthService};
 use crate::cache::LinkCache;
 use crate::config::Config;
@@ -22,7 +23,7 @@ pub fn create_api_router(
     links: Arc<LinkCache>,
     auth_service: Arc<AuthService>,
     config: Arc<Config>,
-    analytics_aggregator: Option<Arc<crate::analytics::AnalyticsAggregator>>,
+    visits: Option<Arc<Visits>>,
 ) -> Router {
     let state = Arc::new(AppState {
         db: db.clone(),
@@ -31,11 +32,7 @@ pub fn create_api_router(
         crowded: false.into(),
     });
 
-    let analytics = Arc::new(AnalyticsState {
-        db,
-        links,
-        aggregator: analytics_aggregator,
-    });
+    let analytics = Arc::new(AnalyticsState { db, links, visits });
     let signed_in = signed_in(Arc::clone(&state), analytics).route_layer(middleware::from_fn(
         move |headers, req, next| auth_middleware(Arc::clone(&auth_service), headers, req, next),
     ));

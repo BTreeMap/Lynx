@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::AnalyticsKey;
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct AnalyticsEntry {
     pub short_code: String,
@@ -10,6 +12,33 @@ pub struct AnalyticsEntry {
     pub asn: Option<i64>,
     pub ip_version: i32,
     pub visit_count: i64,
+}
+
+impl AnalyticsEntry {
+    pub fn new(key: &AnalyticsKey, visit_count: i64) -> Self {
+        let own = |name: Option<&str>| name.map(str::to_owned);
+        Self {
+            short_code: key.short_code.to_string(),
+            time_bucket: key.time_bucket,
+            country_code: own(key.place.country),
+            region: own(key.place.region),
+            city: own(key.place.city),
+            asn: key.place.asn.map(i64::from),
+            ip_version: key.place.ip_version.into(),
+            visit_count,
+        }
+    }
+
+    /// Same link, hour and place.
+    pub fn is_of(&self, key: &AnalyticsKey) -> bool {
+        self.time_bucket == key.time_bucket
+            && *self.short_code == *key.short_code
+            && self.ip_version == i32::from(key.place.ip_version)
+            && self.asn == key.place.asn.map(i64::from)
+            && self.country_code.as_deref() == key.place.country
+            && self.region.as_deref() == key.place.region
+            && self.city.as_deref() == key.place.city
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

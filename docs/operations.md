@@ -95,7 +95,7 @@ docker compose exec lynx /lynx user reactivate-links <user-id>    # and on again
 
 Lynx always counts the clicks of each link. With `ANALYTICS_ENABLED=true` it also breaks them down by hour, country, region, city, autonomous system and IP version. It resolves a client's address to a location in memory and stores only the counts, never the address.
 
-Locations come from MaxMind databases that the operator supplies, such as the free [GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) City and ASN files. Mount the files and name them in `ANALYTICS_GEOIP_CITY_DB_PATH` and `ANALYTICS_GEOIP_ASN_DB_PATH`. Without them Lynx counts by hour and IP version only.
+Locations come from MaxMind databases that the operator supplies, such as the free [GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) City and ASN files. Mount the files and name them in `ANALYTICS_GEOIP_CITY_DB_PATH` and `ANALYTICS_GEOIP_ASN_DB_PATH`. Without them Lynx counts by hour and IP version only. Lynx maps the files into memory when it starts. To update one, replace it with a new file instead of writing into it, and restart Lynx.
 
 Behind a proxy, the peer address is that of the proxy, so `ANALYTICS_TRUSTED_PROXY_MODE` selects where Lynx finds the client's address:
 
@@ -115,7 +115,7 @@ docker compose exec lynx /lynx analytics prune --retention-days 30 --drop city,r
 
 ## Storage
 
-A change of destination is committed before the API call returns. Clicks and analytics are buffered in memory instead, and written every 5 and 60 seconds by default. On SIGTERM, which `docker stop` sends, or SIGINT, Lynx gives open API requests three seconds to finish and flushes both buffers before it exits; a hard kill loses what is still in them.
+A change of destination is committed before the API call returns. Clicks and analytics are buffered in memory instead, and written every 5 and 60 seconds by default. On SIGTERM, which `docker stop` sends, or SIGINT, Lynx gives open API requests three seconds to finish and flushes both buffers before it exits; a hard kill loses what is still in them. While the database is away, both buffers keep what they hold and write it later. Each batch counts once, even if the connection breaks during its commit.
 
 Links are never deleted, and every change of destination appends the earlier one to the link's history. Database triggers refuse any deletion of either.
 
@@ -200,6 +200,5 @@ The compose file sets `DATABASE_URL` and passes every other variable in `.env` t
 | `ANALYTICS_FLUSH_INTERVAL_SECS` | `60` | Interval between writes of analytics |
 | `CACHE_MAX_ENTRIES` | `500000` | Links in the shared cache |
 | `CACHE_FLUSH_INTERVAL_SECS` | `5` | Interval between writes of clicks |
-| `ACTOR_BUFFER_SIZE` | `1000000` | Capacity of the click queue, in messages |
-| `ACTOR_FLUSH_INTERVAL_MS` | `100` | Interval at which cores hand over clicks. The counts in the API trail by up to twice this |
+| `ACTOR_FLUSH_INTERVAL_MS` | `100` | Interval at which cores hand over clicks and visits. The counts in the API trail by about this much |
 | `RUST_LOG` | `info` | Log filter |

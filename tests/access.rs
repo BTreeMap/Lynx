@@ -23,7 +23,7 @@ fn routes(db: PgPool) -> Router {
     let analytics = AnalyticsState {
         db: db.clone(),
         links: Arc::clone(&links),
-        aggregator: None,
+        visits: None,
     };
     let state = AppState {
         db,

@@ -1,7 +1,7 @@
 mod listen;
 
 use std::net::SocketAddr;
-use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64};
 use std::str::FromStr;
 
 use anyhow::{anyhow, bail, Context};
@@ -110,8 +110,6 @@ pub struct CacheConfig {
     pub max_entries: u64,
     #[serde(default = "CacheConfig::default_flush_interval_secs")]
     pub flush_interval_secs: u64,
-    #[serde(default = "CacheConfig::default_actor_buffer_size")]
-    pub actor_buffer_size: usize,
     #[serde(default = "CacheConfig::default_actor_flush_interval_ms")]
     pub actor_flush_interval_ms: u64,
 }
@@ -127,7 +125,6 @@ impl Default for CacheConfig {
         Self {
             max_entries: Self::default_max_entries(),
             flush_interval_secs: Self::default_flush_interval_secs(),
-            actor_buffer_size: Self::default_actor_buffer_size(),
             actor_flush_interval_ms: Self::default_actor_flush_interval_ms(),
         }
     }
@@ -140,10 +137,6 @@ impl CacheConfig {
 
     const fn default_flush_interval_secs() -> u64 {
         5
-    }
-
-    const fn default_actor_buffer_size() -> usize {
-        1_000_000
     }
 
     const fn default_actor_flush_interval_ms() -> u64 {
@@ -278,9 +271,6 @@ impl Config {
 
         let cache_flush_interval_secs = setting::<NonZeroU64>("CACHE_FLUSH_INTERVAL_SECS")?
             .map_or_else(CacheConfig::default_flush_interval_secs, NonZeroU64::get);
-
-        let actor_buffer_size = setting::<NonZeroUsize>("ACTOR_BUFFER_SIZE")?
-            .map_or_else(CacheConfig::default_actor_buffer_size, NonZeroUsize::get);
 
         let actor_flush_interval_ms = setting::<NonZeroU64>("ACTOR_FLUSH_INTERVAL_MS")?
             .map_or_else(
@@ -444,7 +434,6 @@ impl Config {
             cache: CacheConfig {
                 max_entries: cache_max_entries,
                 flush_interval_secs: cache_flush_interval_secs,
-                actor_buffer_size,
                 actor_flush_interval_ms,
             },
             pagination: PaginationConfig { cursor_hmac_secret },

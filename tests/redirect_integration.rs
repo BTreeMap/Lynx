@@ -1,9 +1,9 @@
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use lynx::analytics::AnalyticsAggregator;
+use lynx::analytics::{AnalyticsEvent, AnalyticsKey, Place, Visits};
 use lynx::cache::LinkCache;
 use lynx::config::{AnalyticsConfig, CacheConfig};
 use lynx::redirect::{RedirectOptions, RedirectServer};
@@ -444,15 +444,23 @@ async fn deactivating_under_load_ends_with_the_link_gone(db: PgPool) {
 
 #[sqlx::test]
 async fn analytics_records_one_event_per_redirect(db: PgPool) {
-    let aggregator = Arc::new(AnalyticsAggregator::new());
-    let config = AnalyticsConfig {
-        enabled: true,
-        ..AnalyticsConfig::default()
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let key = move |event: AnalyticsEvent| {
+        sink.lock().unwrap().push(event.clone());
+        let place = Place::default();
+        (
+            AnalyticsKey::new(event.short_code, event.timestamp, place),
+            1,
+        )
     };
+    let visits = Arc::new(Visits::start(Duration::from_secs(3600), key, |_| async {
+        Ok(())
+    }));
     let harness = start_with(
         cache(db),
         RedirectOptions {
-            analytics: Some((config, Arc::clone(&aggregator))),
+            analytics: Some((AnalyticsConfig::default(), Arc::clone(&visits))),
             ..options()
         },
     )
@@ -465,13 +473,65 @@ async fn analytics_records_one_event_per_redirect(db: PgPool) {
         harness.get(path).await;
     }
     harness.server.shutdown().await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    visits.stop().await;
 
-    let events = aggregator.drain_events();
+    let events = seen.lock().unwrap();
     assert_eq!(events.len(), 2);
-    for event in events {
+    for event in events.iter() {
         assert_eq!(event.short_code.as_ref(), "seen");
         assert_eq!(event.client_ip, Ipv4Addr::LOCALHOST);
         assert!(event.timestamp > 1_700_000_000);
     }
+}
+
+/// Browser keeps 410 for good, and Cloudflare keeps 302, 404 and 410 of codes that look like files.
+#[sqlx::test]
+async fn only_a_permanent_redirect_may_be_kept(db: PgPool) {
+    let links = cache(db);
+    for code in ["on.pdf", "off.pdf"] {
+        links
+            .create(code, "https://example.com", None)
+            .await
+            .unwrap();
+    }
+    links.set_active("off.pdf", false).await.unwrap();
+    for (status, kept) in [
+        (StatusCode::MOVED_PERMANENTLY, true),
+        (StatusCode::FOUND, false),
+        (StatusCode::SEE_OTHER, false),
+        (StatusCode::TEMPORARY_REDIRECT, false),
+        (StatusCode::PERMANENT_REDIRECT, true),
+    ] {
+        let options = RedirectOptions {
+            status,
+            ..options()
+        };
+        let harness = start_with(Arc::clone(&links), options).await;
+        for (path, kept) in [("/on.pdf", kept), ("/off.pdf", false), ("/none.pdf", false)] {
+            let response = harness.get(path).await;
+            let expected = (!kept).then_some("no-store");
+            assert_eq!(
+                header(&response, "cache-control"),
+                expected,
+                "{status} {path}"
+            );
+        }
+        harness.server.shutdown().await;
+    }
+}
+
+/// Requests of 25 bytes for answers of 64 KiB: they must not gather in memory.
+#[sqlx::test]
+async fn long_answers_to_many_requests_come_whole(db: PgPool) {
+    let harness = start(db).await;
+    let destination = format!("https://example.com/{}", "x".repeat(65_000));
+    harness.link("long", &destination).await;
+    let many = 500;
+
+    let requests = "GET /long HTTP/1.1\r\n\r\n".repeat(many - 1)
+        + "GET /long HTTP/1.1\r\nconnection: close\r\n\r\n";
+    let response = harness.exchange(&requests).await;
+
+    assert_eq!(response.matches(&destination).count(), many);
+    assert_eq!(harness.clicks_after_shutdown("long").await, many as i64);
 }

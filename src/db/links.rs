@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use sqlx::{PgPool, QueryBuilder, Result};
 
 use crate::clock::unix_now;
 use crate::models::{ShortenedUrl, UrlHistoryEntry};
+use crate::tally::Sums;
 
 /// `None`: code is taken.
 pub async fn create(
@@ -114,18 +117,17 @@ pub async fn history(db: &PgPool, short_code: &str) -> Result<Vec<UrlHistoryEntr
     .await
 }
 
-/// Adds `clicks[i]` to `short_codes[i]`. Codes must not repeat.
-pub async fn add_clicks(db: &PgPool, short_codes: &[String], clicks: &[i64]) -> Result<()> {
-    sqlx::query(
+pub async fn add_clicks(db: &PgPool, sums: &Sums<Arc<str>>) -> Result<()> {
+    let (short_codes, clicks): (Vec<&str>, Vec<i64>) =
+        sums.iter().map(|(code, clicks)| (&**code, *clicks)).unzip();
+    let add = sqlx::query(
         "UPDATE urls SET clicks = urls.clicks + added.clicks
          FROM UNNEST($1::text[], $2::bigint[]) AS added (short_code, clicks)
          WHERE urls.short_code = added.short_code",
     )
     .bind(short_codes)
-    .bind(clicks)
-    .execute(db)
-    .await?;
-    Ok(())
+    .bind(clicks);
+    super::once(db, async |saving| add.execute(saving).await.map(drop)).await
 }
 
 #[derive(Debug, Clone, Default)]
@@ -378,9 +380,9 @@ mod tests {
         for code in ["a", "b", "c"] {
             link(&db, code, "https://example.com", None).await;
         }
-        let codes = ["a".to_owned(), "b".to_owned(), "unknown".to_owned()];
-        add_clicks(&db, &codes, &[3, 5, 7]).await.unwrap();
-        add_clicks(&db, &codes[..1], &[1]).await.unwrap();
+        let some = [("a".into(), 3), ("b".into(), 5), ("unknown".into(), 7)];
+        add_clicks(&db, &some.into()).await.unwrap();
+        add_clicks(&db, &[("a".into(), 1)].into()).await.unwrap();
 
         let mut clicks = Vec::new();
         for code in ["a", "b", "c"] {

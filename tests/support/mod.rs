@@ -3,9 +3,13 @@
 
 use std::sync::Arc;
 
-use axum::Router;
+use axum::{
+    body::{to_bytes, Body},
+    http::{header::CONTENT_TYPE, Request, StatusCode},
+    Router,
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use lynx::analytics::{AnalyticsAggregator, AnalyticsKey, AnalyticsValue};
+use lynx::analytics::Visits;
 use lynx::auth::AuthService;
 use lynx::cache::LinkCache;
 use lynx::config::{
@@ -13,7 +17,9 @@ use lynx::config::{
     RedirectMode,
 };
 use lynx::db;
+use serde_json::Value;
 use sqlx::PgPool;
+use tower::ServiceExt;
 
 pub fn config() -> Config {
     Config {
@@ -32,7 +38,6 @@ pub fn config() -> Config {
         cache: CacheConfig {
             max_entries: 10_000,
             flush_interval_secs: 5,
-            actor_buffer_size: 100_000,
             actor_flush_interval_ms: 100,
         },
         pagination: PaginationConfig {
@@ -43,11 +48,7 @@ pub fn config() -> Config {
     }
 }
 
-pub async fn api(
-    db: &PgPool,
-    config: Config,
-    aggregator: Option<Arc<AnalyticsAggregator>>,
-) -> Router {
+pub async fn api(db: &PgPool, config: Config, visits: Option<Arc<Visits>>) -> Router {
     let auth = AuthService::new(config.auth.clone()).await.unwrap();
     let links = LinkCache::new(db.clone(), &config.cache);
     lynx::api::create_api_router(
@@ -55,34 +56,29 @@ pub async fn api(
         Arc::new(links),
         Arc::new(auth),
         Arc::new(config),
-        aggregator,
+        visits,
     )
+}
+
+/// `Value::Null`: request without body.
+pub async fn send(app: &Router, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(CONTENT_TYPE, "application/json");
+    let request = match body {
+        Value::Null => request.body(Body::empty()),
+        body => request.body(Body::from(body.to_string())),
+    };
+    let response = app.clone().oneshot(request.unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
 pub async fn link(db: &PgPool, code: &str) {
     let created = db::links::create(db, code, "https://example.com", Some("owner")).await;
     assert!(created.unwrap().is_some(), "{code} is taken");
-}
-
-pub fn visit(
-    short_code: &str,
-    time_bucket: i64,
-    country_code: Option<&str>,
-    region: Option<&str>,
-    city: Option<&str>,
-    asn: Option<u32>,
-    count: i64,
-) -> (AnalyticsKey, AnalyticsValue) {
-    let key = AnalyticsKey {
-        short_code: short_code.into(),
-        time_bucket,
-        country_code: country_code.map(str::to_owned),
-        region: region.map(str::to_owned),
-        city: city.map(str::to_owned),
-        asn,
-        ip_version: 4,
-    };
-    (key, AnalyticsValue { count })
 }
 
 pub fn encoded(code: &str) -> String {

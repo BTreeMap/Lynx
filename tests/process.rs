@@ -28,7 +28,6 @@ fn a_wrong_setting_stops_the_start_and_is_named() {
         ("DATABASE_MAX_CONNECTIONS", "0"),
         ("CACHE_MAX_ENTRIES", "-1"),
         ("CACHE_FLUSH_INTERVAL_SECS", "0"),
-        ("ACTOR_BUFFER_SIZE", "0"),
         ("ACTOR_FLUSH_INTERVAL_MS", "0"),
         ("ANALYTICS_FLUSH_INTERVAL_SECS", "0"),
         ("ANALYTICS_TRUSTED_PROXY_MODE", "nginx"),

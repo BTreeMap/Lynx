@@ -8,3 +8,4 @@ pub mod cursor;
 pub mod db;
 pub mod models;
 pub mod redirect;
+pub mod tally;

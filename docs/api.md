@@ -67,10 +67,10 @@ curl "http://localhost:8080/api/urls/$code/history"
 
 | Method and path | Returns |
 |---|---|
-| `GET /api/analytics/{code}` | Stored counts by hour and location, latest hour first |
+| `GET /api/analytics/{code}` | Counts by hour and location, latest hour first |
 | `GET /api/analytics/{code}/aggregate` | Counts summed by `group_by`: `country` (default), `region`, `city`, `asn`, `hour` or `day` |
 
-Both accept `start_time`, `end_time` (inclusive) and `limit` (1 to 1000, default 100), and also return the link's total `clicks`. The aggregate also includes visits that are still in memory, whatever the period; the first endpoint returns only those already written. Without `ANALYTICS_ENABLED=true` only `clicks` is counted.
+Both accept `start_time`, `end_time` (inclusive) and `limit` (1 to 1000, default 100), and also return the link's total `clicks`. Both include visits that are still in memory. Without `ANALYTICS_ENABLED=true` only `clicks` is counted.
 
 ## Other endpoints
 
