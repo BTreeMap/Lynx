@@ -25,14 +25,20 @@ const write = (key: string, typed: object): void => {
 export function useTyped<T extends object>(user: string | undefined, start: T): [T, (change: Partial<T>) => void] {
     const [key] = useState(() => `typed:${user}:${window.location.pathname}`);
     const [typed, setTyped] = useState(() => read<T>(key));
-    const keep = useEffectEvent(() => document.visibilityState === "hidden" && write(key, typed));
+    const keep = useEffectEvent(() => write(key, typed));
+    const isTyped = Object.keys(typed).length > 0;
     useEffect(() => {
+        if (!isTyped) return;
         const leave = () => keep();
+        // Phones tell nothing after this one.
         document.addEventListener("visibilitychange", leave);
+        // For Firefox: with an opener policy it forgets what is stored any later, if next page is of another site.
+        window.addEventListener("beforeunload", leave);
         return () => {
             document.removeEventListener("visibilitychange", leave);
-            write(key, {});
+            window.removeEventListener("beforeunload", leave);
         };
-    }, [key]);
+    }, [isTyped]);
+    useEffect(() => () => write(key, {}), [key]);
     return [{ ...start, ...typed }, (change) => setTyped((now) => ({ ...now, ...change }))];
 }
