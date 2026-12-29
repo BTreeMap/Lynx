@@ -27,19 +27,21 @@ Live deployments exist.
 
 Database itself refuses loss, so defect in code cannot cause it:
 - `urls` rows never deleted: triggers `prevent_urls_delete_trigger`, `prevent_urls_truncate_trigger` refuse DELETE and TRUNCATE. `url_history` rows never change: `url_history_only_grows`, `url_history_stays` refuse UPDATE too. Keep them. Retire link = `is_active` false; redirect answers 410.
-- Destination change = `db::links::update` only: writes old destination to `url_history` first. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
+- Destination change = `db::links::update` only: writes old destination to `url_history` first, unless new one is same. Restore = dashboard sends history entry's URL through `PATCH`; no restore endpoint.
 
 Schema moves forward only; rows of every earlier release stay valid:
 - Schema = `migrations/`, run by `sqlx::migrate!` at every start, CLI included. Change = new file and check in `tests/upgrade.rs`. Never edit applied file: sqlx compares checksums, refuses to start. Never drop or rename column that holds data without copying it first.
 
 Value is checked when saved, never when read: stricter check must not unmake stored link.
 - Destination stored only if `handlers::destination` accepts it: absolute URL that `models::location_header` can send (visible ASCII, tab). Create and update check, answer 400. Redirect cache builds `Location` with same function. `db::links` does not check; row that holds raw bytes gets 500 from redirect.
-- Short code = any string, 1 to `models::MAX_SHORT_CODE_BYTES` bytes, trimmed when created. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
+- Short code = any string, 1 to `models::MAX_SHORT_CODE_BYTES` bytes, trimmed when created. Not `.` or `..` between slashes: browser removes those from address. API paths carry it base64url, no padding (`api/code_param.rs`, `frontend/src/lib/base64.ts`). Redirect port takes it raw: path after first `/`, percent-decoded, query dropped.
 - Random code = shortest length with free code, from 3 characters: one draw and plain insert, then one statement that tries 4 codes of each length, 3 to 6, then all one character longer. `crowded` bit only decides which statement goes first: wrong bit costs time, never longer code. No statistics, nothing to relearn after restart.
 
 Click counted = click kept:
-- Clicks wait in memory, flushed every `CACHE_FLUSH_INTERVAL_SECS`; analytics every `ANALYTICS_FLUSH_INTERVAL_SECS`. SIGTERM, SIGINT flush both before exit (`run_server`). Keep shutdown exact: external harness asserts click totals survive restart.
-- Core counts click in link's slot, hands over to click counter every `ACTOR_FLUSH_INTERVAL_MS`, on slot reuse, on shutdown. Displaced link hands over before slot is reused. Counter queue full = merge into shared `DashMap`, never block, never drop.
+- Clicks and visits wait in memory: core counts, hands both over as one message each every `ACTOR_FLUSH_INTERVAL_MS` and on shutdown, `Tally` (`tally.rs`) adds up and saves at intervals. SIGTERM, SIGINT save all before exit (`run_server`).
+- Batch counts once: sums stay readable until commit, wait again after refusal, and `db::once` asks PostgreSQL about commit whose answer was lost.
+
+Answer can get lost on its way, and browser then sends POST again by itself: same request twice = same result. Create with own code finds link that first one made.
 
 Client is someone else's software, value may be pasted from anywhere: honest one is never refused, never cut.
 - Input: take all that standard allows, and some drift: longer, padded, other case. Refuse only what no honest client sends, such as NUL, which PostgreSQL text cannot hold: 4xx, never 500, and honest request pays nothing for check. Output: exactly as standard says.
@@ -48,14 +50,14 @@ Client is someone else's software, value may be pasted from anywhere: honest one
 ## 2. Only verified identity manages
 
 Identity comes from verifier alone:
-- `AuthService::authenticate` returns `AuthClaims`. `oauth`: Bearer JWT. `cloudflare`: `Cf-Access-Jwt-Assertion`. Both: one `TokenValidator` (`auth/token.rs`): signature, `iss`, `aud`, `exp`, all required, since `jsonwebtoken` alone lets missing claim pass.
+- `AuthService::authenticate` returns `Caller`, only source of identity in handlers. `oauth`: Bearer JWT. `cloudflare`: `Cf-Access-Jwt-Assertion`. Both: one `TokenValidator` (`auth/token.rs`), RSA keys only: signature, `iss`, `aud`, `exp`, `sub`, all required, since `jsonwebtoken` alone lets missing claim pass.
 - Key set: renewed in background, old keys stay if that fails, unknown key id = at most one fetch in 30 s, in task that client cannot cancel. Provider outage never stops start, never makes known key wait: provider's trouble must not lock out who holds good token.
 - User id = `sub` claim, only identity anywhere. `/user/info` upserts `users`, gives `email` claim back for display. Email never stored, never logged, never in query: `users` has no column for it.
 - `AUTH_MODE=none`: fixed admin, sub `00000000-0000-0000-0000-000000000000`. For tests and trials only. Never weaken a check to make a test pass.
 
 Every route says who may use it:
 - Every `/api` route except `/health`, `/auth/mode` sits behind `auth_middleware` (`api/routes.rs`). New route goes into `signed_in`, and into `tests/access.rs`: who may use it.
-- Admin = claim (`is_admin`, `roles`, `role`) or `users.promoted_at` set (`is_user_admin`). Deactivate, reactivate: admin. Rest of one link, clicks too: creator or admin (`authorized_link`, creator first: no query for own link). List, search: `Filter::visible_to` says what caller may see, `created_by` only narrows it.
+- Admin = claim (`is_admin`, `roles`, `role`) or `users.promoted_at` set (`is_admin`). Deactivate, reactivate: admin. Rest of one link, clicks too: creator or admin (`authorized_link`, creator first: no query for own link). List, search: `Filter::visible_to` says what caller may see, `created_by` only narrows it.
 - Cursor = payload + HMAC-SHA256 (`cursor.rs`), key from `LYNX_SERVER_SECRET`. Client never builds one.
 
 Request value never becomes code, secret never reaches log:
@@ -63,12 +65,13 @@ Request value never becomes code, secret never reaches log:
 - Never log `DATABASE_URL`, tokens, secrets. Cause of 500 goes to log, not to user.
 
 Public port: each request costs bounded work, and server never guesses.
+- Answer that may change says `no-store`: Chrome keeps 410 without it for good, Cloudflare 302, 404 and 410 of codes that look like files for minutes.
 - Request with body, unknown method, oversized or malformed head: refuse, close when framing is unsure. Never guess where next request starts: proxy in front may guess otherwise.
 - Key size stays bounded: cache counts entries, public port picks keys. `LinkCache` answers code over `MAX_SHORT_CODE_BYTES` as unknown before cache and database. Unknown code never enters hot table.
 
 ## 3. Redirect answers from link as last saved
 
-- Copies, nearest first: core's hot table (`redirect/hot.rs`), then `LinkCache::redirect` on main runtime (Moka, no TTL, capacity `CACHE_MAX_ENTRIES`), then database.
+- Copies, nearest first: core's hot table (`redirect/hot.rs`), then Moka (`LinkCache::cached`, on core, no TTL, capacity `CACHE_MAX_ENTRIES`), then database (`LinkCache::redirect`, on main runtime).
 - All SQL in `src/db/`, one module per subject, plain functions over pool. Link change goes through `LinkCache` (`src/cache/`), never straight to `db::links`: cache would serve old link. Other reads and writes call `db` directly.
 - Every write that changes link (deactivate, reactivate, update) raises code's change counter, invalidates code in Moka, then bumps cache epoch (`invalidate`). Order matters: epoch last. Do it after an error too: change may be saved. New mutation without it = stale redirects forever. Create raises counter only: hot tables hold no unknown code.
 - Database read can finish before a change and reach Moka after it. So every Moka entry carries counter value from before its read, and reader refuses entry older than changes it must see (`read_through`). Nothing enters Moka without stamp.
@@ -87,9 +90,11 @@ Public port: each request costs bounded work, and server never guesses.
 
 Here:
 - Rust errors: `thiserror` types, `anyhow` at boundaries.
-- `docs/api.md` names every route, `docs/operations.md` every env var that code reads. `scripts/check-docs-drift.sh` compares; run it after touching routes or config.
-- `#[sqlx::test]` gives test a migrated database of its own (`DATABASE_URL` user must be allowed to create databases). CI runs PostgreSQL 16 and 18. GeoIP tests download MaxMind files, skip when download fails.
-- External harness (`tests/external/`) = black box against running container, started read-only, uid 1000, no capabilities, `no-new-privileges`. `tests/README.md` describes harnesses.
+- `docs/api.md` names every route: `scripts/check-docs-drift.sh` compares. `docs/operations.md` names every setting and its default: unit test of `src/config.rs` sets each to its default, and to nothing, and expects no difference.
+- Whoever made a change is no witness of it. `e2e/`: browsers use released binary, and judge (`e2e/judge.mjs`) hears every request, holds each answer against docs, asks server itself after each change, visits links, and does all that again after restart. Rule in docs changes = rule in judge changes, from docs, never from code.
+- Defect that a person can meet = flow in `e2e/`. Random use (`e2e/random.test.mjs`) finds what no flow thought of: it prints its seed, `SEED=` repeats its choices.
+- `#[sqlx::test]` gives test a migrated database of its own (`DATABASE_URL` user must be allowed to create databases). CI runs PostgreSQL 16 and 18.
+- `tests/README.md` describes harnesses.
 - Dashboard state lives in types. Pure module holds types, reducer, selectors; imports no React (`auth/model.ts`; `components/urls/` `filters.ts`, `destinations.ts`; `components/analytics/` `days.ts`, `dimensions.ts`). Hook runs it against network and browser. Component renders. Derive during render; no stored copy of what render can compute. Unions closed with `assertNever`. Untrusted input parsed at boundary (`parseServerConfig`, `decodeShortCodeFromApi`).
 - Dashboard tests: `x.test.ts` beside `x.ts`, node environment, pure modules only. New union variant, refused transition, parser rejection each get a case.
 - `docs/benchmarks/` = dated evidence, append-only while code it measured exists. Only place where past stays.
@@ -105,7 +110,8 @@ Here:
 - Redirect port = own HTTP/1 server (`src/redirect/`), not Axum. Shared-nothing: accept task deals connections round-robin to one thread per CPU; each core owns its connections, hot table, pending clicks, pending analytics events. Model and accepted HTTP subset in `docs/performance.md`; change path, cache, click or analytics flow = update that file.
 - Hit on core's hot table, per request: no lock, no shared write, no allocation, no task spawn, no await. Only shared read = cache epoch. Keep it so; `benches/redirect_hot_path.rs` shows cost of each step.
 - One read buffer, one write buffer per connection. All complete requests in a read answered with one write.
-- Analytics event built on core from borrowed request headers; GeoIP lookup at flush, not per request.
+- Analytics event built on core from borrowed request headers; place looked up by `Tally`'s task, never on core.
+- Query = one round trip: pool tests connection only after a second of idleness (`db::connect`). `tests/round_trips.rs` counts them for each request: more = decide, then change number there. Page load writes nothing: commit waits for disk (`db::users::seen`).
 - Evidence for speed claim: bench case plus ABBA runs of server CPU per redirect, analytics on and off, dated file in `docs/benchmarks/`. Method in `docs/measurement.md`.
 - Crate feature that changes runtime internals (tokio `parking_lot`, allocator) counts as used: keep it unless measurement says drop.
 - mimalloc set in `main.rs`. Tests and benches link library, so they keep system allocator.
@@ -123,11 +129,12 @@ Here:
 
 Here:
 - Image holds `/lynx` and CA bundle, uid 1000. Writes no file.
-- Settings in `config/mod.rs`, read with `setting`, `choice`, `switch`. Listen address = one `*_ADDR` variable per server, read by `config/listen.rs`; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
+- Settings in `config.rs`, read through `Settings` (`settings.rs`), one method per kind; empty = unset. Listen address = one `*_ADDR` variable per server; default every interface. `[::]` socket shows IPv4 client as `::ffff:a.b.c.d`: take `to_canonical()` before use.
+- File that Lynx, Serval and Eider share says so in its first line: change it in all three.
 - Copies that change together: Rust version in `rust-toolchain.toml`, `Dockerfile`; Node version in `Dockerfile` and in `verify-npm-project` of BTreeMap/actions. TypeScript follows what `typescript-eslint` accepts.
-- One way each: current time = `clock::unix_now()`; HTTP from dashboard = `apiClient` (`src/api.ts`: base URL, bearer token, code encoding, typing), never `fetch` or `axios` in component; token = `auth/tokenStore.ts`; wire types = `src/types.ts`.
+- One way each: current time = `clock::unix_now()`; HTTP from dashboard = `apiClient` (`src/api.ts`: base URL, bearer token, code encoding, typing), never `fetch` in component; token = `auth/tokenStore.ts`; wire types = `src/types.ts`.
 - Dashboard: platform APIs must be Baseline widely available. Never patch built-in prototypes. No chart library.
-- `analytics/aggregator.rs`, `api/handlers.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
+- `api/handlers.rs`, `main.rs` oversized: split when a change needs room, not as drive-by.
 - Copies that change together: `icon/mark.svg` (only icon source), same shapes in `src/emblem.tsx`, icons and manifest in `public/` from `icon/icons.sh` (rsvg-convert, ImageMagick, run by hand); `src/icons.test.ts`, `tests/public-assets.test.ts` check.
 
 ## 7. Interface is calm, exact, consistent
@@ -151,14 +158,16 @@ Behavior:
 
 Here:
 - Sources in `src/sources.ts`. Link page stands from first frame: head and number from pressed row (router `state`), chart from days alone, its line lies flat until clicks are here. First page's sources (`sourcesOf`) are read before first render, beside sign-in check: new page = add it there.
-- Changed link: `showLink` puts it on its page and in every remembered list.
-- New page starts at top (`usePlace`), same page with other filters stays.
+- Change goes through `changing` (`sources.ts`): when no answer says what became of it, page reads again. Sign-in ended = words alone ("Reload to sign in"), page stays: what is typed is still there.
+- Form asks for itself and starts from fresh answer (`useStart`): page may have stood there for an hour.
+- Changed link: `showChange` puts what server said, and no more, on its page and in every remembered list.
+- New page starts at top (`usePlace`), same page with other filters stays. Back arrow = browser's Back when list was before: it keeps place there.
 - Search and filters live in address (`filters.ts`), so Back, reload and bookmark keep them. Admin starts with everyone's links and narrows by `Whose` beside heading, same as in Serval. Link page gets that address in router state for its back arrow.
 - User shows as email for self, first 8 characters of id for others. Full id always copyable (`UserId`, menus): admin acts on other people's links by it.
 - History mark = `Patches` from whole destination URL: same destination, same mark. Editor shows on it, and by `UserId` after date, only when someone else. History entry says who replaced destination; `destinationsOf` turns it into who chose it. Restore shows only where destination differs from live one.
-- Chart asks for hours and counts them by user's own days: server's `day` group is UTC. Aggregate `Unknown` in time group = clicks whose lookup is pending, so today.
+- Chart asks for hours and counts them by user's own days: server's `day` group is UTC.
 - What can be done with link = `useLinkActions`, one menu for row and page. Only deactivate asks: link is dead meanwhile.
-- Server's message shown as is (`extractErrorMessage`).
+- Server's message shown as is, unless it says only that something failed (`wordsOf`).
 
 ## Commands
 
@@ -168,36 +177,32 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 DATABASE_URL=postgresql://lynx:lynx@localhost:5432/lynx cargo test
 scripts/check-docs-drift.sh
+cargo build --release && cd e2e && npm ci && cd .. && DATABASE_URL=postgresql://lynx:lynx@localhost:5432/lynx node --test 'e2e/*.test.mjs'
 docker build -t lynx:dev . && .github/smoke-test.sh lynx:dev
 ```
 
 `build.rs` runs `npm ci` (when `node_modules` missing) and `npm run build`, then cargo embeds `frontend/dist`. `LYNX_SKIP_FRONTEND_BUILD=1` skips it; missing `dist` gets placeholder page. `npm run dev` (port 5173) proxies `/api` to `localhost:8080`; `VITE_API_URL`, `VITE_REDIRECT_URL` in `frontend/.env` name other servers.
-
-Black-box suite against running server (ignored by default):
-
-```bash
-LYNX_E2E_CONTAINER=lynx LYNX_E2E_CONCURRENCY=100 \
-  cargo test --test external_harness -- --ignored --test-threads=1 --nocapture
-```
 
 ## Layout
 
 | Path | Concern |
 |---|---|
 | `src/main.rs` | CLI (`admin`, `user`, `patch`, `analytics`), server startup, shutdown |
-| `src/config/` | Every setting, from env |
+| `src/config.rs`, `src/settings.rs` | Every setting; how settings are read |
 | `src/auth/` | Token validation: OIDC, Cloudflare Access, none |
 | `src/api/` | Management routes, handlers, analytics API, embedded dashboard |
 | `src/redirect/` | Redirect server: per-core connection loop, hot table, HTTP subset |
 | `migrations/` | Database schema |
 | `src/db/` | Pool, migrations at start, every query |
-| `src/cache/` | Link cache in front of `db::links`, click counter |
-| `src/analytics/` | Client IP extraction, GeoIP, aggregator |
+| `src/cache/` | Link cache in front of `db::links` |
+| `src/tally.rs` | Clicks and visits on their way to database |
+| `src/analytics/` | Client IP extraction, GeoIP, groups of visits |
 | `src/cursor.rs` | Signed pagination cursors |
 | `build.rs` | Frontend build |
 | `frontend/icon/` | Icon source `mark.svg`; `icons.sh` makes `public/` from it |
 | `frontend/src/` | Dashboard |
-| `tests/` | Integration tests; `external/` black-box and load benchmark; `performance_harness` flamegraphs (pprof) |
+| `e2e/` | End-to-end tests: `world.mjs` (server, proxy, provider, browsers), `judge.mjs`, `app.mjs` (what a person does on page), flows |
+| `tests/` | Integration tests; `external/` load benchmark; `performance_harness` flamegraphs (pprof) |
 | `benches/` | Divan microbenchmarks |
 | `.github/skills/` | Submodule of [BTreeMap/SKILLs](https://github.com/BTreeMap/SKILLs); read-only here, `sync-skills.yml` bumps it |
 
