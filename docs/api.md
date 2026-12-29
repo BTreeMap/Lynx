@@ -82,7 +82,7 @@ Both accept `start_time`, `end_time` (inclusive) and `limit` (1 to 1000, default
 
 ## Redirects
 
-`GET /<code>` and `HEAD /<code>` on port 3000 return the configured redirect status with the destination in `Location`. The code is percent-decoded, and the query string is ignored.
+`GET /<code>` and `HEAD /<code>` on port 3000 return the configured redirect status with the destination in `Location`. The code is percent-decoded, and the query string is ignored. Only a permanent redirect may be stored; the answers 302, 303, 307, 404 and 410 have `Cache-Control: no-store`.
 
 | Status | Meaning |
 |---|---|

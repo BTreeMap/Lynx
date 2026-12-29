@@ -17,6 +17,9 @@ pub struct Reply {
 
 impl Reply {
     const TEXT: &'static [u8] = b"content-type: text/plain; charset=utf-8\r\n";
+    /// Browsers keep 410 for good without this, and proxies keep 404: link that comes back would stay dead.
+    const TEXT_FOR_NOW: &'static [u8] =
+        b"content-type: text/plain; charset=utf-8\r\ncache-control: no-store\r\n";
     pub const HEALTH: Self = Self {
         line: b"HTTP/1.1 200 OK\r\n",
         extra: b"content-type: application/json\r\n",
@@ -31,7 +34,7 @@ impl Reply {
     };
     pub const NOT_FOUND: Self = Self {
         line: b"HTTP/1.1 404 Not Found\r\n",
-        extra: Self::TEXT,
+        extra: Self::TEXT_FOR_NOW,
         length: b"33",
         body: b"There is no link at this address.",
     };
@@ -43,7 +46,7 @@ impl Reply {
     };
     pub const GONE: Self = Self {
         line: b"HTTP/1.1 410 Gone\r\n",
-        extra: Self::TEXT,
+        extra: Self::TEXT_FOR_NOW,
         length: b"30",
         body: b"This link is no longer active.",
     };
@@ -61,12 +64,13 @@ impl Reply {
     };
 }
 
+/// Temporary ones say so to proxies as well: Cloudflare keeps 302 and 303 of `/a.pdf` for 20 minutes otherwise.
 pub fn redirect_line(status: StatusCode) -> &'static [u8] {
     match status.as_u16() {
         301 => b"HTTP/1.1 301 Moved Permanently\r\n",
-        302 => b"HTTP/1.1 302 Found\r\n",
-        303 => b"HTTP/1.1 303 See Other\r\n",
-        307 => b"HTTP/1.1 307 Temporary Redirect\r\n",
+        302 => b"HTTP/1.1 302 Found\r\ncache-control: no-store\r\n",
+        303 => b"HTTP/1.1 303 See Other\r\ncache-control: no-store\r\n",
+        307 => b"HTTP/1.1 307 Temporary Redirect\r\ncache-control: no-store\r\n",
         _ => b"HTTP/1.1 308 Permanent Redirect\r\n",
     }
 }

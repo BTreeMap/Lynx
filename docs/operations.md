@@ -21,6 +21,8 @@ The image contains one static binary and a CA bundle, and runs as uid 1000 with 
 
 `REDIRECT_STATUS_CODE` determines whether a client may remember a redirect. With 301 or 308, a browser may store the destination and skip Lynx from then on, so it can miss a later change, and Lynx no longer counts its visits. With 302, 303 or 307, the browser asks Lynx on every visit. The default is 308; we recommend 307 for links that may change.
 
+A temporary redirect, and the answer for a link that is unknown or switched off, forbids every cache to store it (`Cache-Control: no-store`). Browsers would otherwise keep the 410 of a link after it is switched on again, and a proxy such as Cloudflare would keep any of these answers for minutes if the code looks like a file name, such as `report.pdf`.
+
 ## Authentication
 
 `AUTH_MODE` selects how the management port authenticates a request.
