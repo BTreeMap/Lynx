@@ -1,73 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ShortenedUrl } from '../../types';
 import { linksPage } from '../../sources';
-import { extractErrorMessage } from '../../utils/errorHandling';
 import { NO_FILTERS } from './filters';
 
-/** Whole collection, not what is on screen. */
-const collectAllLinks = async (signal: AbortSignal): Promise<readonly ShortenedUrl[]> => {
-    const pages: ShortenedUrl[] = [];
-    let cursor: string | null = null;
-
-    do {
-        const page = await linksPage(NO_FILTERS, cursor, signal);
-        pages.push(...page.items);
-        cursor = page.next;
-    } while (cursor !== null && !signal.aborted);
-
-    return pages;
+const download = (name: string, content: string): void => {
+    const address = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+    const anchor = document.createElement('a');
+    anchor.href = address;
+    anchor.download = name;
+    // Works detached from document.
+    anchor.click();
+    // Else blob stays until page closes.
+    URL.revokeObjectURL(address);
 };
 
-const downloadJson = (filename: string, payload: unknown): void => {
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const objectUrl = URL.createObjectURL(blob);
-    try {
-        const anchor = document.createElement('a');
-        anchor.href = objectUrl;
-        anchor.download = filename;
-        // Works detached from document.
-        anchor.click();
-    } finally {
-        // Else blob stays until page closes.
-        URL.revokeObjectURL(objectUrl);
+/** All of them, not what is on screen. */
+export const exportLinks = async (): Promise<void> => {
+    const links: ShortenedUrl[] = [];
+    for (let next: string | null | undefined; next !== null; ) {
+        const page = await linksPage(NO_FILTERS, next ?? null);
+        links.push(...page.items);
+        next = page.next;
     }
-};
-
-export interface LinkExport {
-    readonly isExporting: boolean;
-    readonly error: string | undefined;
-    readonly exportJson: () => void;
-}
-
-export const useLinkExport = (): LinkExport => {
-    const [isExporting, setIsExporting] = useState(false);
-    const [error, setError] = useState<string>();
-    const controllerRef = useRef<AbortController | null>(null);
-
-    useEffect(() => () => controllerRef.current?.abort(), []);
-
-    const exportJson = useCallback(() => {
-        if (controllerRef.current !== null) return; // one at a time
-        const controller = new AbortController();
-        controllerRef.current = controller;
-        setIsExporting(true);
-        setError(undefined);
-
-        void collectAllLinks(controller.signal)
-            .then((links) => {
-                if (controller.signal.aborted) return;
-                const today = new Date().toISOString().split('T')[0];
-                downloadJson(`lynx-urls-export-${today}.json`, links);
-            })
-            .catch((cause: unknown) => {
-                if (controller.signal.aborted) return;
-                setError(extractErrorMessage(cause, 'Could not export'));
-            })
-            .finally(() => {
-                controllerRef.current = null;
-                if (!controller.signal.aborted) setIsExporting(false);
-            });
-    }, []);
-
-    return { isExporting, error, exportJson };
+    const today = new Date().toISOString().slice(0, 10);
+    download(`lynx-urls-export-${today}.json`, JSON.stringify(links, null, 2));
 };

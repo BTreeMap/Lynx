@@ -1,4 +1,6 @@
-use std::hash::{BuildHasher, RandomState};
+use std::hash::BuildHasher;
+
+use foldhash::fast::RandomState;
 
 use crate::cache::RedirectTarget;
 
@@ -11,7 +13,7 @@ struct Slot {
     clicks: u64,
 }
 
-/// Direct-mapped: colliding link takes slot, shared cache keeps rest.
+/// Direct-mapped: colliding link takes slot, shared cache keeps rest. So hash may be a fast one.
 pub struct HotLinks {
     slots: Box<[Slot]>,
     touched: Vec<u32>,
@@ -35,7 +37,7 @@ impl HotLinks {
                 })
                 .collect(),
             touched: Vec::new(),
-            hasher: RandomState::new(),
+            hasher: RandomState::default(),
         }
     }
 

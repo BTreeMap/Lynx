@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useReducer } from 'react';
 import type { ReactNode } from 'react';
-import { isAxiosError } from 'axios';
 import { answers } from 'noiseless';
 import { apiClient } from '../api';
 import {
@@ -15,6 +14,7 @@ import { beginAuthorizationFlow, completeAuthorizationFlow, selectBearerToken } 
 import { clearToken, readToken, writeToken } from '../auth/tokenStore';
 import { AuthContext, type AuthContextValue } from '../contexts/AuthContext';
 import { ME } from '../sources';
+import { statusOf } from '../utils/errorHandling';
 
 const NO_CLIENT = 'OAuth is not configured';
 
@@ -68,7 +68,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 if (left) return;
                 console.error('Failed to fetch user info:', error);
                 // Server refuses token: only new sign-in helps.
-                if (isAxiosError(error) && error.response?.status === 401) signOut();
+                if (statusOf(error) === 401) signOut();
                 // API checks each request itself, so failed probe takes no access away.
                 dispatch({ type: 'identified', user: null });
             },
@@ -88,20 +88,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }, [client]);
 
     const completeOAuthSignIn = useCallback(
-        async (code: string, oauthState: string) => {
+        async (code: string, oauthState: string): Promise<string> => {
             if (!client) {
                 throw new Error(NO_CLIENT);
             }
-            const tokenResponse = await completeAuthorizationFlow({
+            const { tokens, place } = await completeAuthorizationFlow({
                 code,
                 state: oauthState,
                 config: client,
             });
-            const token = selectBearerToken(tokenResponse);
+            const token = selectBearerToken(tokens);
             // Storage first: dispatch starts probe, which reads token there.
             writeToken(token);
             answers.forget();
             dispatch({ type: 'signedIn', token });
+            return place;
         },
         [client],
     );

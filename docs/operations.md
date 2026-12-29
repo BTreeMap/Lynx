@@ -21,6 +21,8 @@ The image contains one static binary and a CA bundle, and runs as uid 1000 with 
 
 `REDIRECT_STATUS_CODE` determines whether a client may remember a redirect. With 301 or 308, a browser may store the destination and skip Lynx from then on, so it can miss a later change, and Lynx no longer counts its visits. With 302, 303 or 307, the browser asks Lynx on every visit. The default is 308; we recommend 307 for links that may change.
 
+A temporary redirect, and the answer for a link that is unknown or switched off, forbids every cache to store it (`Cache-Control: no-store`). Browsers would otherwise keep the 410 of a link after it is switched on again, and a proxy such as Cloudflare would keep any of these answers for minutes if the code looks like a file name, such as `report.pdf`.
+
 ## Authentication
 
 `AUTH_MODE` selects how the management port authenticates a request.
@@ -33,7 +35,7 @@ The image contains one static binary and a CA bundle, and runs as uid 1000 with 
 
 Lynx logs the mode at startup.
 
-In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set, and refuses a token that lacks one of these claims. Some providers leave the audience out of access tokens; configure them to include the value of `OAUTH_AUDIENCE`. Lynx uses the RSA keys in the set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256.
+In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set, and refuses a token that lacks one of these claims or `sub`. Some providers leave the audience out of access tokens; configure them to include the value of `OAUTH_AUDIENCE`. Lynx uses the RSA keys in the set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256.
 
 Lynx fetches the key set at startup and then once an hour, which bounds how long a key stays valid after the provider withdrew it. A token that names an unknown key also causes a fetch, but at most one in 30 seconds. So a new key works after at most that time, and forged tokens cannot flood the provider.
 
@@ -60,7 +62,7 @@ CLOUDFLARE_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
 CLOUDFLARE_AUDIENCE=<Application Audience (AUD) tag>
 ```
 
-Create a self-hosted Access application for the management port's hostname and copy its AUD tag. Cloudflare authenticates the user and adds the signed header to each request, so a request that reaches port 8080 by another route lacks a valid header and gets 401.
+Create a self-hosted Access application for the management port's hostname and copy its AUD tag. Cloudflare authenticates the user and adds the signed header to each request, so a request that reaches port 8080 by another route lacks a valid header and gets 401. When a session of Cloudflare Access ends while the dashboard is open, the dashboard asks for a reload, which brings back the sign-in.
 
 ## Authorization
 
@@ -93,7 +95,7 @@ docker compose exec lynx /lynx user reactivate-links <user-id>    # and on again
 
 Lynx always counts the clicks of each link. With `ANALYTICS_ENABLED=true` it also breaks them down by hour, country, region, city, autonomous system and IP version. It resolves a client's address to a location in memory and stores only the counts, never the address.
 
-Locations come from MaxMind databases that the operator supplies, such as the free [GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) City and ASN files. Mount the files and name them in `ANALYTICS_GEOIP_CITY_DB_PATH` and `ANALYTICS_GEOIP_ASN_DB_PATH`. Without them Lynx counts by hour and IP version only.
+Locations come from MaxMind databases that the operator supplies, such as the free [GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) City and ASN files. Mount the files and name them in `ANALYTICS_GEOIP_CITY_DB_PATH` and `ANALYTICS_GEOIP_ASN_DB_PATH`. Without them Lynx counts by hour and IP version only. Lynx maps the files into memory when it starts. To update one, replace it with a new file instead of writing into it, and restart Lynx.
 
 Behind a proxy, the peer address is that of the proxy, so `ANALYTICS_TRUSTED_PROXY_MODE` selects where Lynx finds the client's address:
 
@@ -113,7 +115,7 @@ docker compose exec lynx /lynx analytics prune --retention-days 30 --drop city,r
 
 ## Storage
 
-A change of destination is committed before the API call returns. Clicks and analytics are buffered in memory instead, and written every 5 and 60 seconds by default. On SIGTERM, which `docker stop` sends, or SIGINT, Lynx gives open API requests three seconds to finish and flushes both buffers before it exits; a hard kill loses what is still in them.
+A change of destination is committed before the API call returns. Clicks and analytics are buffered in memory instead, and written every 5 and 60 seconds by default. On SIGTERM, which `docker stop` sends, or SIGINT, Lynx gives open API requests three seconds to finish and flushes both buffers before it exits; a hard kill loses what is still in them. While the database is away, both buffers keep what they hold and write it later. Each batch counts once, even if the connection breaks during its commit.
 
 Links are never deleted, and every change of destination appends the earlier one to the link's history. Database triggers refuse any deletion of either.
 
@@ -198,6 +200,5 @@ The compose file sets `DATABASE_URL` and passes every other variable in `.env` t
 | `ANALYTICS_FLUSH_INTERVAL_SECS` | `60` | Interval between writes of analytics |
 | `CACHE_MAX_ENTRIES` | `500000` | Links in the shared cache |
 | `CACHE_FLUSH_INTERVAL_SECS` | `5` | Interval between writes of clicks |
-| `ACTOR_BUFFER_SIZE` | `1000000` | Capacity of the click queue, in messages |
-| `ACTOR_FLUSH_INTERVAL_MS` | `100` | Interval at which cores hand over clicks. The counts in the API trail by up to twice this |
+| `ACTOR_FLUSH_INTERVAL_MS` | `100` | Interval at which cores hand over clicks and visits. The counts in the API trail by about this much |
 | `RUST_LOG` | `info` | Log filter |

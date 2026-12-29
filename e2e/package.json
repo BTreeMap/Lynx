@@ -1,0 +1,9 @@
+{
+  "name": "lynx-e2e",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

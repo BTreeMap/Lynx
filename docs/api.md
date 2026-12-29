@@ -12,7 +12,7 @@ Requests and responses are JSON, and times are Unix seconds. An error has the fo
 
 | Status | Meaning |
 |---|---|
-| 400 | A malformed code, destination, search or cursor, one that is too long, or a body not declared as `application/json` |
+| 400 | A malformed code, destination, search or cursor, one that is too long, a code that no browser can open, or a body not declared as `application/json` |
 | 401 | A missing or invalid credential |
 | 403 | The caller is neither the creator nor an admin, or the call needs an admin |
 | 404 | No such link |
@@ -27,11 +27,11 @@ Lists return pages, newest first, as `urls` (`items` for a search), with `has_mo
 
 | Method and path | Effect |
 |---|---|
-| `POST /api/urls` | Creates a link to `url` and returns 201. `custom_code` is optional; without it Lynx draws a random code of three or more characters. Space around it does not count |
+| `POST /api/urls` | Creates a link to `url` and returns 201. `custom_code` is optional; without it Lynx draws a random code of three or more characters. Space around it does not count. If the caller already has an active link with this code and this destination, it is returned with 200, so a client that got no answer can send the request again |
 | `GET /api/urls` | Lists the caller's links, or everyone's for an admin. `limit` is 1 to 1000 and defaults to 50 |
 | `GET /api/urls/search` | Lists those of them that match every given condition. `limit` as above |
 | `GET /api/urls/{code}` | One link |
-| `PATCH /api/urls/{code}` | Changes its `url` |
+| `PATCH /api/urls/{code}` | Changes its `url`. The history gets an entry only if the destination is another one |
 | `GET /api/urls/{code}/history` | Earlier destinations, with the time of each change and its author |
 | `PUT /api/urls/{code}/deactivate` | Switches the link off |
 | `PUT /api/urls/{code}/reactivate` | Switches it on |
@@ -45,7 +45,7 @@ A search needs at least one of these conditions:
 | `created_from`, `created_to` | The time of creation, from inclusive, to exclusive |
 | `created_by` | The creator's id. Another user's id gives an empty list, except to an admin |
 
-A destination is an absolute URL with any scheme, such as `https:` or `mailto:`. It may contain visible ASCII only, because the redirect sends it as an HTTP header, so the client has to percent-encode other characters. Lynx refuses anything else with 400. To restore an earlier destination, send it with `PATCH`, which records the change like any other.
+A destination is an absolute URL with any scheme, such as `https:` or `mailto:`. It may contain visible ASCII only, because the redirect sends it as an HTTP header, so the client has to percent-encode other characters. Lynx refuses anything else with 400. A code may contain any character, but no `.` or `..` between slashes, because a browser removes those from an address before it asks. To restore an earlier destination, send it with `PATCH`, which records the change like any other.
 
 A change takes effect before the call returns, so the next redirect that reaches Lynx goes to the new destination.
 
@@ -67,10 +67,10 @@ curl "http://localhost:8080/api/urls/$code/history"
 
 | Method and path | Returns |
 |---|---|
-| `GET /api/analytics/{code}` | Stored counts by hour and location, latest hour first |
+| `GET /api/analytics/{code}` | Counts by hour and location, latest hour first |
 | `GET /api/analytics/{code}/aggregate` | Counts summed by `group_by`: `country` (default), `region`, `city`, `asn`, `hour` or `day` |
 
-Both accept `start_time`, `end_time` (inclusive) and `limit` (1 to 1000, default 100), and also return the link's total `clicks`. The aggregate also includes visits that are still in memory, whatever the period; the first endpoint returns only those already written. Without `ANALYTICS_ENABLED=true` only `clicks` is counted.
+Both accept `start_time`, `end_time` (inclusive) and `limit` (1 to 1000, default 100), and also return the link's total `clicks`. Both include visits that are still in memory. Without `ANALYTICS_ENABLED=true` only `clicks` is counted.
 
 ## Other endpoints
 
@@ -82,7 +82,7 @@ Both accept `start_time`, `end_time` (inclusive) and `limit` (1 to 1000, default
 
 ## Redirects
 
-`GET /<code>` and `HEAD /<code>` on port 3000 return the configured redirect status with the destination in `Location`. The code is percent-decoded, and the query string is ignored.
+`GET /<code>` and `HEAD /<code>` on port 3000 return the configured redirect status with the destination in `Location`. The code is percent-decoded, and the query string is ignored. Only a permanent redirect may be stored; the answers 302, 303, 307, 404 and 410 have `Cache-Control: no-store`.
 
 | Status | Meaning |
 |---|---|

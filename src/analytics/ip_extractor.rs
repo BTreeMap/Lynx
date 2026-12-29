@@ -1,6 +1,7 @@
 //! Headers are believed only as far as config trusts proxies. Else socket address.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Once;
 
 use httparse::Header;
 use tracing::warn;
@@ -14,7 +15,11 @@ pub fn extract_client_ip(
 ) -> IpAddr {
     match config.trusted_proxy_mode {
         TrustedProxyMode::Cloudflare => cloudflare(headers).unwrap_or_else(|| {
-            warn!("CF-Connecting-IP header missing in Cloudflare mode, using socket address");
+            // Once: whoever reaches this port directly must not fill log.
+            static TOLD: Once = Once::new();
+            TOLD.call_once(|| {
+                warn!("CF-Connecting-IP header missing in Cloudflare mode, using socket address");
+            });
             socket_addr
         }),
         TrustedProxyMode::Standard => standard(headers, config).unwrap_or(socket_addr),

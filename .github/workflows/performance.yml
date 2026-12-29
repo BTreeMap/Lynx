@@ -58,7 +58,6 @@ jobs:
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \
-            --env ACTOR_BUFFER_SIZE=1000000 \
             --env ACTOR_FLUSH_INTERVAL_MS=100 \
             "ghcr.io/${GITHUB_REPOSITORY,,}:sha-$SHA"
       - name: Run benchmarks
@@ -110,7 +109,6 @@ jobs:
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \
-            --env ACTOR_BUFFER_SIZE=1000000 \
             --env ACTOR_FLUSH_INTERVAL_MS=100 \
             --env ANALYTICS_ENABLED=false \
             "ghcr.io/${GITHUB_REPOSITORY,,}:sha-$SHA"
@@ -129,7 +127,6 @@ jobs:
             --env DATABASE_MAX_CONNECTIONS=50 --env AUTH_MODE=none \
             --env CACHE_MAX_ENTRIES=500000 \
             --env CACHE_FLUSH_INTERVAL_SECS=5 \
-            --env ACTOR_BUFFER_SIZE=1000000 \
             --env ACTOR_FLUSH_INTERVAL_MS=100 \
             --env ANALYTICS_ENABLED=true \
             --env ANALYTICS_IP_ANONYMIZATION=true \

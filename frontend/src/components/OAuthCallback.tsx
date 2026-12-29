@@ -46,8 +46,8 @@ export const OAuthCallback = () => {
 
         let cancelled = false;
         completeOAuthSignIn(callback.code, callback.state).then(
-            () => {
-                if (!cancelled) navigate('/', { replace: true });
+            (place) => {
+                if (!cancelled) navigate(place, { replace: true });
             },
             (error: unknown) => {
                 if (cancelled) return;

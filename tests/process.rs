@@ -28,7 +28,6 @@ fn a_wrong_setting_stops_the_start_and_is_named() {
         ("DATABASE_MAX_CONNECTIONS", "0"),
         ("CACHE_MAX_ENTRIES", "-1"),
         ("CACHE_FLUSH_INTERVAL_SECS", "0"),
-        ("ACTOR_BUFFER_SIZE", "0"),
         ("ACTOR_FLUSH_INTERVAL_MS", "0"),
         ("ANALYTICS_FLUSH_INTERVAL_SECS", "0"),
         ("ANALYTICS_TRUSTED_PROXY_MODE", "nginx"),
@@ -73,7 +72,7 @@ impl Drop for Running {
 
 #[sqlx::test]
 async fn a_request_that_never_ends_costs_no_clicks_at_shutdown(db: PgPool) {
-    lynx::db::links::create(&db, "go", "https://example.com", None)
+    lynx::db::links::create(&db, "go", "https://example.com", "owner")
         .await
         .unwrap();
     let database = db.connect_options().to_url_lossy().to_string();

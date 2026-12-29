@@ -6,6 +6,7 @@ use axum::{
 use sqlx::PgPool;
 use std::sync::Arc;
 
+use crate::analytics::Visits;
 use crate::auth::{auth_middleware, AuthService};
 use crate::cache::LinkCache;
 use crate::config::Config;
@@ -15,14 +16,14 @@ use super::handlers::{
     create_url, deactivate_url, get_auth_mode, get_url, get_url_history, get_user_info,
     health_check, list_urls, reactivate_url, search_urls, update_url, AppState,
 };
-use super::static_files::serve_static;
+use super::static_files;
 
 pub fn create_api_router(
     db: PgPool,
     links: Arc<LinkCache>,
     auth_service: Arc<AuthService>,
     config: Arc<Config>,
-    analytics_aggregator: Option<Arc<crate::analytics::AnalyticsAggregator>>,
+    visits: Option<Arc<Visits>>,
 ) -> Router {
     let state = Arc::new(AppState {
         db: db.clone(),
@@ -31,11 +32,7 @@ pub fn create_api_router(
         crowded: false.into(),
     });
 
-    let analytics = Arc::new(AnalyticsState {
-        db,
-        links,
-        aggregator: analytics_aggregator,
-    });
+    let analytics = Arc::new(AnalyticsState { db, links, visits });
     let signed_in = signed_in(Arc::clone(&state), analytics).route_layer(middleware::from_fn(
         move |headers, req, next| auth_middleware(Arc::clone(&auth_service), headers, req, next),
     ));
@@ -48,10 +45,10 @@ pub fn create_api_router(
 
     Router::new()
         .nest("/api", api_routes)
-        .fallback(serve_static)
+        .fallback(static_files::serve)
 }
 
-/// Routes that take `AuthClaims`. Caller adds sign-in.
+/// Routes that take `Caller`. Whoever nests them adds sign-in.
 pub fn signed_in(state: Arc<AppState>, analytics: Arc<AnalyticsState>) -> Router {
     let analytics = Router::new()
         .route("/analytics/{code}", get(get_analytics))

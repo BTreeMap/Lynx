@@ -1,10 +1,9 @@
 //! Links as redirects see them. Every change of link goes through here, else redirects stay stale.
 
-mod clicks;
-
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use axum::http::HeaderValue;
@@ -14,8 +13,10 @@ use sqlx::PgPool;
 use crate::config::CacheConfig;
 use crate::db::{self, links::Filter};
 use crate::models::{location_header, ShortenedUrl, MAX_SHORT_CODE_BYTES};
-use clicks::Clicks;
-pub use clicks::CounterStopped;
+use crate::tally::{Sums, Tally, Waiting};
+
+/// Code, and how many.
+pub type Clicks = (Arc<str>, i64);
 
 pub struct LinkCache {
     db: PgPool,
@@ -23,7 +24,7 @@ pub struct LinkCache {
     /// Codes of same slot share counter: change makes others reload once.
     changes: Box<[AtomicU64]>,
     epoch: AtomicU64,
-    clicks: Clicks,
+    clicks: Tally<Clicks, Arc<str>>,
 }
 
 const CHANGE_COUNTERS: usize = 1 << 16;
@@ -76,8 +77,14 @@ impl RedirectTarget {
 impl LinkCache {
     /// Starts click counter: needs runtime.
     pub fn new(db: PgPool, config: &CacheConfig) -> Self {
+        let save_every = Duration::from_secs(config.flush_interval_secs);
+        let to = db.clone();
+        let save = move |sums: Arc<Sums<Arc<str>>>| {
+            let db = to.clone();
+            async move { db::links::add_clicks(&db, &sums).await }
+        };
         Self {
-            clicks: Clicks::start(db.clone(), config),
+            clicks: Tally::start(save_every, |clicks| clicks, save),
             db,
             links: Cache::builder().max_capacity(config.max_entries).build(),
             changes: (0..CHANGE_COUNTERS).map(|_| AtomicU64::new(0)).collect(),
@@ -89,13 +96,23 @@ impl LinkCache {
         self.clicks.stop().await;
     }
 
-    pub fn add_clicks(&self, short_code: String, clicks: u64) -> Result<(), CounterStopped> {
-        self.clicks.add(short_code, clicks)
+    pub fn add_clicks(&self, batch: Vec<Clicks>) {
+        self.clicks.add(batch);
     }
 
     /// Copy held outside is stale once this differs from value it was read under.
     pub fn epoch(&self) -> u64 {
         self.epoch.load(Ordering::Acquire)
+    }
+
+    /// Without database, so redirect core need not hand it over. `None`: only database knows.
+    pub async fn cached(&self, short_code: &str) -> Option<Option<RedirectTarget>> {
+        if short_code.len() > MAX_SHORT_CODE_BYTES {
+            return Some(None);
+        }
+        let needed = self.changes(short_code).load(Ordering::Acquire);
+        let held = self.links.get(short_code).await?;
+        (held.stamp >= needed).then_some(held.link)
     }
 
     pub async fn redirect(&self, short_code: &str) -> Result<Option<RedirectTarget>> {
@@ -156,27 +173,39 @@ impl LinkCache {
             return Ok(None);
         }
         let stamp = self.changes(short_code).load(Ordering::Acquire);
-        let mut found = db::links::get(&self.db, short_code).await?;
+        let read = || db::links::get(&self.db, short_code);
+        let found = self.with_waiting(short_code, read).await?;
         let link = found.as_ref().map(RedirectTarget::from);
         self.links
             .insert(short_code.to_owned(), Stamped { stamp, link })
             .await;
-        if let Some(link) = &mut found {
-            self.add_pending(link);
-        }
         Ok(found)
+    }
+
+    async fn with_waiting<R>(
+        &self,
+        short_code: &str,
+        read: impl FnMut() -> R,
+    ) -> sqlx::Result<Option<ShortenedUrl>>
+    where
+        R: Future<Output = sqlx::Result<Option<ShortenedUrl>>>,
+    {
+        let add = |found: &mut Option<ShortenedUrl>, waiting: &Waiting<_>| {
+            if let Some(link) = found {
+                link.clicks += waiting.of(short_code);
+            }
+        };
+        self.clicks.with_waiting(read, add).await
     }
 
     pub async fn find(&self, filter: &Filter, limit: i64) -> sqlx::Result<Vec<ShortenedUrl>> {
-        let mut found = db::links::find(&self.db, filter, limit).await?;
-        for link in &mut found {
-            self.add_pending(link);
-        }
-        Ok(found)
-    }
-
-    fn add_pending(&self, link: &mut ShortenedUrl) {
-        link.clicks += self.clicks.pending(&link.short_code) as i64;
+        let read = || db::links::find(&self.db, filter, limit);
+        let found = self.clicks.with_waiting(read, |found, waiting| {
+            for link in found {
+                link.clicks += waiting.of(link.short_code.as_str());
+            }
+        });
+        found.await
     }
 
     /// `None`: code is taken.
@@ -184,7 +213,7 @@ impl LinkCache {
         &self,
         short_code: &str,
         original_url: &str,
-        created_by: Option<&str>,
+        created_by: &str,
     ) -> sqlx::Result<Option<ShortenedUrl>> {
         let changes = self.changes(short_code);
         let before = changes.load(Ordering::Acquire);
@@ -202,7 +231,7 @@ impl LinkCache {
         &self,
         short_codes: &[String],
         original_url: &str,
-        created_by: Option<&str>,
+        created_by: &str,
     ) -> sqlx::Result<Option<ShortenedUrl>> {
         let changes = short_codes.iter().map(|code| self.changes(code));
         let before: Vec<_> = changes.clone().map(|c| c.load(Ordering::Acquire)).collect();
@@ -253,9 +282,20 @@ impl LinkCache {
         &self,
         short_code: &str,
         original_url: &str,
-        updated_by: Option<&str>,
+        updated_by: &str,
     ) -> sqlx::Result<Option<ShortenedUrl>> {
-        let updated = db::links::update(&self.db, short_code, original_url, updated_by).await;
+        let mut change = Some((original_url, updated_by));
+        let read = || {
+            // Only once: again, it could undo what someone else changed since.
+            let change = change.take();
+            async move {
+                match change {
+                    Some((url, by)) => db::links::update(&self.db, short_code, url, by).await,
+                    None => db::links::get(&self.db, short_code).await,
+                }
+            }
+        };
+        let updated = self.with_waiting(short_code, read).await;
         // After error too: change may be saved.
         if !matches!(updated, Ok(None)) {
             self.invalidate(short_code).await;
@@ -302,21 +342,26 @@ mod tests {
     async fn a_read_that_a_change_overtook_is_not_served_after_it(db: PgPool) {
         let links = cache(db);
         let old = links
-            .create("link", "https://example.com/old", None)
+            .create("link", "https://example.com/old", "owner")
             .await
             .unwrap();
         links.invalidate("link").await;
 
         late_read(&links, old, async {
             links
-                .update("link", "https://example.com/new", None)
+                .update("link", "https://example.com/new", "owner")
                 .await
                 .unwrap();
         })
         .await;
 
+        // Old copy is there, and nobody takes it.
+        assert!(links.links.get("link").await.is_some());
+        assert!(links.cached("link").await.is_none());
         let new = Some(b"https://example.com/new".to_vec());
         assert_eq!(destination(&links).await, new);
+        let kept = links.cached("link").await.flatten().unwrap();
+        assert_eq!(kept.location(), new.as_deref());
     }
 
     #[sqlx::test]
@@ -325,7 +370,7 @@ mod tests {
 
         late_read(&links, None, async {
             links
-                .create("link", "https://example.com/new", None)
+                .create("link", "https://example.com/new", "owner")
                 .await
                 .unwrap();
         })
@@ -340,7 +385,7 @@ mod tests {
         let longest = "a".repeat(MAX_SHORT_CODE_BYTES);
         let overlong = "a".repeat(MAX_SHORT_CODE_BYTES + 1);
         for code in [&longest, &overlong] {
-            db::links::create(&db, code, "https://example.com", None)
+            db::links::create(&db, code, "https://example.com", "owner")
                 .await
                 .unwrap();
         }
@@ -348,6 +393,7 @@ mod tests {
 
         assert!(links.redirect(&longest).await.unwrap().is_some());
         assert!(links.redirect(&overlong).await.unwrap().is_none());
+        assert!(matches!(links.cached(&overlong).await, Some(None)));
         assert!(links.get(&overlong).await.unwrap().is_none());
 
         links.links.run_pending_tasks().await;
@@ -356,26 +402,23 @@ mod tests {
 
     #[sqlx::test]
     async fn waiting_clicks_show_in_reads_and_are_saved_at_shutdown(db: PgPool) {
-        let config = CacheConfig {
-            actor_flush_interval_ms: 1,
-            ..CacheConfig::default()
-        };
-        let links = LinkCache::new(db.clone(), &config);
+        let links = cache(db.clone());
         links
-            .create("link", "https://example.com", None)
+            .create("link", "https://example.com", "owner")
             .await
             .unwrap();
-        links.add_clicks("link".to_owned(), 3).unwrap();
-        while links.clicks.pending("link") == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        links.add_clicks(vec![("link".into(), 2), ("link".into(), 1)]);
+        while links.get("link").await.unwrap().unwrap().clicks < 3 {
+            tokio::task::yield_now().await;
         }
-
-        assert_eq!(links.get("link").await.unwrap().unwrap().clicks, 3);
         let found = links.find(&Filter::default(), 10).await.unwrap();
         assert_eq!(found[0].clicks, 3);
+        let updated = links.update("link", "https://example.org", "owner");
+        assert_eq!(updated.await.unwrap().unwrap().clicks, 3);
 
         links.shutdown().await;
         let stored = db::links::get(&db, "link").await.unwrap().unwrap();
         assert_eq!(stored.clicks, 3);
+        assert_eq!(links.get("link").await.unwrap().unwrap().clicks, 3);
     }
 }

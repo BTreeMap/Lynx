@@ -4,20 +4,56 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 
-use crate::analytics::{AnalyticsAggregate, AnalyticsAggregator, AnalyticsEntry, AnalyticsGroupBy};
+use crate::analytics::{
+    AnalyticsAggregate, AnalyticsEntry, AnalyticsGroupBy, AnalyticsKey, Visits,
+};
 
 use super::code_param::decode_code_path_param;
 use super::handlers::{authorized_link, ApiError};
-use crate::auth::AuthClaims;
+use crate::auth::Caller;
 use crate::cache::LinkCache;
 use crate::db::visits::{self, Period};
+use crate::tally::Waiting;
 
 pub struct AnalyticsState {
     pub db: PgPool,
     pub links: Arc<LinkCache>,
-    pub aggregator: Option<Arc<AnalyticsAggregator>>,
+    /// `None`: switched off.
+    pub visits: Option<Arc<Visits>>,
+}
+
+impl AnalyticsState {
+    /// What `read` finds in database, and what waits for it.
+    async fn visits<T, R>(
+        &self,
+        code: &str,
+        period: Period,
+        read: impl Fn() -> R,
+        mut add: impl FnMut(&mut T, &AnalyticsKey, i64),
+    ) -> Result<T, ApiError>
+    where
+        R: Future<Output = sqlx::Result<T>>,
+    {
+        let found = match &self.visits {
+            None => read().await,
+            Some(visits) => {
+                let add = |found: &mut T, waiting: &Waiting<AnalyticsKey>| {
+                    waiting.each(|key, count| {
+                        if *key.short_code == *code && period.holds(key.time_bucket) {
+                            add(found, key, count);
+                        }
+                    });
+                };
+                visits.with_waiting(read, add).await
+            }
+        };
+        found.map_err(|e| ApiError::Internal(format!("Failed to read analytics: {e}")))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -61,18 +97,29 @@ pub struct AnalyticsAggregateResponse {
 
 pub async fn get_analytics(
     State(state): State<Arc<AnalyticsState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
     Query(params): Query<AnalyticsQueryParams>,
 ) -> Result<Json<AnalyticsResponse>, ApiError> {
     let short_code = decode_code_path_param(&encoded_code)?;
-    let link = authorized_link(&state.db, &state.links, &claims, &short_code).await?;
+    let link = authorized_link(&state.db, &state.links, &caller, &short_code).await?;
 
     let limit = params.limit.clamp(1, 1000);
+    let period = params.period();
 
-    let entries = visits::recent(&state.db, &short_code, params.period(), limit)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to get analytics: {}", e)))?;
+    let read = || visits::recent(&state.db, &short_code, period, limit);
+    let entries = state.visits(
+        &short_code,
+        period,
+        read,
+        |entries, key, count| match entries.iter_mut().find(|entry| entry.is_of(key)) {
+            Some(entry) => entry.visit_count += count,
+            None => entries.push(AnalyticsEntry::new(key, count)),
+        },
+    );
+    let mut entries = entries.await?;
+    entries.sort_by_key(|entry| Reverse(entry.time_bucket));
+    entries.truncate(limit as usize);
     Ok(Json(AnalyticsResponse {
         total: entries.len(),
         entries,
@@ -82,54 +129,45 @@ pub async fn get_analytics(
 
 pub async fn get_analytics_aggregate(
     State(state): State<Arc<AnalyticsState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
     Query(params): Query<AnalyticsQueryParams>,
 ) -> Result<Json<AnalyticsAggregateResponse>, ApiError> {
     let short_code = decode_code_path_param(&encoded_code)?;
-    let link = authorized_link(&state.db, &state.links, &claims, &short_code).await?;
+    let link = authorized_link(&state.db, &state.links, &caller, &short_code).await?;
 
     let limit = params.limit.clamp(1, 1000);
     let group_by = params.group_by.unwrap_or(AnalyticsGroupBy::Country);
 
-    let db_aggregates = visits::summed(&state.db, &short_code, params.period(), group_by, limit)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to sum analytics: {}", e)))?;
-
-    // Visits not stored yet count too.
-    let combined_aggregates = if let Some(aggregator) = &state.aggregator {
-        let in_memory = aggregator.get_in_memory_aggregate(&short_code, group_by);
-
-        use std::collections::HashMap;
-        let mut combined: HashMap<String, i64> = HashMap::new();
-
-        for agg in db_aggregates {
-            *combined.entry(agg.dimension).or_insert(0) += agg.visit_count;
-        }
-
-        for (dimension, count) in in_memory {
-            *combined.entry(dimension).or_insert(0) += count;
-        }
-
-        let mut result: Vec<AnalyticsAggregate> = combined
+    let period = params.period();
+    let read = async || {
+        let stored = visits::summed(&state.db, &short_code, period, group_by, limit).await?;
+        let sums = stored
             .into_iter()
-            .map(|(dimension, visit_count)| AnalyticsAggregate {
-                dimension,
-                visit_count,
-            })
-            .collect();
-
-        result.sort_by_key(|aggregate| std::cmp::Reverse(aggregate.visit_count));
-
-        result.truncate(limit as usize);
-        result
-    } else {
-        db_aggregates
+            .map(|sum| (sum.dimension, sum.visit_count));
+        Ok(sums.collect::<HashMap<_, _>>())
     };
+    let sums = state.visits(&short_code, period, read, |sums, key, count| {
+        *sums.entry(group_by.name(&key.common())).or_insert(0) += count;
+    });
+    let mut aggregates: Vec<_> = sums
+        .await?
+        .into_iter()
+        .map(|(dimension, visit_count)| AnalyticsAggregate {
+            dimension,
+            visit_count,
+        })
+        .collect();
+    // Name decides between equals: else they change places with every read.
+    aggregates.sort_by(|a, b| {
+        let order = b.visit_count.cmp(&a.visit_count);
+        order.then_with(|| a.dimension.cmp(&b.dimension))
+    });
+    aggregates.truncate(limit as usize);
 
     Ok(Json(AnalyticsAggregateResponse {
-        total: combined_aggregates.len(),
-        aggregates: combined_aggregates,
+        total: aggregates.len(),
+        aggregates,
         clicks: link.clicks,
     }))
 }

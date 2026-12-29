@@ -19,12 +19,11 @@ harness = false
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "parking_lot", "rt-multi-thread", "signal", "sync", "time"] }
 
-serde = { version = "1", features = ["derive", "rc"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 sqlx = { version = "0.9", default-features = false, features = ["derive", "macros", "migrate", "runtime-tokio", "tls-rustls-aws-lc-rs", "postgres"] }
 
-dashmap = "6"
 moka = { version = "0.12", features = ["future"] }
 
 tracing = "0.1"
@@ -37,13 +36,14 @@ rand = { version = "0.10", features = ["thread_rng"] }
 
 dotenvy = "0.15"
 
-jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 
 sha2 = "0.11"
 hmac = "0.13"
 
+foldhash = "0.2"
 httparse = "1"
 httpdate = "1"
 percent-encoding = "2"
@@ -57,7 +57,7 @@ clap = { version = "4", features = ["derive"] }
 
 maxminddb = { version = "0.35", features = ["mmap"] }
 
-ipnet = { version = "2", features = ["serde"] }
+ipnet = "2"
 
 [lints.clippy]
 too_many_arguments = "allow"
@@ -76,5 +76,5 @@ strip = "none"
 [dev-dependencies]
 divan = "0.1"
 pprof = { version = "0.15", default-features = false, features = ["flamegraph"] }
-tokio = { version = "1", features = ["process"] }
+tokio = { version = "1", features = ["process", "test-util"] }
 tower = "0.5"

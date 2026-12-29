@@ -8,7 +8,7 @@ use axum::{
     Extension, Router,
 };
 use lynx::api::{analytics::AnalyticsState, handlers::AppState, signed_in};
-use lynx::auth::AuthClaims;
+use lynx::auth::Caller;
 use lynx::cache::LinkCache;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -23,7 +23,7 @@ fn routes(db: PgPool) -> Router {
     let analytics = AnalyticsState {
         db: db.clone(),
         links: Arc::clone(&links),
-        aggregator: None,
+        visits: None,
     };
     let state = AppState {
         db,
@@ -41,18 +41,19 @@ async fn send(
     uri: &str,
     body: Value,
 ) -> (StatusCode, Value) {
-    let claims = AuthClaims(Arc::new(json!({
-        "sub": user,
-        "is_admin": user == "root",
-        "auth_method": "oauth",
-    })));
+    let caller = Caller {
+        id: user.to_owned(),
+        email: None,
+        is_admin: user == "root",
+        method: "oauth",
+    };
     let request = Request::builder()
         .method(method)
         .uri(uri)
         .header(CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
-    let routes = routes.clone().layer(Extension(Some(claims)));
+    let routes = routes.clone().layer(Extension(caller));
     let response = routes.oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
@@ -95,6 +96,50 @@ async fn admins_list_and_search_everyone_and_others_themselves(db: PgPool) {
         let links = links.as_array().unwrap().iter();
         let codes: Vec<_> = links.map(|l| l["short_code"].as_str().unwrap()).collect();
         assert_eq!(codes, expected, "{user} {query:?}");
+    }
+}
+
+#[sqlx::test]
+async fn a_code_stays_with_whoever_asked_for_it_first(db: PgPool) {
+    let routes = routes(db);
+    create(&routes, "ann", "talk").await;
+    let ask = async |user: &str, url: &str| {
+        let body = json!({ "url": url, "custom_code": "talk" });
+        send(&routes, user, "POST", "/urls", body).await
+    };
+    // Its first answer was lost, so Ann sends it again.
+    let (status, again) = ask("ann", "https://example.com").await;
+    assert_eq!((status, &again["id"]), (StatusCode::OK, &json!(1)));
+    for (user, url) in [
+        ("ann", "https://example.com/2"),
+        ("joe", "https://example.com"),
+        ("root", "https://example.com"),
+    ] {
+        assert_eq!(ask(user, url).await.0, StatusCode::CONFLICT, "{user} {url}");
+    }
+    // `dGFsaw`: `talk`
+    let off = "/urls/dGFsaw/deactivate";
+    send(&routes, "root", "PUT", off, Value::Null).await;
+    let (status, _) = ask("ann", "https://example.com").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[sqlx::test]
+async fn a_database_that_fails_turns_no_admin_into_somebody_else(db: PgPool) {
+    let routes = routes(db.clone());
+    create(&routes, "ann", "link").await;
+    lynx::db::users::promote(&db, "joe", "oauth").await.unwrap();
+    sqlx::query("ALTER TABLE users RENAME TO away")
+        .execute(&db)
+        .await
+        .unwrap();
+    for (method, uri) in [
+        ("GET", "/urls"),
+        ("GET", "/urls/bGluaw"),
+        ("PUT", "/urls/bGluaw/deactivate"),
+    ] {
+        let (status, _) = send(&routes, "joe", method, uri, Value::Null).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{method} {uri}");
     }
 }
 

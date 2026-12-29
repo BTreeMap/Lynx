@@ -1,12 +1,11 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use sqlx::PgPool;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::info;
 
+use lynx::analytics::Places;
 use lynx::auth::AuthService;
 use lynx::cache::LinkCache;
 use lynx::clock::unix_now;
@@ -454,11 +453,10 @@ async fn run_server() -> Result<()> {
     );
 
     info!(
-        "Initializing cache with max {} entries, {} second DB flush interval, {} ms actor flush interval, and {} actor buffer size",
+        "Initializing cache with max {} entries, {} second DB flush interval, and {} ms actor flush interval",
         config.cache.max_entries,
         config.cache.flush_interval_secs,
-        config.cache.actor_flush_interval_ms,
-        config.cache.actor_buffer_size
+        config.cache.actor_flush_interval_ms
     );
     let links = Arc::new(LinkCache::new(db.clone(), &config.cache));
 
@@ -496,17 +494,13 @@ async fn run_server() -> Result<()> {
         config.redirect_base_url
     );
 
-    let mut analytics_flush_handle = None;
-    let analytics_aggregator = if config.analytics.enabled {
-        use lynx::analytics::{AnalyticsAggregator, AnalyticsKey, AnalyticsValue, GeoIpService};
-
+    let visits = if config.analytics.enabled {
         info!("📊 Analytics enabled");
-
-        let city_path = config.analytics.geoip_city_db_path.as_deref();
-        let asn_path = config.analytics.geoip_asn_db_path.as_deref();
-
-        let geoip = match GeoIpService::new(city_path, asn_path) {
-            Ok(service) => {
+        let analytics = &config.analytics;
+        let city_path = analytics.geoip_city_db_path.as_deref();
+        let asn_path = analytics.geoip_asn_db_path.as_deref();
+        let places = match Places::open(city_path, asn_path) {
+            Ok(places) => {
                 if let Some(path) = city_path {
                     info!("   - GeoIP City database loaded from: {}", path);
                 }
@@ -516,33 +510,16 @@ async fn run_server() -> Result<()> {
                 if city_path.is_none() && asn_path.is_none() {
                     tracing::warn!("   - No GeoIP databases configured. Analytics will have no geolocation data.");
                 }
-                Some(Arc::new(service))
+                places
             }
             Err(e) => {
-                tracing::warn!("   - Failed to load GeoIP databases: {}. Analytics will have no geolocation data.", e);
-                None
+                tracing::warn!("   - Failed to load GeoIP databases: {e:#}. Analytics will have no geolocation data.");
+                Places::default()
             }
         };
-
-        let aggregator = Arc::new(AnalyticsAggregator::new());
-
-        let save = {
-            let db = db.clone();
-            move |visits: Vec<(AnalyticsKey, AnalyticsValue)>| -> Pin<Box<dyn Future<Output = Result<()>> + Send>> {
-                let db = db.clone();
-                Box::pin(async move { Ok(db::visits::add(&db, &visits).await?) })
-            }
-        };
-        let flush_every = config.analytics.flush_interval_secs;
-        let flush_handle = match geoip {
-            Some(geoip) => aggregator.start_flush_task_with_geoip(flush_every, geoip, save),
-            None => aggregator.start_flush_task_with_storage(flush_every, save),
-        };
-        analytics_flush_handle = Some(flush_handle);
-
         info!(
             "   - IP anonymization: {}",
-            if config.analytics.ip_anonymization {
+            if analytics.ip_anonymization {
                 "enabled"
             } else {
                 "disabled"
@@ -550,14 +527,18 @@ async fn run_server() -> Result<()> {
         );
         info!(
             "   - Trusted proxy mode: {:?}",
-            config.analytics.trusted_proxy_mode
+            analytics.trusted_proxy_mode
         );
         info!(
             "   - Flush interval: {} seconds",
-            config.analytics.flush_interval_secs
+            analytics.flush_interval_secs
         );
-
-        Some(aggregator)
+        let save_every = Duration::from_secs(analytics.flush_interval_secs);
+        Some(Arc::new(lynx::analytics::start(
+            db.clone(),
+            places,
+            save_every,
+        )))
     } else {
         info!("📊 Analytics disabled");
         None
@@ -568,7 +549,7 @@ async fn run_server() -> Result<()> {
         Arc::clone(&links),
         auth_service,
         Arc::clone(&config),
-        analytics_aggregator.clone(),
+        visits.clone(),
     );
 
     let redirect_status: axum::http::StatusCode = config.redirect_status.into();
@@ -578,6 +559,7 @@ async fn run_server() -> Result<()> {
     let api_listener = tokio::net::TcpListener::bind(api_addr)
         .await
         .with_context(|| format!("API server cannot listen on {api_addr}"))?;
+    let api_addr = api_listener.local_addr()?;
     info!("Lynx {VERSION}");
     info!("🚀 API server listening on http://{}", api_addr);
     info!(
@@ -590,6 +572,7 @@ async fn run_server() -> Result<()> {
     let redirect_listener = tokio::net::TcpListener::bind(redirect_addr)
         .await
         .with_context(|| format!("Redirect server cannot listen on {redirect_addr}"))?;
+    let redirect_addr = redirect_listener.local_addr()?;
     info!("🚀 Redirect server listening on http://{}", redirect_addr);
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -625,9 +608,9 @@ async fn run_server() -> Result<()> {
         Arc::clone(&links),
         lynx::redirect::RedirectOptions {
             status: redirect_status,
-            analytics: analytics_aggregator
-                .as_ref()
-                .map(|aggregator| (config.analytics.clone(), Arc::clone(aggregator))),
+            analytics: visits
+                .clone()
+                .map(|visits| (config.analytics.clone(), visits)),
             flush_interval: Duration::from_millis(config.cache.actor_flush_interval_ms),
             cores: std::thread::available_parallelism().map_or(1, usize::from),
         },
@@ -641,15 +624,12 @@ async fn run_server() -> Result<()> {
     redirect_server.shutdown().await;
 
     info!("Flushing cached data before shutdown...");
-    if let Some(aggregator) = analytics_aggregator.as_ref() {
-        aggregator.shutdown().await;
-    }
-    if let Some(flush_handle) = analytics_flush_handle {
-        if let Err(error) = flush_handle.await {
-            tracing::error!(%error, "analytics flush task panicked during shutdown");
+    // At once: when database is slow, neither waits for other.
+    tokio::join!(links.shutdown(), async {
+        if let Some(visits) = &visits {
+            visits.stop().await;
         }
-    }
-    links.shutdown().await;
+    });
     info!("Shutdown complete");
 
     result?;

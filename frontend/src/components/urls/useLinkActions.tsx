@@ -5,7 +5,7 @@ import { MenuItem, useAction, useConfirm, UserMenuItems } from 'noiseless';
 import { apiClient } from '../../api';
 import { currentUser } from '../../auth/model';
 import { useAuth } from '../../hooks/useAuth';
-import { readable, showLink } from '../../sources';
+import { changing, showChange } from '../../sources';
 import type { ShortenedUrl } from '../../types';
 import { NO_FILTERS, writeFilters } from './filters';
 import { LinkTile } from './LinkTile';
@@ -37,8 +37,8 @@ export const useLinkActions = (url: ShortenedUrl, onEdit?: () => void): LinkActi
             const [change, failure] = active
                 ? [apiClient.deactivateUrl(code), 'Could not deactivate']
                 : [apiClient.reactivateUrl(code), 'Could not reactivate'];
-            await change.catch(readable(failure));
-            showLink({ ...url, is_active: !active });
+            await changing(change, failure);
+            showChange(code, { is_active: !active });
         });
     };
 

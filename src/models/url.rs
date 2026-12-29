@@ -1,5 +1,6 @@
 use axum::http::HeaderValue;
 use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgRow;
 use sqlx::FromRow;
 
 /// Bounds keys of link cache: it counts codes, unknown ones too, and anyone can ask for any.
@@ -13,7 +14,7 @@ pub fn location_header(destination: &str) -> Option<HeaderValue> {
     HeaderValue::from_str(destination).ok()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShortenedUrl {
     pub id: i64,
     pub short_code: String,
@@ -22,6 +23,23 @@ pub struct ShortenedUrl {
     pub created_by: Option<String>,
     pub clicks: i64,
     pub is_active: bool,
+}
+
+/// By position, as a list has hundreds of values: every query names these columns in this order.
+impl FromRow<'_, PgRow> for ShortenedUrl {
+    fn from_row(row: &PgRow) -> sqlx::Result<Self> {
+        let (id, short_code, original_url, created_at, created_by, clicks, is_active) =
+            FromRow::from_row(row)?;
+        Ok(Self {
+            id,
+            short_code,
+            original_url,
+            created_at,
+            created_by,
+            clicks,
+            is_active,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]

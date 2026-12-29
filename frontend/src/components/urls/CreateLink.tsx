@@ -2,8 +2,9 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Link as LinkIcon } from 'lucide-react';
 import { Button, InPlace, Invalid, SIZE, tooLong, useAction } from 'noiseless';
 import { apiClient } from '../../api';
+import { changing } from '../../sources';
 import type { ShortenedUrl } from '../../types';
-import { extractErrorMessage, statusOf } from '../../utils/errorHandling';
+import { statusOf } from '../../utils/errorHandling';
 import { normalizeOriginalUrl, withoutHttps } from '../../utils/url';
 
 export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreated: (url: ShortenedUrl) => void }) => {
@@ -15,7 +16,6 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
 
     const create = (event: FormEvent) => {
         event.preventDefault();
-        if (busy) return;
         if (!destination.trim()) return first.current?.focus();
         const custom_code = code.trim() || undefined;
         void run(async () => {
@@ -23,9 +23,11 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
             if (long) throw new Error(long);
             const longCode = tooLong(custom_code ?? '', SIZE.name);
             if (longCode) throw new Invalid('code', longCode);
-            const url = await apiClient.createUrl({ url: destination, custom_code }).catch((cause: unknown): never => {
-                const words = extractErrorMessage(cause, 'Could not create');
-                throw statusOf(cause) === 409 ? new Invalid('code', words) : new Error(words);
+            // Browser drops these parts from an address. Server refuses them too.
+            if (custom_code?.split('/').some((part) => part === '.' || part === '..')) throw new Invalid('code', 'Not a usable short code');
+            const creating = apiClient.createUrl({ url: destination, custom_code });
+            const url = await changing(creating, 'Could not create').catch((error: Error): never => {
+                throw statusOf(error.cause) === 409 ? new Invalid('code', error.message) : error;
             });
             onCreated(url);
         });
