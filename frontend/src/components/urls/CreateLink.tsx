@@ -1,15 +1,17 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, type FormEvent } from 'react';
 import { Link as LinkIcon } from 'lucide-react';
 import { Button, InPlace, Invalid, SIZE, tooLong, useAction } from 'noiseless';
 import { apiClient } from '../../api';
+import { currentUser } from '../../auth/model';
+import { useAuth } from '../../hooks/useAuth';
+import { useTyped } from '../../lib/typed';
 import { changing } from '../../sources';
 import type { ShortenedUrl } from '../../types';
 import { statusOf } from '../../utils/errorHandling';
 import { normalizeOriginalUrl, withoutHttps } from '../../utils/url';
 
 export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreated: (url: ShortenedUrl) => void }) => {
-    const [destination, setDestination] = useState('');
-    const [code, setCode] = useState('');
+    const [{ destination, code }, set] = useTyped(currentUser(useAuth().state)?.user_id, { destination: '', code: '' });
     const { busy, error, errorAt, run, clear } = useAction();
     const badCode = errorAt('code');
     const first = useRef<HTMLInputElement>(null);
@@ -47,7 +49,7 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
                     spellCheck={false}
                     aria-invalid={Boolean(error)}
                     value={destination}
-                    onChange={(event) => setDestination(event.target.value)}
+                    onChange={(event) => set({ destination: event.target.value })}
                 />
             </InPlace>
             <Button type="submit" kind="main" busy={busy}>
@@ -67,7 +69,7 @@ export const CreateLink = ({ base, onCreated }: { base?: string | null; onCreate
                                 spellCheck={false}
                                 aria-invalid={Boolean(badCode)}
                                 value={code}
-                                onChange={(event) => setCode(event.target.value)}
+                                onChange={(event) => set({ code: event.target.value })}
                             />
                         </span>
                     </InPlace>

@@ -396,7 +396,7 @@ export class Provider {
       case "/access":
         if (!asked.has("as")) return choice((name) => `/access?as=${name}&back=${encodeURIComponent(asked.get("back"))}`);
         this.onAccess(asked.get("as"));
-        return r.writeHead(302, { location: asked.get("back") }).end();
+        return r.writeHead(302, { location: asked.get("back"), "set-cookie": `person=${asked.get("as")}; Path=/` }).end();
       case "/authorize": {
         const { client_id, redirect_uri, response_type, code_challenge, code_challenge_method, state, nonce, scope } = Object.fromEntries(asked);
         if (client_id !== this.audience || response_type !== "code" || code_challenge_method !== "S256" || !code_challenge || !state || !scope?.split(" ").includes("openid")) return refuse("not a request that a provider accepts");

@@ -1,10 +1,12 @@
-import { useState } from 'react';
 import { Link as LinkIcon } from 'lucide-react';
 import { Button, InPlace, SIZE, tooLong, useAction } from 'noiseless';
+import { currentUser } from '../../auth/model';
+import { useAuth } from '../../hooks/useAuth';
+import { useTyped } from '../../lib/typed';
 import { normalizeOriginalUrl } from '../../utils/url';
 
 export const EditLink = ({ destination, onSave, onClose }: { destination: string; onSave: (destination: string) => Promise<void>; onClose: () => void }) => {
-    const [draft, setDraft] = useState(destination);
+    const [{ draft }, set] = useTyped(currentUser(useAuth().state)?.user_id, { draft: destination });
     const { busy, error, run, clear } = useAction();
     return (
         <form
@@ -32,7 +34,7 @@ export const EditLink = ({ destination, onSave, onClose }: { destination: string
                     spellCheck={false}
                     aria-invalid={Boolean(error)}
                     value={draft}
-                    onChange={(event) => setDraft(event.target.value)}
+                    onChange={(event) => set({ draft: event.target.value })}
                     onKeyDown={(event) => event.key === 'Escape' && onClose()}
                 />
             </InPlace>

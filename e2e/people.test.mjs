@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SITE, lynx } from "./app.mjs";
+import { encode } from "./judge.mjs";
 import { path, until } from "./world.mjs";
 
 test("signing in with a provider", (t) => path(t, lynx({ mode: "oauth" }), async (w) => {
@@ -61,6 +62,7 @@ test("a sign-in that ends during work", (t) => path(t, lynx({ mode: "oauth" }), 
   await ann.open();
   await ann.press("Sign in");
   await ann.link("ann").click();
+  await ann.creates(`${SITE}/plan`, "plan");
   await ann.creates(`${SITE}/talk`, "talk");
   const isOver = () => ann.page.evaluate((token) => localStorage.setItem("auth_token", token), w.provider.token("ann", { exp: 1 }));
   w.judge.expect("401 ", "Authentication failed");
@@ -79,11 +81,24 @@ test("a sign-in that ends during work", (t) => path(t, lynx({ mode: "oauth" }), 
   await ann.edits(`${SITE}/slides`);
   await ann.sees("Reload to sign in");
   assert.equal(await ann.field("Destination").inputValue(), `${SITE}/slides`);
-  await ann.page.reload();
+  // form of another link knows nothing of it
+  await ann.open(`/url/${encode("plan")}/edit`);
   await ann.press("Sign in");
   await ann.link("ann").click();
-  await ann.edits(`${SITE}/slides`);
+  await ann.button("Save").waitFor();
+  assert.equal(await ann.field("Destination").inputValue(), `${SITE}/plan`);
+  // this one still has it
+  await ann.open(`/url/${encode("talk")}/edit`);
+  await ann.button("Save").waitFor();
+  assert.equal(await ann.field("Destination").inputValue(), `${SITE}/slides`);
+  await ann.press("Save");
   await ann.remembers([[`${SITE}/slides`, true], [`${SITE}/talk`, false]]);
+  // saved: form that opens next time is as fresh as ever
+  await ann.press("Edit");
+  assert.equal((await w.asks("root", "PATCH", `/api/urls/${encode("talk")}`, { url: `${SITE}/notes` }))[0], 200);
+  await ann.page.reload();
+  await ann.button("Save").waitFor();
+  assert.equal(await ann.field("Destination").inputValue(), `${SITE}/notes`);
 }));
 
 test("a sign-in at the proxy that ends during work", (t) => path(t, lynx(), async (w) => {
@@ -95,10 +110,20 @@ test("a sign-in at the proxy that ends during work", (t) => path(t, lynx(), asyn
   await ann.create(`${SITE}/next`, "next");
   await ann.sees("Reload to sign in");
   assert.deepEqual([await ann.field("Destination").inputValue(), await ann.field("Short code").inputValue()], [`${SITE}/next`, "next"]);
+  // whoever signs in instead does not see it
+  await ann.page.reload();
+  await ann.link("joe").click();
+  await ann.button("Create").waitFor();
+  assert.equal(await ann.field("Destination").inputValue(), "");
+  w.signOutOfAccess("joe");
   await ann.page.reload();
   await ann.link("ann").click();
-  await ann.creates(`${SITE}/next`, "next");
+  await ann.button("Create").waitFor();
+  assert.deepEqual([await ann.field("Destination").inputValue(), await ann.field("Short code").inputValue()], [`${SITE}/next`, "next"]);
+  await ann.press("Create");
+  await ann.press("New link");
   await ann.lists(["next", "talk"]);
+  assert.equal(await ann.field("Destination").inputValue(), "");
 }));
 
 test("members and admins", (t) => path(t, lynx(), async (w) => {
