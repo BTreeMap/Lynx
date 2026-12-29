@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import type { MouseEvent, ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { ChevronLeft, LogOut } from 'lucide-react';
 import { Avatar, CopyMenuItem, Menu, MenuItem, shortId, speculate } from 'noiseless';
 import { authMode, currentUser } from '../auth/model';
@@ -8,14 +8,11 @@ import { sourcesOf } from '../sources';
 
 const ahead = (to: string) => speculate(() => sourcesOf(new URL(to, window.location.origin)));
 
-export const Page = ({ back, children }: { back?: string; children: ReactNode }) => (
+/** `back`: list that arrow leads to. `cameFromIt`: then it is browser's Back, which keeps place in list. */
+export const Page = ({ back, cameFromIt = false, children }: { back?: string; cameFromIt?: boolean; children: ReactNode }) => (
     <div className="page">
         <header>
-            {back && (
-                <Link {...ahead(back)} to={back} className="button icon back" title="Back" aria-label="Back">
-                    <ChevronLeft size={24} aria-hidden />
-                </Link>
-            )}
+            {back && <Back to={back} isStep={cameFromIt} />}
             <Link {...ahead('/')} to="/" className="app">
                 <img src="/favicon.svg" alt="" width={36} height={36} />
                 Lynx
@@ -26,11 +23,26 @@ export const Page = ({ back, children }: { back?: string; children: ReactNode })
     </div>
 );
 
+const Back = ({ to, isStep }: { to: string; isStep: boolean }) => {
+    const navigate = useNavigate();
+    const step = (event: MouseEvent) => {
+        // Pressed with a key, it opens a tab.
+        if (!isStep || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        void navigate(-1);
+    };
+    return (
+        <Link {...ahead(to)} to={to} onClick={step} className="button icon back" title="Back" aria-label="Back">
+            <ChevronLeft size={24} aria-hidden />
+        </Link>
+    );
+};
+
 const Account = () => {
     const { state, signOut } = useAuth();
     const user = currentUser(state);
     // `AUTH_MODE=none`: nobody to show.
-    if (!user?.user_id) return null;
+    if (!user) return null;
     const name = user.email ?? shortId(user.user_id);
     return (
         <Menu

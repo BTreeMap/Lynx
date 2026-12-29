@@ -11,14 +11,14 @@ export const daysSince = (created: number, now: number): readonly number[] => {
     return days;
 };
 
-/** "Unknown" = place not looked up yet, so from today. */
+/** Hours by when they start, in Unix seconds. */
 export const clicksPerDay = (
     days: readonly number[],
     hours: readonly AnalyticsAggregate[],
 ): readonly number[] => {
     const clicks = days.map(() => 0);
     for (const { dimension, visit_count } of hours) {
-        const start = /^\d+$/.test(dimension) ? Number(dimension) * 1000 : days[days.length - 1];
+        const start = Number(dimension) * 1000;
         const next = days.findIndex((day) => day > start);
         const i = (next < 0 ? days.length : next) - 1;
         if (i >= 0) clicks[i] += visit_count;

@@ -19,7 +19,7 @@ describe('daysSince', () => {
     });
 });
 
-it('clicksPerDay counts an hour on its day, and new clicks today', () => {
+it('clicksPerDay counts an hour on its day', () => {
     const days = daysSince(NOW, NOW);
     const count = (at: Date, visit_count: number) => ({ dimension: String(at.getTime() / 1000), visit_count });
     const hours = [
@@ -27,7 +27,6 @@ it('clicksPerDay counts an hour on its day, and new clicks today', () => {
         count(new Date(2026, 11, 18, 23), 1),
         count(new Date(2026, 11, 22, 20), 1),
         count(new Date(2026, 11, 15, 23), 9),
-        { dimension: 'Unknown', visit_count: 2 },
     ];
-    expect(clicksPerDay(days, hours)).toEqual([0, 0, 6, 0, 0, 0, 3]);
+    expect(clicksPerDay(days, hours)).toEqual([0, 0, 6, 0, 0, 0, 1]);
 });

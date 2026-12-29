@@ -10,7 +10,6 @@ import {
     Made,
     More,
     SearchField,
-    Unread,
     Unroll,
     useAnswer,
     useKept,
@@ -31,6 +30,7 @@ import { FilterChips } from './urls/FilterChips';
 import { isFiltered, NO_FILTERS, readFilters, writeFilters, type Filters } from './urls/filters';
 import { LinkRow } from './urls/LinkRow';
 import { LinkTile } from './urls/LinkTile';
+import { Unread } from './Unread';
 
 export const Dashboard = () => {
     const [params, setParams] = useSearchParams();
@@ -117,7 +117,7 @@ const Links = ({ answer, isAsking, filters, onFilter }: LinksProps) => {
                         <span>Links</span>
                     </InPlace>
                 </h2>
-                {user?.user_id && (
+                {user && (
                     <Whose
                         me={user.user_id}
                         everyone={user.is_admin && authMode(state) !== 'none'}
@@ -135,9 +135,7 @@ const Links = ({ answer, isAsking, filters, onFilter }: LinksProps) => {
             {searchOpen && <SearchField q={filters.q} onSearch={(q) => onFilter({ ...filters, q })} onClose={toggleSearch} />}
             {filtersOpen && <FilterChips filters={filters} onChange={onFilter} />}
             {answer.tag === 'failed' ? (
-                <Unread emblem={lynx} busy={answer.busy}>
-                    {answer.error}
-                </Unread>
+                <Unread answer={answer} />
             ) : (
                 <Unroll ready={list !== undefined}>
                     {list?.items.length === 0 && (

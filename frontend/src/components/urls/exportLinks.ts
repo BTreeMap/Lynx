@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ShortenedUrl } from '../../types';
 import { linksPage } from '../../sources';
-import { extractErrorMessage } from '../../utils/errorHandling';
+import { wordsOf } from '../../utils/errorHandling';
 import { NO_FILTERS } from './filters';
 
 /** Whole collection, not what is on screen. */
@@ -61,7 +61,7 @@ export const useLinkExport = (): LinkExport => {
             })
             .catch((cause: unknown) => {
                 if (controller.signal.aborted) return;
-                setError(extractErrorMessage(cause, 'Could not export'));
+                setError(wordsOf(cause, 'Could not export'));
             })
             .finally(() => {
                 controllerRef.current = null;

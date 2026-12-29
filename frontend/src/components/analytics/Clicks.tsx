@@ -1,10 +1,10 @@
 import { useId, useMemo, useState, type PointerEvent } from 'react';
-import { day, Unread, useAnswer } from 'noiseless';
-import { lynx } from '../../emblem';
+import { day, useAnswer } from 'noiseless';
 import { clicks } from '../../sources';
 import type { ShortenedUrl } from '../../types';
 import { formatCount } from '../../utils/format';
 import { clicksPerDay, daysSince } from './days';
+import { Unread } from '../Unread';
 
 // Frame is drawn at once, so nothing jumps.
 export const Clicks = ({ url }: { url: ShortenedUrl }) => {
@@ -29,9 +29,7 @@ export const Clicks = ({ url }: { url: ShortenedUrl }) => {
                 </span>
             </p>
             {answer.tag === 'failed' ? (
-                <Unread emblem={lynx} busy={answer.busy}>
-                    {answer.error}
-                </Unread>
+                <Unread answer={answer} />
             ) : (
                 <div className={waited && response ? 'rise' : undefined} aria-busy={!response}>
                     <Chart days={days} counts={counts} at={at} onPoint={setAt} />

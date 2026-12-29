@@ -1,9 +1,9 @@
 import { useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { Pencil } from 'lucide-react';
-import { Button, CopyButton, Empty, InPlace, Menu, Unread, Unroll, useAnswer, useStart, type Answer } from 'noiseless';
+import { Button, CopyButton, Empty, InPlace, Menu, Unroll, useAnswer, useStart, type Answer } from 'noiseless';
 import { apiClient } from '../api';
 import { lynx } from '../emblem';
-import { historyOf, link, readable, showMoved } from '../sources';
+import { changing, historyOf, link, showMoved } from '../sources';
 import type { ShortenedUrl } from '../types';
 import { buildShortLink, decodeShortCodeFromApi, linkPath, withoutHttps } from '../utils/url';
 import { Breakdown } from './analytics/Breakdown';
@@ -15,6 +15,7 @@ import { History } from './urls/History';
 import type { LinkState } from './urls/LinkRow';
 import { LinkTile } from './urls/LinkTile';
 import { useLinkActions } from './urls/useLinkActions';
+import { Unread } from './Unread';
 
 export const LinkPage = () => {
     const { shortCode = '' } = useParams();
@@ -25,15 +26,13 @@ export const LinkPage = () => {
     const missing = code === null || answer.value === null;
     const url = answer.value ?? from?.url;
     return (
-        <Page back={`/${from?.list ?? ''}`}>
+        <Page back={`/${from?.list ?? ''}`} cameFromIt={from !== null}>
             {missing ? (
                 <Empty emblem={lynx}>This link does not exist</Empty>
             ) : url ? (
                 <Loaded key={url.id} url={url} answer={answer} />
             ) : answer.tag === 'failed' ? (
-                <Unread emblem={lynx} busy={answer.busy}>
-                    {answer.error}
-                </Unread>
+                <Unread answer={answer} />
             ) : (
                 <Unroll ready={false} />
             )}
@@ -51,7 +50,7 @@ const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUr
     const { items, question, error } = useLinkActions(url);
     const history = useAnswer(historyOf(code));
     const lead = async (destination: string, failure: string) =>
-        showMoved(await apiClient.updateUrl(code, destination).catch(readable(failure)));
+        showMoved(await changing(apiClient.updateUrl(code, destination), failure));
 
     const short = buildShortLink(code, url.redirect_base_url);
     return (
@@ -95,9 +94,7 @@ const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUr
                 <Empty emblem={lynx}>No clicks yet</Empty>
             )}
             {history.tag === 'failed' ? (
-                <Unread emblem={lynx} busy={history.busy}>
-                    {history.error}
-                </Unread>
+                <Unread answer={history} />
             ) : (
                 <Unroll ready={history.value !== undefined}>
                     {history.value && (
@@ -117,9 +114,7 @@ const Edit = ({ answer, ...rest }: { answer: Answer<ShortenedUrl | null>; onSave
     const start = useStart(answer);
     if (!start && answer.tag !== 'waiting' && answer.error) {
         return (
-            <Unread emblem={lynx} busy={answer.tag === 'failed' && answer.busy}>
-                {answer.error}
-            </Unread>
+            <Unread answer={answer} />
         );
     }
     return <Unroll ready={Boolean(start)}>{start && <EditLink destination={start.original_url} {...rest} />}</Unroll>;

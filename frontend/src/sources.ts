@@ -4,13 +4,20 @@ import { daysSince } from './components/analytics/days';
 import { toGroups, toHours, type Dimension, type Group } from './components/analytics/dimensions';
 import { isFiltered, readFilters, toSearchParams, writeFilters, type Filters } from './components/urls/filters';
 import type { AnalyticsAggregateResponse, ShortenedUrl, UrlHistoryEntry, UserInfo } from './types';
-import { extractErrorMessage, statusOf } from './utils/errorHandling';
+import { isUnsure, statusOf, wordsOf } from './utils/errorHandling';
 import { decodeShortCodeFromApi } from './utils/url';
 
 // Server's words, else `failure`.
-export const readable = (failure: string) => (error: unknown): never => {
-    throw new Error(extractErrorMessage(error, failure), { cause: error });
+const readable = (failure: string) => (error: unknown): never => {
+    throw new Error(wordsOf(error, failure), { cause: error });
 };
+
+/** For every change. It may be saved though no answer came: then page reads again what it changes. */
+export const changing = <T>(request: Promise<T>, failure: string): Promise<T> =>
+    request.catch((error: unknown) => {
+        if (isUnsure(error)) ['links', 'link', 'history'].forEach(answers.changed);
+        return readable(failure)(error);
+    });
 const unread = readable('Could not load');
 
 // Error passes as it is: refused token means sign in again.
@@ -54,13 +61,11 @@ export const link = (code: string): Source<ShortenedUrl | null> => ({
             .catch((error: unknown) => (statusOf(error) === 404 ? null : unread(error))),
 });
 
-// On its page and in every list.
-export const showLink = (url: ShortenedUrl): void => {
-    answers.settle(link(url.short_code), url);
-    answers.amend<Pages<ShortenedUrl>>('links', (list) => ({
-        ...list,
-        items: list.items.map((item) => (item.id === url.id ? url : item)),
-    }));
+/** All that server said of link, or part of it: rest may have changed since page read it. On its page and in every list. */
+export const showChange = (code: string, change: Partial<ShortenedUrl>): void => {
+    const changed = (url: ShortenedUrl) => (url.short_code === code ? { ...url, ...change } : url);
+    answers.amend<ShortenedUrl | null>(`link:${code}`, (url) => url && changed(url));
+    answers.amend<Pages<ShortenedUrl>>('links', (list) => ({ ...list, items: list.items.map(changed) }));
 };
 
 export const historyOf = (code: string): Source<readonly UrlHistoryEntry[]> => ({
@@ -74,7 +79,8 @@ export const historyOf = (code: string): Source<readonly UrlHistoryEntry[]> => (
 // With its history, together.
 export const showMoved = async (url: ShortenedUrl): Promise<void> => {
     await answers.again(historyOf(url.short_code)).catch(() => {});
-    showLink(url);
+    answers.settle(link(url.short_code), url);
+    showChange(url.short_code, url);
 };
 
 const GROUPS = 20;

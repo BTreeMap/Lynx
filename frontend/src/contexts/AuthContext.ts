@@ -8,7 +8,7 @@ export interface AuthContextValue {
     readonly signOut: () => void;
     /** Rejects without OAuth client. */
     readonly beginOAuthSignIn: () => Promise<void>;
-    readonly completeOAuthSignIn: (code: string, state: string) => Promise<void>;
+    readonly completeOAuthSignIn: (code: string, state: string) => Promise<string>;
 }
 
 export const AuthContext = createContext<AuthContextValue | undefined>(undefined);

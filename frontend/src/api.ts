@@ -1,4 +1,3 @@
-import axios from 'axios';
 import type {
     AnalyticsAggregateResponse,
     AnalyticsResponse,
@@ -15,24 +14,49 @@ import type {
     UserInfo,
 } from './types';
 import { readToken } from './auth/tokenStore';
+import { ApiError } from './utils/errorHandling';
 import { encodeShortCodeForApi, normalizeOriginalUrl } from './utils/url';
 
 /** Only place that does HTTP. */
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
-const api = axios.create({ baseURL: API_BASE_URL });
+const jsonOf = async <T>(url: string, init: RequestInit): Promise<T> => {
+    // Offline, blocked, gone: browsers word it differently.
+    const response = await fetch(url, init).catch((): never => {
+        throw new ApiError();
+    });
+    // Not JSON: something in between answered.
+    const body = (await response.json().catch(() => undefined)) as unknown;
+    if (response.ok && body !== undefined) return body as T;
+    throw new ApiError(response.ok ? undefined : response.status, (body as { error?: string } | undefined)?.error);
+};
 
-/** Identity provider must not get our token, which interceptor below adds. */
-const oidcClient = axios.create();
+interface Asked {
+    readonly query?: Readonly<Record<string, string | number | boolean | undefined>>;
+    readonly body?: unknown;
+    readonly signal?: AbortSignal;
+}
 
-api.interceptors.request.use((config) => {
+const request = <T>(method: string, path: string, { query = {}, body, signal }: Asked = {}): Promise<T> => {
+    const given = Object.entries(query).filter(([, value]) => value !== undefined);
+    const search = new URLSearchParams(given.map(([name, value]) => [name, String(value)])).toString();
+    const headers = new Headers({
+        // Cloudflare Access then says 401 when its session is over. Without this it sends to its own page, which `fetch` cannot follow.
+        'X-Requested-With': 'XMLHttpRequest',
+    });
     const token = readToken();
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-});
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return jsonOf<T>(`${API_BASE_URL}${path}${search && `?${search}`}`, {
+        method,
+        headers,
+        signal,
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+};
+
+const linkAt = (code: string) => `/urls/${encodeShortCodeForApi(code)}`;
 
 /** Answer that comes after key changed must not reach screen. */
 export interface RequestOptions {
@@ -54,136 +78,67 @@ export interface AggregateOptions extends AnalyticsOptions {
     readonly groupBy?: string;
 }
 
-/* Axios leaves `undefined` out, sends `null` as empty string. */
-
 export const apiClient = {
-    async getAuthMode(options: RequestOptions = {}): Promise<AuthModeResponse> {
-        const { data } = await api.get<AuthModeResponse>('/auth/mode', options);
-        return data;
-    },
+    getAuthMode: ({ signal }: RequestOptions = {}) => request<AuthModeResponse>('GET', '/auth/mode', { signal }),
 
-    async getOidcDiscovery(
-        issuerUrl: string,
-        options: RequestOptions = {},
-    ): Promise<OidcDiscoveryResponse> {
-        const discoveryUrl = `${issuerUrl.replace(/\/$/, '')}/.well-known/openid-configuration`;
-        const { data } = await oidcClient.get<OidcDiscoveryResponse>(discoveryUrl, options);
-        return data;
-    },
+    /** Identity provider must not get our token. */
+    getOidcDiscovery: (issuerUrl: string) =>
+        jsonOf<OidcDiscoveryResponse>(`${issuerUrl.replace(/\/$/, '')}/.well-known/openid-configuration`, {}),
 
-    async exchangeOidcCode(params: {
+    exchangeOidcCode: (params: {
         readonly tokenEndpoint: string;
         readonly code: string;
         readonly clientId: string;
         readonly redirectUri: string;
         readonly codeVerifier: string;
-    }): Promise<OidcTokenResponse> {
-        const body = new URLSearchParams({
-            grant_type: 'authorization_code',
-            code: params.code,
-            client_id: params.clientId,
-            redirect_uri: params.redirectUri,
-            code_verifier: params.codeVerifier,
-        });
+    }) =>
+        jsonOf<OidcTokenResponse>(params.tokenEndpoint, {
+            method: 'POST',
+            // Form, as its content type says by itself.
+            body: new URLSearchParams({
+                grant_type: 'authorization_code',
+                code: params.code,
+                client_id: params.clientId,
+                redirect_uri: params.redirectUri,
+                code_verifier: params.codeVerifier,
+            }),
+        }),
 
-        const { data } = await oidcClient.post<OidcTokenResponse>(params.tokenEndpoint, body, {
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        });
-        return data;
-    },
+    getUserInfo: ({ signal }: RequestOptions = {}) => request<UserInfo>('GET', '/user/info', { signal }),
 
-    async getUserInfo(options: RequestOptions = {}): Promise<UserInfo> {
-        const { data } = await api.get<UserInfo>('/user/info', options);
-        return data;
-    },
+    createUrl: ({ url, custom_code }: CreateUrlRequest) =>
+        request<ShortenedUrl>('POST', '/urls', { body: { url: normalizeOriginalUrl(url), custom_code } }),
 
-    async createUrl(request: CreateUrlRequest): Promise<ShortenedUrl> {
-        const { data } = await api.post<ShortenedUrl>('/urls', {
-            ...request,
-            url: normalizeOriginalUrl(request.url),
-        });
-        return data;
-    },
+    getUrl: (code: string, { signal }: RequestOptions = {}) => request<ShortenedUrl>('GET', linkAt(code), { signal }),
 
-    async getUrl(code: string, options: RequestOptions = {}): Promise<ShortenedUrl> {
-        const { data } = await api.get<ShortenedUrl>(
-            `/urls/${encodeShortCodeForApi(code)}`,
-            options,
-        );
-        return data;
-    },
+    updateUrl: (code: string, url: string) =>
+        request<ShortenedUrl>('PATCH', linkAt(code), { body: { url: normalizeOriginalUrl(url) } }),
 
-    async updateUrl(code: string, url: string): Promise<ShortenedUrl> {
-        const { data } = await api.patch<ShortenedUrl>(`/urls/${encodeShortCodeForApi(code)}`, {
-            url: normalizeOriginalUrl(url),
-        });
-        return data;
-    },
+    getUrlHistory: (code: string, { signal }: RequestOptions = {}) =>
+        request<readonly UrlHistoryEntry[]>('GET', `${linkAt(code)}/history`, { signal }),
 
-    async getUrlHistory(
-        code: string,
-        options: RequestOptions = {},
-    ): Promise<readonly UrlHistoryEntry[]> {
-        const { data } = await api.get<UrlHistoryEntry[]>(
-            `/urls/${encodeShortCodeForApi(code)}/history`,
-            options,
-        );
-        return data;
-    },
+    listUrls: ({ limit = 50, cursor, signal }: ListOptions = {}) =>
+        request<PaginatedUrlsResponse>('GET', '/urls', { query: { limit, cursor }, signal }),
 
-    async listUrls({ limit = 50, cursor, signal }: ListOptions = {}): Promise<PaginatedUrlsResponse> {
-        const { data } = await api.get<PaginatedUrlsResponse>('/urls', {
-            params: { limit, cursor },
+    searchUrls: (params: SearchParams, { signal }: RequestOptions = {}) =>
+        request<SearchResponse>('GET', '/urls/search', { query: { ...params }, signal }),
+
+    deactivateUrl: (code: string) => request<SuccessResponse>('PUT', `${linkAt(code)}/deactivate`),
+
+    reactivateUrl: (code: string) => request<SuccessResponse>('PUT', `${linkAt(code)}/reactivate`),
+
+    getAnalytics: (code: string, { startTime, endTime, limit = 100, signal }: AnalyticsOptions = {}) =>
+        request<AnalyticsResponse>('GET', `/analytics/${encodeShortCodeForApi(code)}`, {
+            query: { start_time: startTime, end_time: endTime, limit },
             signal,
-        });
-        return data;
-    },
+        }),
 
-    async searchUrls(
-        params: SearchParams,
-        { signal }: RequestOptions = {},
-    ): Promise<SearchResponse> {
-        const { data } = await api.get<SearchResponse>('/urls/search', { params, signal });
-        return data;
-    },
-
-    async deactivateUrl(code: string): Promise<SuccessResponse> {
-        const { data } = await api.put<SuccessResponse>(
-            `/urls/${encodeShortCodeForApi(code)}/deactivate`,
-            {},
-        );
-        return data;
-    },
-
-    async reactivateUrl(code: string): Promise<SuccessResponse> {
-        const { data } = await api.put<SuccessResponse>(
-            `/urls/${encodeShortCodeForApi(code)}/reactivate`,
-        );
-        return data;
-    },
-
-    async getAnalytics(
-        code: string,
-        { startTime, endTime, limit = 100, signal }: AnalyticsOptions = {},
-    ): Promise<AnalyticsResponse> {
-        const { data } = await api.get<AnalyticsResponse>(
-            `/analytics/${encodeShortCodeForApi(code)}`,
-            { params: { start_time: startTime, end_time: endTime, limit }, signal },
-        );
-        return data;
-    },
-
-    async getAnalyticsAggregate(
+    getAnalyticsAggregate: (
         code: string,
         { groupBy = 'country', startTime, endTime, limit = 100, signal }: AggregateOptions = {},
-    ): Promise<AnalyticsAggregateResponse> {
-        const { data } = await api.get<AnalyticsAggregateResponse>(
-            `/analytics/${encodeShortCodeForApi(code)}/aggregate`,
-            {
-                params: { group_by: groupBy, start_time: startTime, end_time: endTime, limit },
-                signal,
-            },
-        );
-        return data;
-    },
+    ) =>
+        request<AnalyticsAggregateResponse>('GET', `/analytics/${encodeShortCodeForApi(code)}/aggregate`, {
+            query: { group_by: groupBy, start_time: startTime, end_time: endTime, limit },
+            signal,
+        }),
 };

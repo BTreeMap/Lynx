@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Button, day, Unread, Unroll, useAnswer, useKept } from 'noiseless';
-import { lynx } from '../../emblem';
+import { Button, day, Unroll, useAnswer, useKept } from 'noiseless';
 import { groups } from '../../sources';
 import { formatCount, formatHour } from '../../utils/format';
 import type { Group } from './dimensions';
+import { Unread } from '../Unread';
 
 const TABS = [
     { name: 'Country', by: 'country' },
@@ -31,9 +31,7 @@ export const Breakdown = ({ code }: { code: string }) => {
                 ))}
             </div>
             {answer.tag === 'failed' ? (
-                <Unread emblem={lynx} busy={answer.busy}>
-                    {answer.error}
-                </Unread>
+                <Unread answer={answer} />
             ) : (
                 <Unroll ready={value !== undefined}>{value && <Bars key={by} groups={value} isAsking={isAsking} />}</Unroll>
             )}
