@@ -83,7 +83,7 @@ const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUr
                 {question}
             </section>
             {editing && (
-                <Edit answer={answer} onSave={(next) => lead(next, 'Could not save')} onClose={() => edit(false)} />
+                <Edit code={code} onSave={(next) => lead(next, 'Could not save')} onClose={() => edit(false)} />
             )}
             {url.clicks > 0 ? (
                 <>
@@ -109,8 +109,9 @@ const Loaded = ({ url, answer }: { url: ShortenedUrl; answer: Answer<ShortenedUr
     );
 };
 
-// Fresh answer only: row may be old.
-const Edit = ({ answer, ...rest }: { answer: Answer<ShortenedUrl | null>; onSave: (destination: string) => Promise<void>; onClose: () => void }) => {
+// Asks for itself, and starts from fresh answer only: page may have stood there for an hour.
+const Edit = ({ code, ...rest }: { code: string; onSave: (destination: string) => Promise<void>; onClose: () => void }) => {
+    const answer = useAnswer(link(code));
     const start = useStart(answer);
     if (!start && answer.tag !== 'waiting' && answer.error) {
         return (
