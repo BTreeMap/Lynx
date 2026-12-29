@@ -1,20 +1,16 @@
-//! Signed tokens of identity provider, for both token modes.
+//! Same file in Lynx and Serval. Signed tokens of an identity provider.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, RwLock},
-    time::Duration,
-};
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
-use jsonwebtoken::{decode, decode_header, DecodingKey, Validation};
+use anyhow::{Context, Result};
+use jsonwebtoken::{DecodingKey, Validation};
 use reqwest::Client;
 use serde::Deserialize;
-use serde_json::Value;
-use tokio::{sync::Mutex, time::Instant};
+use tokio::sync::Mutex;
+use tokio::time::Instant;
 use tracing::warn;
-
-use crate::config::{CloudflareConfig, OAuthConfig};
 
 /// Forged key ids cause at most one fetch in this time, and new key may wait this long.
 const PAUSE: Duration = Duration::from_secs(30);
@@ -44,31 +40,21 @@ impl Key {
         let mut checks = Validation::new_for_family(key.family());
         checks.set_issuer(&[issuer]);
         checks.set_audience(&[audience]);
-        // Else claim that is missing passes.
-        checks.set_required_spec_claims(&["exp", "iss", "aud"]);
+        // Else claim that is missing passes. `sub` as well: without it token names nobody.
+        checks.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         Self { key, checks }
     }
 }
 
 impl TokenValidator {
-    pub fn oauth(config: &OAuthConfig) -> Result<Arc<Self>> {
-        Self::start(
-            &config.issuer_url,
-            &config.audience,
-            config.jwks_url.clone(),
-        )
-    }
-
-    pub fn cloudflare(config: &CloudflareConfig) -> Result<Arc<Self>> {
-        let team = config.team_domain.trim_end_matches('/');
-        let keys_url = format!("{team}/cdn-cgi/access/certs");
-        Self::start(team, &config.audience, Some(keys_url))
-    }
-
-    /// Does not wait for provider: redirects must work without it.
-    fn start(issuer: &str, audience: &str, keys_url: Option<String>) -> Result<Arc<Self>> {
+    /// Does not wait for provider: public side must work without it.
+    pub fn start(issuer: &str, audience: &str, keys_url: Option<String>) -> Result<Arc<Self>> {
         let client = Client::builder()
-            .user_agent(concat!("lynx/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!(
+                env!("CARGO_PKG_NAME"),
+                "/",
+                env!("CARGO_PKG_VERSION")
+            ))
             .timeout(Duration::from_secs(5))
             .build()
             .context("failed to build HTTP client for token validation")?;
@@ -84,16 +70,22 @@ impl TokenValidator {
         Ok(validator)
     }
 
-    pub async fn validate(self: &Arc<Self>, token: &str) -> Result<Value> {
-        let header = decode_header(token).context("failed to parse token header")?;
-        let id = header.kid.context("token header missing 'kid'")?;
-        let key = self
-            .key(&id)
-            .await
-            .with_context(|| format!("no key with id {id:?}"))?;
-        let token = decode(token, &key.key, &key.checks)
-            .context("wrong signature, issuer, audience or expiry")?;
-        Ok(token.claims)
+    /// Issuer and keys follow from domain of team.
+    pub fn cloudflare(team_domain: &str, audience: &str) -> Result<Arc<Self>> {
+        let team = team_domain.trim_end_matches('/');
+        Self::start(team, audience, Some(format!("{team}/cdn-cgi/access/certs")))
+    }
+
+    /// `C`: claims that app reads.
+    pub async fn validate<C: serde::de::DeserializeOwned>(
+        self: &Arc<Self>,
+        token: &str,
+    ) -> Result<C> {
+        let header = jsonwebtoken::decode_header(token).context("not a signed token")?;
+        let id = header.kid.context("token names no key")?;
+        let key = self.key(&id).await;
+        let key = key.with_context(|| format!("no key with id {id:?}"))?;
+        Ok(jsonwebtoken::decode(token, &key.key, &key.checks)?.claims)
     }
 
     async fn key(self: &Arc<Self>, id: &str) -> Option<Arc<Key>> {
@@ -139,6 +131,7 @@ impl TokenValidator {
                 warn!("Skipping key without 'kid'");
                 continue;
             };
+            // RSA only. Symmetric key in a public set would let everyone sign.
             let (Some(n), Some(e), "RSA") = (&key.n, &key.e, key.kty.as_str()) else {
                 warn!("Skipping key '{id}' of type '{}'", key.kty);
                 continue;
@@ -151,9 +144,7 @@ impl TokenValidator {
                 Err(error) => warn!("Skipping key '{id}': {error}"),
             }
         }
-        if keys.is_empty() {
-            bail!("{url} has no usable key");
-        }
+        anyhow::ensure!(!keys.is_empty(), "{url} has no usable key");
         *self.keys.write().unwrap() = keys;
         Ok(())
     }
@@ -189,4 +180,78 @@ struct Jwk {
     kty: String,
     n: Option<String>,
     e: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// Provider that answers with each of `sets` in turn, and hangs up after last one.
+    async fn provider(sets: Vec<String>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for keys in sets {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let _ = stream.read(&mut [0; 4096]).await.unwrap();
+                let body = format!(r#"{{"keys":[{keys}]}}"#);
+                let head = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length:";
+                let answer = format!("{head} {}\r\n\r\n{body}", body.len());
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        format!("http://{address}")
+    }
+
+    fn rsa(id: &str) -> String {
+        let n = "w".repeat(342);
+        format!(r#"{{"kid":"{id}","kty":"RSA","n":"{n}","e":"AQAB"}}"#)
+    }
+
+    /// Waits until these are the keys, then an hour goes by.
+    async fn has(validator: &TokenValidator, expected: &[&str]) {
+        let known = || {
+            let mut ids: Vec<_> = validator.keys.read().unwrap().keys().cloned().collect();
+            ids.sort();
+            ids
+        };
+        while known() != expected {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        tokio::time::pause();
+        tokio::time::advance(RENEW).await;
+        tokio::time::resume();
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_key_is_forgotten_within_the_hour() {
+        let sets = vec![rsa("a"), [rsa("a"), rsa("b")].join(","), rsa("b")];
+        let validator = TokenValidator::start("issuer", "audience", Some(provider(sets).await));
+        let validator = validator.unwrap();
+        has(&validator, &["a"]).await;
+        has(&validator, &["a", "b"]).await;
+        has(&validator, &["b"]).await;
+    }
+
+    #[tokio::test]
+    async fn only_rsa_keys_count_and_a_set_without_one_changes_nothing() {
+        let others = [
+            r#"{"kid":"secret","kty":"oct","k":"c2VjcmV0"}"#,
+            r#"{"kid":"curve","kty":"EC","crv":"P-256","x":"eA","y":"eQ"}"#,
+            r#"{"kty":"RSA","n":"nameless","e":"AQAB"}"#,
+            r#"{"kid":"broken","kty":"RSA","n":"!","e":"AQAB"}"#,
+        ];
+        let others = others.join(",");
+        let sets = vec![format!("{others},{}", rsa("a")), others];
+        let validator = TokenValidator::start("issuer", "audience", Some(provider(sets).await));
+        let validator = validator.unwrap();
+        has(&validator, &["a"]).await;
+        // Set without a key is no answer, and then provider is gone.
+        for _ in 0..2 {
+            assert!(!Arc::clone(&validator).refresh(Duration::ZERO).await);
+            assert!(validator.keys.read().unwrap().contains_key("a"));
+        }
+    }
 }

@@ -77,7 +77,7 @@ pub async fn send(app: &Router, method: &str, uri: &str, body: Value) -> (Status
 }
 
 pub async fn link(db: &PgPool, code: &str) {
-    let created = db::links::create(db, code, "https://example.com", Some("owner")).await;
+    let created = db::links::create(db, code, "https://example.com", "owner").await;
     assert!(created.unwrap().is_some(), "{code} is taken");
 }
 

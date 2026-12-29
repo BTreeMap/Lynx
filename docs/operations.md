@@ -35,7 +35,7 @@ A temporary redirect, and the answer for a link that is unknown or switched off,
 
 Lynx logs the mode at startup.
 
-In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set, and refuses a token that lacks one of these claims. Some providers leave the audience out of access tokens; configure them to include the value of `OAUTH_AUDIENCE`. Lynx uses the RSA keys in the set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256.
+In both token modes Lynx checks the signature, issuer, audience and expiry of the token against the provider's key set, and refuses a token that lacks one of these claims or `sub`. Some providers leave the audience out of access tokens; configure them to include the value of `OAUTH_AUDIENCE`. Lynx uses the RSA keys in the set and skips elliptic-curve keys, so the provider has to sign with an RSA algorithm such as RS256.
 
 Lynx fetches the key set at startup and then once an hour, which bounds how long a key stays valid after the provider withdrew it. A token that names an unknown key also causes a fetch, but at most one in 30 seconds. So a new key works after at most that time, and forged tokens cannot flood the provider.
 

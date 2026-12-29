@@ -11,7 +11,7 @@ pub async fn create(
     db: &PgPool,
     short_code: &str,
     original_url: &str,
-    created_by: Option<&str>,
+    created_by: &str,
 ) -> Result<Option<ShortenedUrl>> {
     sqlx::query_as(
         "INSERT INTO urls (short_code, original_url, created_at, created_by)
@@ -33,7 +33,7 @@ pub async fn create_first_free(
     db: &PgPool,
     short_codes: &[String],
     original_url: &str,
-    created_by: Option<&str>,
+    created_by: &str,
 ) -> Result<Option<ShortenedUrl>> {
     sqlx::query_as(
         "INSERT INTO urls (short_code, original_url, created_at, created_by)
@@ -81,7 +81,7 @@ pub async fn update(
     db: &PgPool,
     short_code: &str,
     original_url: &str,
-    updated_by: Option<&str>,
+    updated_by: &str,
 ) -> Result<Option<ShortenedUrl>> {
     // Lock makes second edit wait, then record first one's destination.
     sqlx::query_as(
@@ -273,9 +273,19 @@ pub async fn give_unowned(db: &PgPool, user_id: &str) -> Result<u64> {
 mod tests {
     use super::*;
 
-    async fn link(db: &PgPool, code: &str, url: &str, created_by: Option<&str>) {
+    async fn link(db: &PgPool, code: &str, url: &str, created_by: &str) {
         let created = create(db, code, url, created_by).await.unwrap();
         assert!(created.is_some(), "{code} is taken");
+    }
+
+    /// As earlier releases could leave it.
+    async fn disown(db: &PgPool, code: &str, owner: Option<&str>) {
+        sqlx::query("UPDATE urls SET created_by = $2 WHERE short_code = $1")
+            .bind(code)
+            .bind(owner)
+            .execute(db)
+            .await
+            .unwrap();
     }
 
     async fn one(db: &PgPool, code: &str) -> ShortenedUrl {
@@ -294,7 +304,7 @@ mod tests {
             let db = db.clone();
             attempts.spawn(async move {
                 let owner = format!("user{n}");
-                create(&db, "code", "https://example.com", Some(&owner)).await
+                create(&db, "code", "https://example.com", &owner).await
             });
         }
         let results = attempts.join_all().await;
@@ -306,8 +316,8 @@ mod tests {
 
     #[sqlx::test]
     async fn neither_links_nor_history_can_be_removed(db: PgPool) {
-        link(&db, "kept", "https://example.com/1", None).await;
-        update(&db, "kept", "https://example.com/2", None)
+        link(&db, "kept", "https://example.com/1", "owner").await;
+        update(&db, "kept", "https://example.com/2", "owner")
             .await
             .unwrap();
 
@@ -327,12 +337,12 @@ mod tests {
 
     #[sqlx::test]
     async fn an_update_records_the_destination_it_replaces(db: PgPool) {
-        link(&db, "link", "https://example.com/1", Some("owner")).await;
+        link(&db, "link", "https://example.com/1", "owner").await;
         assert!(history(&db, "link").await.unwrap().is_empty());
 
         for n in [2, 3] {
             let url = format!("https://example.com/{n}");
-            let updated = update(&db, "link", &url, Some("editor")).await.unwrap();
+            let updated = update(&db, "link", &url, "editor").await.unwrap();
             assert_eq!(updated.unwrap().original_url, url);
         }
 
@@ -340,7 +350,7 @@ mod tests {
         let urls: Vec<_> = earlier.iter().map(|e| e.historic_url.as_str()).collect();
         assert_eq!(urls, ["https://example.com/2", "https://example.com/1"]);
         assert_eq!(earlier[0].changed_by.as_deref(), Some("editor"));
-        assert!(update(&db, "none", "https://example.com", None)
+        assert!(update(&db, "none", "https://example.com", "owner")
             .await
             .unwrap()
             .is_none());
@@ -350,13 +360,13 @@ mod tests {
     #[sqlx::test]
     async fn simultaneous_updates_keep_every_destination(db: PgPool) {
         let mut destinations = vec!["https://example.com/first".to_owned()];
-        link(&db, "link", &destinations[0], None).await;
+        link(&db, "link", &destinations[0], "owner").await;
 
         let mut edits = tokio::task::JoinSet::new();
         for n in 0..20 {
             let (db, url) = (db.clone(), format!("https://example.com/{n}"));
             destinations.push(url.clone());
-            edits.spawn(async move { update(&db, "link", &url, None).await });
+            edits.spawn(async move { update(&db, "link", &url, "owner").await });
         }
         for edit in edits.join_all().await {
             assert!(edit.unwrap().is_some());
@@ -378,7 +388,7 @@ mod tests {
     #[sqlx::test]
     async fn clicks_are_added_to_each_link(db: PgPool) {
         for code in ["a", "b", "c"] {
-            link(&db, code, "https://example.com", None).await;
+            link(&db, code, "https://example.com", "owner").await;
         }
         let some = [("a".into(), 3), ("b".into(), 5), ("unknown".into(), 7)];
         add_clicks(&db, &some.into()).await.unwrap();
@@ -393,10 +403,10 @@ mod tests {
 
     #[sqlx::test]
     async fn text_matches_code_by_case_and_destination_without(db: PgPool) {
-        link(&db, "Docs", "https://example.com/1", None).await;
-        link(&db, "docs", "https://GitHub.com/lynx", None).await;
-        link(&db, "a_b%c\\d", "https://example.com/2", None).await;
-        link(&db, "aXbYcZd", "https://example.com/3", None).await;
+        link(&db, "Docs", "https://example.com/1", "owner").await;
+        link(&db, "docs", "https://GitHub.com/lynx", "owner").await;
+        link(&db, "a_b%c\\d", "https://example.com/2", "owner").await;
+        link(&db, "aXbYcZd", "https://example.com/3", "owner").await;
         let text = |text: &str| Filter {
             text: Some(text.to_owned()),
             ..Filter::default()
@@ -411,10 +421,11 @@ mod tests {
 
     #[sqlx::test]
     async fn every_filter_narrows_the_result(db: PgPool) {
-        link(&db, "ann1", "https://example.com/1", Some("ann")).await;
-        link(&db, "ann2", "https://example.com/2", Some("ann")).await;
-        link(&db, "joe1", "https://example.com/3", Some("joe")).await;
-        link(&db, "none", "https://example.com/4", None).await;
+        link(&db, "ann1", "https://example.com/1", "ann").await;
+        link(&db, "ann2", "https://example.com/2", "ann").await;
+        link(&db, "joe1", "https://example.com/3", "joe").await;
+        link(&db, "none", "https://example.com/4", "owner").await;
+        disown(&db, "none", None).await;
         for (day, code) in ["ann1", "ann2", "joe1", "none"].iter().enumerate() {
             sqlx::query("UPDATE urls SET created_at = $2 WHERE short_code = $1")
                 .bind(code)
@@ -494,7 +505,7 @@ mod tests {
         let mut expected = Vec::new();
         for n in 0..10 {
             let code = format!("link{n}");
-            link(&db, &code, "https://example.com", Some("ann")).await;
+            link(&db, &code, "https://example.com", "ann").await;
             expected.insert(0, code);
         }
 
@@ -520,7 +531,7 @@ mod tests {
     #[sqlx::test]
     async fn a_persons_links_change_together(db: PgPool) {
         for (code, owner) in [("a", "ann"), ("b", "ann"), ("c", "joe")] {
-            link(&db, code, "https://example.com", Some(owner)).await;
+            link(&db, code, "https://example.com", owner).await;
         }
 
         assert_eq!(set_all_active(&db, "ann", false).await.unwrap(), 2);
@@ -536,7 +547,8 @@ mod tests {
         let nobody = "00000000-0000-0000-0000-000000000000";
         let owners = [None, Some(""), Some(nobody), Some("ann")];
         for (n, owner) in owners.into_iter().enumerate() {
-            link(&db, &n.to_string(), "https://example.com", owner).await;
+            link(&db, &n.to_string(), "https://example.com", "owner").await;
+            disown(&db, &n.to_string(), owner).await;
         }
 
         assert!(give(&db, "0", "joe").await.unwrap());

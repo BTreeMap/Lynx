@@ -8,7 +8,7 @@ use axum::{
     Extension, Router,
 };
 use lynx::api::{analytics::AnalyticsState, handlers::AppState, signed_in};
-use lynx::auth::AuthClaims;
+use lynx::auth::Caller;
 use lynx::cache::LinkCache;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -41,18 +41,19 @@ async fn send(
     uri: &str,
     body: Value,
 ) -> (StatusCode, Value) {
-    let claims = AuthClaims(Arc::new(json!({
-        "sub": user,
-        "is_admin": user == "root",
-        "auth_method": "oauth",
-    })));
+    let caller = Caller {
+        id: user.to_owned(),
+        email: None,
+        is_admin: user == "root",
+        method: "oauth",
+    };
     let request = Request::builder()
         .method(method)
         .uri(uri)
         .header(CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
-    let routes = routes.clone().layer(Extension(Some(claims)));
+    let routes = routes.clone().layer(Extension(caller));
     let response = routes.oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();

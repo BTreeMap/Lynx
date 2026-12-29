@@ -213,7 +213,7 @@ impl LinkCache {
         &self,
         short_code: &str,
         original_url: &str,
-        created_by: Option<&str>,
+        created_by: &str,
     ) -> sqlx::Result<Option<ShortenedUrl>> {
         let changes = self.changes(short_code);
         let before = changes.load(Ordering::Acquire);
@@ -231,7 +231,7 @@ impl LinkCache {
         &self,
         short_codes: &[String],
         original_url: &str,
-        created_by: Option<&str>,
+        created_by: &str,
     ) -> sqlx::Result<Option<ShortenedUrl>> {
         let changes = short_codes.iter().map(|code| self.changes(code));
         let before: Vec<_> = changes.clone().map(|c| c.load(Ordering::Acquire)).collect();
@@ -282,7 +282,7 @@ impl LinkCache {
         &self,
         short_code: &str,
         original_url: &str,
-        updated_by: Option<&str>,
+        updated_by: &str,
     ) -> sqlx::Result<Option<ShortenedUrl>> {
         let mut change = Some((original_url, updated_by));
         let read = || {
@@ -342,14 +342,14 @@ mod tests {
     async fn a_read_that_a_change_overtook_is_not_served_after_it(db: PgPool) {
         let links = cache(db);
         let old = links
-            .create("link", "https://example.com/old", None)
+            .create("link", "https://example.com/old", "owner")
             .await
             .unwrap();
         links.invalidate("link").await;
 
         late_read(&links, old, async {
             links
-                .update("link", "https://example.com/new", None)
+                .update("link", "https://example.com/new", "owner")
                 .await
                 .unwrap();
         })
@@ -370,7 +370,7 @@ mod tests {
 
         late_read(&links, None, async {
             links
-                .create("link", "https://example.com/new", None)
+                .create("link", "https://example.com/new", "owner")
                 .await
                 .unwrap();
         })
@@ -385,7 +385,7 @@ mod tests {
         let longest = "a".repeat(MAX_SHORT_CODE_BYTES);
         let overlong = "a".repeat(MAX_SHORT_CODE_BYTES + 1);
         for code in [&longest, &overlong] {
-            db::links::create(&db, code, "https://example.com", None)
+            db::links::create(&db, code, "https://example.com", "owner")
                 .await
                 .unwrap();
         }
@@ -404,7 +404,7 @@ mod tests {
     async fn waiting_clicks_show_in_reads_and_are_saved_at_shutdown(db: PgPool) {
         let links = cache(db.clone());
         links
-            .create("link", "https://example.com", None)
+            .create("link", "https://example.com", "owner")
             .await
             .unwrap();
         links.add_clicks(vec![("link".into(), 2), ("link".into(), 1)]);
@@ -413,7 +413,7 @@ mod tests {
         }
         let found = links.find(&Filter::default(), 10).await.unwrap();
         assert_eq!(found[0].clicks, 3);
-        let updated = links.update("link", "https://example.org", Some("owner"));
+        let updated = links.update("link", "https://example.org", "owner");
         assert_eq!(updated.await.unwrap().unwrap().clicks, 3);
 
         links.shutdown().await;

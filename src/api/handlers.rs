@@ -15,7 +15,7 @@ use reqwest::Url;
 use crate::api::code_param::decode_code_path_param;
 use crate::api::finish::finish;
 use crate::api::sent::Sent;
-use crate::auth::AuthClaims;
+use crate::auth::Caller;
 use crate::cache::LinkCache;
 use crate::config::Config;
 use crate::db;
@@ -126,17 +126,11 @@ fn default_limit() -> i64 {
 }
 
 /// Token says admin, or someone promoted them by hand.
-async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> Result<bool, ApiError> {
-    let Some(claims) = claims else {
-        return Ok(false);
-    };
-    if claims.is_admin() {
+async fn is_admin(db: &PgPool, caller: &Caller) -> Result<bool, ApiError> {
+    if caller.is_admin {
         return Ok(true);
     }
-    let (Some(user_id), Some(auth_method)) = (claims.user_id(), claims.auth_method()) else {
-        return Ok(false);
-    };
-    db::users::is_admin(db, &user_id, &auth_method)
+    db::users::is_admin(db, &caller.id, caller.method)
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to look up an admin: {e}")))
 }
@@ -201,7 +195,7 @@ fn destination(text: &str) -> Result<&str, ApiError> {
 async fn create_with_random_code(
     state: &AppState,
     original_url: &str,
-    created_by: Option<&str>,
+    created_by: &str,
 ) -> sqlx::Result<Option<ShortenedUrl>> {
     let links = &state.links;
     // Cheapest while most codes are free.
@@ -230,7 +224,7 @@ async fn create_with_random_code(
 
 pub async fn create_url(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Sent(payload): Sent<CreateUrlRequest>,
 ) -> Result<(StatusCode, Json<ShortenedUrlResponse>), ApiError> {
     let base = Some(state.config.redirect_base_url.as_str());
@@ -239,23 +233,19 @@ pub async fn create_url(
 
     let url = destination(&url)?.to_owned();
 
-    let created_by = claims.as_ref().and_then(|c| c.user_id());
-
     let custom_code = custom_code
         .map(|code| code.trim().to_owned())
         .filter(|code| !code.is_empty());
     let (status, link) = if let Some(custom) = custom_code {
         openable(&custom)?;
-        create_with_own_code(&state.links, custom, url, created_by).await?
+        create_with_own_code(&state.links, custom, url, caller.id).await?
     } else {
         let state = Arc::clone(&state);
         let created =
-            finish(
-                async move { create_with_random_code(&state, &url, created_by.as_deref()).await },
-            )
-            .await
-            .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
-            .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?;
+            finish(async move { create_with_random_code(&state, &url, &caller.id).await })
+                .await
+                .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
+                .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?;
         (StatusCode::CREATED, created)
     };
 
@@ -267,7 +257,7 @@ async fn create_with_own_code(
     links: &Arc<LinkCache>,
     code: String,
     url: String,
-    created_by: Option<String>,
+    created_by: String,
 ) -> Result<(StatusCode, ShortenedUrl), ApiError> {
     let failed = |e: sqlx::Error| {
         // PostgreSQL text cannot hold NUL. It looks anyway, so nothing here does.
@@ -279,25 +269,28 @@ async fn create_with_own_code(
     let created = {
         let (links, code, url) = (Arc::clone(links), code.clone(), url.clone());
         let created_by = created_by.clone();
-        finish(async move { links.create(&code, &url, created_by.as_deref()).await })
+        finish(async move { links.create(&code, &url, &created_by).await })
     };
     if let Some(created) = created.await.map_err(failed)? {
         return Ok((StatusCode::CREATED, created));
     }
     let there = links.get(&code).await.map_err(failed)?;
     there
-        .filter(|link| link.created_by == created_by && link.original_url == url && link.is_active)
+        .filter(|link| {
+            let is_own = link.created_by.as_deref() == Some(&created_by);
+            is_own && link.original_url == url && link.is_active
+        })
         .map(|link| (StatusCode::OK, link))
         .ok_or_else(|| ApiError::Conflict("Already taken.".to_string()))
 }
 
 pub async fn get_url(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-    let url = authorized_link(&state.db, &state.links, &claims, &code).await?;
+    let url = authorized_link(&state.db, &state.links, &caller, &code).await?;
     Ok(Json(ShortenedUrlResponse::with_base(
         url,
         Some(state.config.redirect_base_url.as_str()),
@@ -306,11 +299,11 @@ pub async fn get_url(
 
 pub async fn deactivate_url(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-    let is_admin = is_user_admin(&state.db, &claims).await?;
+    let is_admin = is_admin(&state.db, &caller).await?;
     if !is_admin {
         return Err(ApiError::Forbidden(
             "Only an admin can deactivate a link.".to_string(),
@@ -332,11 +325,11 @@ pub async fn deactivate_url(
 
 pub async fn reactivate_url(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-    let is_admin = is_user_admin(&state.db, &claims).await?;
+    let is_admin = is_admin(&state.db, &caller).await?;
     if !is_admin {
         return Err(ApiError::Forbidden(
             "Only an admin can reactivate a link.".to_string(),
@@ -360,7 +353,7 @@ pub async fn reactivate_url(
 pub(super) async fn authorized_link(
     db: &PgPool,
     links: &LinkCache,
-    claims: &Option<AuthClaims>,
+    caller: &Caller,
     code: &str,
 ) -> Result<ShortenedUrl, ApiError> {
     let url = match links.get(code).await {
@@ -369,9 +362,8 @@ pub(super) async fn authorized_link(
         Err(e) => return Err(ApiError::Internal(format!("Failed to load URL: {}", e))),
     };
 
-    let caller = claims.as_ref().and_then(AuthClaims::user_id);
-    let own = caller.is_some() && caller == url.created_by;
-    if own || is_user_admin(db, claims).await? {
+    let is_own = url.created_by.as_deref() == Some(&caller.id);
+    if is_own || is_admin(db, caller).await? {
         return Ok(url);
     }
     Err(ApiError::Forbidden(
@@ -382,7 +374,7 @@ pub(super) async fn authorized_link(
 /// Old destination goes to history.
 pub async fn update_url(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
     Sent(payload): Sent<UpdateUrlRequest>,
 ) -> Result<Json<ShortenedUrlResponse>, ApiError> {
@@ -390,13 +382,11 @@ pub async fn update_url(
 
     let new_url = destination(&payload.url)?;
 
-    authorized_link(&state.db, &state.links, &claims, &code).await?;
-
-    let updated_by = claims.as_ref().and_then(|c| c.user_id());
+    authorized_link(&state.db, &state.links, &caller, &code).await?;
 
     let links = Arc::clone(&state.links);
     let new_url = new_url.to_owned();
-    let updated = finish(async move { links.update(&code, &new_url, updated_by.as_deref()).await });
+    let updated = finish(async move { links.update(&code, &new_url, &caller.id).await });
     match updated.await {
         Ok(Some(url)) => Ok(Json(ShortenedUrlResponse::with_base(
             url,
@@ -409,12 +399,12 @@ pub async fn update_url(
 
 pub async fn get_url_history(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
 ) -> Result<Json<Vec<UrlHistoryEntry>>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
 
-    authorized_link(&state.db, &state.links, &claims, &code).await?;
+    authorized_link(&state.db, &state.links, &caller, &code).await?;
 
     match db::links::history(&state.db, &code).await {
         Ok(history) => Ok(Json(history)),
@@ -427,11 +417,11 @@ pub async fn get_url_history(
 
 pub async fn list_urls(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<PaginatedUrlsResponse>, ApiError> {
     let filter = Filter {
-        visible_to: visible_to(&state.db, &claims).await?,
+        visible_to: visible_to(&state.db, &caller).await?,
         after: query.cursor.as_deref().map(position).transpose()?,
         ..Filter::default()
     };
@@ -446,14 +436,8 @@ pub async fn list_urls(
 }
 
 /// Admin sees everyone's links (`None`), others only their own.
-async fn visible_to(db: &PgPool, claims: &Option<AuthClaims>) -> Result<Option<String>, ApiError> {
-    if is_user_admin(db, claims).await? {
-        return Ok(None);
-    }
-    let caller = claims.as_ref().and_then(AuthClaims::user_id);
-    caller
-        .map(Some)
-        .ok_or_else(|| ApiError::Forbidden("Your sign-in has no user ID.".to_string()))
+async fn visible_to(db: &PgPool, caller: &Caller) -> Result<Option<String>, ApiError> {
+    Ok((!is_admin(db, caller).await?).then(|| caller.id.clone()))
 }
 
 fn position(cursor: &str) -> Result<(i64, i64), ApiError> {
@@ -495,7 +479,7 @@ pub async fn health_check() -> Json<SuccessResponse> {
 
 #[derive(Serialize)]
 pub struct UserInfo {
-    pub user_id: Option<String>,
+    pub user_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     pub is_admin: bool,
@@ -503,22 +487,17 @@ pub struct UserInfo {
 
 pub async fn get_user_info(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
 ) -> Json<UserInfo> {
-    let user_id = claims.as_ref().and_then(AuthClaims::user_id);
-    let auth_method = claims.as_ref().and_then(AuthClaims::auth_method);
-    let mut is_admin = claims.as_ref().is_some_and(AuthClaims::is_admin);
-    if let (Some(user_id), Some(auth_method)) = (&user_id, &auth_method) {
-        match db::users::seen(&state.db, user_id, auth_method).await {
-            Ok(promoted) => is_admin |= promoted,
-            Err(error) => tracing::warn!(%error, "failed to record a sign-in"),
-        }
-    }
-
+    let promoted = db::users::seen(&state.db, &caller.id, caller.method).await;
+    let is_promoted = promoted.unwrap_or_else(|error| {
+        tracing::warn!(%error, "failed to record a sign-in");
+        false
+    });
     Json(UserInfo {
-        user_id,
-        email: claims.as_ref().and_then(AuthClaims::email),
-        is_admin,
+        user_id: caller.id,
+        email: caller.email,
+        is_admin: caller.is_admin || is_promoted,
     })
 }
 
@@ -590,7 +569,7 @@ pub struct SearchResponse {
 
 pub async fn search_urls(
     State(state): State<Arc<AppState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<SearchResponse>, ApiError> {
     let q = query.q.trim();
@@ -607,7 +586,7 @@ pub async fn search_urls(
     fits(q, "search", MAX_SEARCH_BYTES)?;
 
     let filter = Filter {
-        visible_to: visible_to(&state.db, &claims).await?,
+        visible_to: visible_to(&state.db, &caller).await?,
         owner: match query.created_by {
             None => Owner::Anyone,
             Some(id) if id == "__null__" => Owner::Nobody,
@@ -633,52 +612,43 @@ pub async fn search_urls(
 mod authorization_tests {
     use super::*;
     use crate::config::CacheConfig;
-    use serde_json::json;
 
     async fn owned_link(db: &PgPool, owner: &str) -> LinkCache {
         let links = LinkCache::new(db.clone(), &CacheConfig::default());
         links
-            .create("authz", "https://example.com", Some(owner))
+            .create("authz", "https://example.com", owner)
             .await
             .unwrap();
         links
     }
 
-    fn claims(sub: &str, is_admin: bool) -> Option<AuthClaims> {
-        Some(AuthClaims(Arc::new(json!({
-            "sub": sub,
-            "is_admin": is_admin,
-            "auth_method": "oauth",
-        }))))
+    fn caller(id: &str, is_admin: bool) -> Caller {
+        Caller {
+            id: id.to_owned(),
+            email: None,
+            is_admin,
+            method: "oauth",
+        }
     }
 
     #[sqlx::test]
     async fn creator_may_open_and_change_their_link(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let result = authorized_link(&db, &links, &claims("owner-1", false), "authz").await;
+        let result = authorized_link(&db, &links, &caller("owner-1", false), "authz").await;
         assert!(result.is_ok());
     }
 
     #[sqlx::test]
     async fn admin_may_open_and_change_any_link(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let result = authorized_link(&db, &links, &claims("someone-else", true), "authz").await;
+        let result = authorized_link(&db, &links, &caller("someone-else", true), "authz").await;
         assert!(result.is_ok());
     }
 
     #[sqlx::test]
     async fn non_owner_non_admin_is_forbidden(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let err = authorized_link(&db, &links, &claims("intruder", false), "authz")
-            .await
-            .unwrap_err();
-        assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
-    }
-
-    #[sqlx::test]
-    async fn unauthenticated_caller_is_forbidden(db: PgPool) {
-        let links = owned_link(&db, "owner-1").await;
-        let err = authorized_link(&db, &links, &None, "authz")
+        let err = authorized_link(&db, &links, &caller("intruder", false), "authz")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::FORBIDDEN);
@@ -687,24 +657,17 @@ mod authorization_tests {
     #[sqlx::test]
     async fn missing_url_is_not_found(db: PgPool) {
         let links = owned_link(&db, "owner-1").await;
-        let err = authorized_link(&db, &links, &claims("owner-1", false), "ghost")
+        let err = authorized_link(&db, &links, &caller("owner-1", false), "ghost")
             .await
             .unwrap_err();
         assert_eq!(err.status_code(), StatusCode::NOT_FOUND);
     }
     #[sqlx::test]
     async fn only_an_admin_sees_other_peoples_links(db: PgPool) {
-        let ann = claims("ann", false);
+        let ann = caller("ann", false);
         assert_eq!(visible_to(&db, &ann).await.unwrap().as_deref(), Some("ann"));
-        assert_eq!(visible_to(&db, &claims("root", true)).await.unwrap(), None);
+        assert_eq!(visible_to(&db, &caller("root", true)).await.unwrap(), None);
         db::users::promote(&db, "ann", "oauth").await.unwrap();
         assert_eq!(visible_to(&db, &ann).await.unwrap(), None);
-    }
-
-    #[sqlx::test]
-    async fn a_token_without_an_id_sees_no_links(db: PgPool) {
-        let nameless = AuthClaims(Arc::new(json!({ "auth_method": "oauth" })));
-        let refused = visible_to(&db, &Some(nameless)).await.unwrap_err();
-        assert_eq!(refused.status_code(), StatusCode::FORBIDDEN);
     }
 }

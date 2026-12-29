@@ -53,7 +53,7 @@ async fn start(db: PgPool) -> Harness {
 
 impl Harness {
     async fn link(&self, code: &str, url: &str) {
-        self.links.create(code, url, Some("owner")).await.unwrap();
+        self.links.create(code, url, "owner").await.unwrap();
     }
 
     async fn exchange(&self, request: &str) -> String {
@@ -200,7 +200,9 @@ async fn a_change_reaches_links_every_core_already_holds(db: PgPool) {
         assert_eq!(status(&harness.get("/one").await), "HTTP/1.1 410 Gone");
     }
 
-    let updated = harness.links.update("many", "https://example.com/3", None);
+    let updated = harness
+        .links
+        .update("many", "https://example.com/3", "owner");
     assert!(updated.await.unwrap().is_some());
     for _ in 0..4 {
         let response = harness.get("/many").await;
@@ -347,7 +349,7 @@ async fn http_1_0_is_answered_then_closed(db: PgPool) {
 async fn every_configured_status_is_sent(db: PgPool) {
     let links = cache(db);
     links
-        .create("go", "https://example.com", None)
+        .create("go", "https://example.com", "owner")
         .await
         .unwrap();
     let cases = [
@@ -490,7 +492,7 @@ async fn only_a_permanent_redirect_may_be_kept(db: PgPool) {
     let links = cache(db);
     for code in ["on.pdf", "off.pdf"] {
         links
-            .create(code, "https://example.com", None)
+            .create(code, "https://example.com", "owner")
             .await
             .unwrap();
     }

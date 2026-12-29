@@ -48,7 +48,7 @@ pub fn create_api_router(
         .fallback(serve_static)
 }
 
-/// Routes that take `AuthClaims`. Caller adds sign-in.
+/// Routes that take `Caller`. Whoever nests them adds sign-in.
 pub fn signed_in(state: Arc<AppState>, analytics: Arc<AnalyticsState>) -> Router {
     let analytics = Router::new()
         .route("/analytics/{code}", get(get_analytics))

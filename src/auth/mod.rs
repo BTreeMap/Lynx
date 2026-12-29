@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 use axum::{
     extract::Request,
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use thiserror::Error;
 use tracing::warn;
@@ -28,60 +29,56 @@ enum AuthStrategy {
     Cloudflare(Arc<TokenValidator>),
 }
 
-#[derive(Clone, Debug)]
-pub struct AuthClaims(pub Arc<Value>);
+/// What Lynx reads of a token. All but `sub` may be missing, or of another type, which says nothing.
+#[derive(Deserialize)]
+struct Claims {
+    sub: String,
+    #[serde(default)]
+    email: Value,
+    #[serde(default)]
+    is_admin: Value,
+    #[serde(default)]
+    roles: Value,
+    #[serde(default)]
+    role: Value,
+}
 
-impl std::ops::Deref for AuthClaims {
-    type Target = Value;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+impl Claims {
+    /// `is_admin`, else `roles`, else `role`.
+    fn is_admin(&self) -> bool {
+        let says = |role: &Value| {
+            let role = role.as_str();
+            role.is_some_and(|role| role.eq_ignore_ascii_case("admin"))
+        };
+        match (self.is_admin.as_bool(), self.roles.as_array()) {
+            (Some(is_admin), _) => is_admin,
+            (None, Some(roles)) => roles.iter().any(says),
+            (None, None) => says(&self.role),
+        }
     }
 }
 
-impl AuthClaims {
+/// Who asks. Only a verified token makes one.
+#[derive(Clone, Debug)]
+pub struct Caller {
     /// `sub`. With `AUTH_MODE=none`: fixed UUID.
-    pub fn user_id(&self) -> Option<String> {
-        self.0
-            .get("sub")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-    }
-
+    pub id: String,
     /// For display only: never identity, never stored.
-    pub fn email(&self) -> Option<String> {
-        self.0
-            .get("email")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-    }
+    pub email: Option<String>,
+    /// So says token. Database may say it too.
+    pub is_admin: bool,
+    /// Part of identity: two providers can give same `sub`.
+    pub method: &'static str,
+}
 
-    /// `is_admin`, else `roles`, else `role`.
-    pub fn is_admin(&self) -> bool {
-        if let Some(is_admin) = self.0.get("is_admin").and_then(|v| v.as_bool()) {
-            return is_admin;
+impl Caller {
+    fn new(claims: Claims, method: &'static str) -> Self {
+        Self {
+            email: claims.email.as_str().map(str::to_owned),
+            is_admin: claims.is_admin(),
+            id: claims.sub,
+            method,
         }
-
-        if let Some(roles) = self.0.get("roles").and_then(|v| v.as_array()) {
-            return roles.iter().any(|r| {
-                r.as_str()
-                    .map(|s| s.eq_ignore_ascii_case("admin"))
-                    .unwrap_or(false)
-            });
-        }
-
-        if let Some(role) = self.0.get("role").and_then(|v| v.as_str()) {
-            return role.eq_ignore_ascii_case("admin");
-        }
-
-        false
-    }
-
-    pub fn auth_method(&self) -> Option<String> {
-        self.0
-            .get("auth_method")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
     }
 }
 
@@ -91,21 +88,8 @@ pub enum AuthError {
     MissingAuthorization,
     #[error("invalid Authorization header format")]
     InvalidAuthorization,
-    #[error("authentication misconfiguration: {0}")]
-    Misconfigured(String),
-    #[error("token validation failed: {0}")]
-    Token(String),
-}
-
-impl AuthError {
-    fn status(&self) -> StatusCode {
-        match self {
-            AuthError::MissingAuthorization
-            | AuthError::InvalidAuthorization
-            | AuthError::Token(_) => StatusCode::UNAUTHORIZED,
-            AuthError::Misconfigured(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        }
-    }
+    #[error("token validation failed: {0:#}")]
+    Token(anyhow::Error),
 }
 
 impl AuthService {
@@ -116,7 +100,11 @@ impl AuthService {
                 let oauth_config = config.oauth.ok_or_else(|| {
                     anyhow::anyhow!("AUTH_MODE=oauth but no OAuth configuration was provided")
                 })?;
-                AuthStrategy::OAuth(TokenValidator::oauth(&oauth_config)?)
+                AuthStrategy::OAuth(TokenValidator::start(
+                    &oauth_config.issuer_url,
+                    &oauth_config.audience,
+                    oauth_config.jwks_url,
+                )?)
             }
             AuthMode::Cloudflare => {
                 let cloudflare_config = config.cloudflare.ok_or_else(|| {
@@ -124,73 +112,50 @@ impl AuthService {
                         "AUTH_MODE=cloudflare but no Cloudflare configuration was provided"
                     )
                 })?;
-                AuthStrategy::Cloudflare(TokenValidator::cloudflare(&cloudflare_config)?)
+                AuthStrategy::Cloudflare(TokenValidator::cloudflare(
+                    &cloudflare_config.team_domain,
+                    &cloudflare_config.audience,
+                )?)
             }
         };
 
         Ok(Self { strategy })
     }
 
-    pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Option<AuthClaims>, AuthError> {
-        match &self.strategy {
+    pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Caller, AuthError> {
+        let (validator, token, method) = match &self.strategy {
             AuthStrategy::None => {
-                let mut claims = serde_json::Map::new();
-                claims.insert(
-                    "sub".to_string(),
-                    Value::String("00000000-0000-0000-0000-000000000000".to_string()),
-                );
-                claims.insert("is_admin".to_string(), Value::Bool(true));
-                claims.insert("auth_method".to_string(), Value::String("none".to_string()));
-                Ok(Some(AuthClaims(Arc::new(Value::Object(claims)))))
+                return Ok(Caller {
+                    id: "00000000-0000-0000-0000-000000000000".to_owned(),
+                    email: None,
+                    is_admin: true,
+                    method: "none",
+                });
             }
             AuthStrategy::OAuth(validator) => {
-                let header_value = headers
-                    .get(AUTHORIZATION)
-                    .ok_or(AuthError::MissingAuthorization)?
-                    .to_str()
-                    .map_err(|_| AuthError::InvalidAuthorization)?;
-
-                let token = header_value
-                    .strip_prefix("Bearer ")
+                // Name of scheme ignores case.
+                let token = text(headers, "authorization")?
+                    .split_once(' ')
+                    .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+                    .map(|(_, token)| token.trim())
                     .ok_or(AuthError::InvalidAuthorization)?;
-
-                let mut claims = validator
-                    .validate(token)
-                    .await
-                    .map_err(|err| AuthError::Token(err.to_string()))?;
-
-                if let Some(obj) = claims.as_object_mut() {
-                    obj.insert(
-                        "auth_method".to_string(),
-                        Value::String("oauth".to_string()),
-                    );
-                }
-
-                Ok(Some(AuthClaims(Arc::new(claims))))
+                (validator, token, "oauth")
             }
             AuthStrategy::Cloudflare(validator) => {
-                let token = headers
-                    .get("Cf-Access-Jwt-Assertion")
-                    .ok_or(AuthError::MissingAuthorization)?
-                    .to_str()
-                    .map_err(|_| AuthError::InvalidAuthorization)?;
-
-                let mut claims = validator
-                    .validate(token)
-                    .await
-                    .map_err(|err| AuthError::Token(err.to_string()))?;
-
-                if let Some(obj) = claims.as_object_mut() {
-                    obj.insert(
-                        "auth_method".to_string(),
-                        Value::String("cloudflare".to_string()),
-                    );
-                }
-
-                Ok(Some(AuthClaims(Arc::new(claims))))
+                let token = text(headers, "cf-access-jwt-assertion")?;
+                (validator, token, "cloudflare")
             }
+        };
+        match validator.validate(token).await {
+            Ok(claims) => Ok(Caller::new(claims, method)),
+            Err(error) => Err(AuthError::Token(error)),
         }
     }
+}
+
+fn text<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, AuthError> {
+    let value = headers.get(name).ok_or(AuthError::MissingAuthorization)?;
+    value.to_str().map_err(|_| AuthError::InvalidAuthorization)
 }
 
 pub async fn auth_middleware(
@@ -200,47 +165,17 @@ pub async fn auth_middleware(
     next: Next,
 ) -> Response {
     match auth_service.authenticate(&headers).await {
-        Ok(Some(claims)) => {
-            request.extensions_mut().insert(Some(claims));
-            next.run(request).await
-        }
-        Ok(None) => {
-            request.extensions_mut().insert(None::<AuthClaims>);
+        Ok(caller) => {
+            request.extensions_mut().insert(caller);
             next.run(request).await
         }
         Err(err) => {
-            warn!(error = %err, "Authentication failed");
+            // Page asks before it knows how to sign in, and so does anyone: no news for operator.
+            if !matches!(err, AuthError::MissingAuthorization) {
+                warn!(error = %err, "Authentication failed");
+            }
             let error = err.to_string();
-            (err.status(), Json(ErrorResponse { error })).into_response()
+            (StatusCode::UNAUTHORIZED, Json(ErrorResponse { error })).into_response()
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn pass_through_mode_allows_requests() {
-        let config = AuthConfig {
-            mode: AuthMode::None,
-            oauth: None,
-            cloudflare: None,
-        };
-        let service = AuthService::new(config).await.unwrap();
-        let headers = HeaderMap::new();
-        let result = service.authenticate(&headers).await;
-        assert!(result.is_ok());
-        let claims = result.unwrap();
-        assert!(claims.is_some());
-
-        let claims = claims.unwrap();
-        assert_eq!(
-            claims.user_id().unwrap(),
-            "00000000-0000-0000-0000-000000000000"
-        );
-        assert_eq!(claims.email(), None);
-        assert!(claims.is_admin());
-        assert_eq!(claims.auth_method().unwrap(), "none");
     }
 }

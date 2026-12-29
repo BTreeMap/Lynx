@@ -72,7 +72,7 @@ impl Drop for Running {
 
 #[sqlx::test]
 async fn a_request_that_never_ends_costs_no_clicks_at_shutdown(db: PgPool) {
-    lynx::db::links::create(&db, "go", "https://example.com", None)
+    lynx::db::links::create(&db, "go", "https://example.com", "owner")
         .await
         .unwrap();
     let database = db.connect_options().to_url_lossy().to_string();

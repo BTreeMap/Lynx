@@ -15,7 +15,7 @@ use crate::analytics::{
 
 use super::code_param::decode_code_path_param;
 use super::handlers::{authorized_link, ApiError};
-use crate::auth::AuthClaims;
+use crate::auth::Caller;
 use crate::cache::LinkCache;
 use crate::db::visits::{self, Period};
 use crate::tally::Waiting;
@@ -97,12 +97,12 @@ pub struct AnalyticsAggregateResponse {
 
 pub async fn get_analytics(
     State(state): State<Arc<AnalyticsState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
     Query(params): Query<AnalyticsQueryParams>,
 ) -> Result<Json<AnalyticsResponse>, ApiError> {
     let short_code = decode_code_path_param(&encoded_code)?;
-    let link = authorized_link(&state.db, &state.links, &claims, &short_code).await?;
+    let link = authorized_link(&state.db, &state.links, &caller, &short_code).await?;
 
     let limit = params.limit.clamp(1, 1000);
     let period = params.period();
@@ -129,12 +129,12 @@ pub async fn get_analytics(
 
 pub async fn get_analytics_aggregate(
     State(state): State<Arc<AnalyticsState>>,
-    Extension(claims): Extension<Option<AuthClaims>>,
+    Extension(caller): Extension<Caller>,
     Path(encoded_code): Path<String>,
     Query(params): Query<AnalyticsQueryParams>,
 ) -> Result<Json<AnalyticsAggregateResponse>, ApiError> {
     let short_code = decode_code_path_param(&encoded_code)?;
-    let link = authorized_link(&state.db, &state.links, &claims, &short_code).await?;
+    let link = authorized_link(&state.db, &state.links, &caller, &short_code).await?;
 
     let limit = params.limit.clamp(1, 1000);
     let group_by = params.group_by.unwrap_or(AnalyticsGroupBy::Country);

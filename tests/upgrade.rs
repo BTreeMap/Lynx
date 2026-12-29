@@ -79,7 +79,7 @@ async fn it_keeps_its_links_and_their_history(db: PgPool) {
         ["https://example.com/docs/2", "https://example.com/docs"]
     );
 
-    let next = db::links::create(&db, "next", "https://example.com", None).await;
+    let next = db::links::create(&db, "next", "https://example.com", "owner").await;
     assert_eq!(next.unwrap().unwrap().id, 5);
 }
 
