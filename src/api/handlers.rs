@@ -140,8 +140,6 @@ const MAX_SEARCH_BYTES: usize = 1 << 10;
 /// Drawn at once, shortest first, this many of each length.
 const CODES_PER_LENGTH: usize = 4;
 const CODES: usize = 4 * CODES_PER_LENGTH;
-/// Looks at longest length before giving up.
-const LAST_LOOKS: usize = 4;
 
 fn random_code(length: usize) -> String {
     let mut rng = rand::rng();
@@ -207,14 +205,13 @@ async fn create_with_random_code(
         }
     }
     // Nothing free, or another request took it first: go on one character longer.
-    for longer in 0..MAX_SHORT_CODE_BYTES - MIN_SHORT_CODE_LENGTH + LAST_LOOKS {
+    for shortest in MIN_SHORT_CODE_LENGTH..=MAX_SHORT_CODE_BYTES {
         let codes: Vec<_> = (0..CODES)
-            .map(|n| MIN_SHORT_CODE_LENGTH + longer + n / CODES_PER_LENGTH)
-            .map(|length| random_code(length.min(MAX_SHORT_CODE_BYTES)))
+            .map(|n| random_code((shortest + n / CODES_PER_LENGTH).min(MAX_SHORT_CODE_BYTES)))
             .collect();
         let created = links.create_first_free(&codes, original_url, created_by);
         if let Some(created) = created.await? {
-            let crowded = longer > 0 || created.short_code != codes[0];
+            let crowded = created.short_code != codes[0];
             state.crowded.store(crowded, Ordering::Relaxed);
             return Ok(Some(created));
         }

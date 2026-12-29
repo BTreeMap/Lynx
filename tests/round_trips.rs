@@ -2,6 +2,7 @@
 //! wire, where a pool that tests its connections first and a loop over rows both show.
 
 use axum::http::StatusCode;
+use lynx::cache::LinkCache;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use support::{api, config, send};
@@ -48,4 +49,46 @@ async fn requests_ask_the_database_no_more_than_they_must(db: PgPool) {
     }
     let turns = done.turns() - before;
     assert!((39..=41).contains(&turns), "{turns} turns for 20 requests");
+}
+
+/// One day every code of three characters is taken.
+#[sqlx::test]
+async fn a_random_code_grows_and_still_takes_one_statement(db: PgPool) {
+    sqlx::query(
+        "WITH letters AS (SELECT chr(n) AS c FROM generate_series(48, 122) n WHERE chr(n) ~ '[0-9A-Za-z]')
+         INSERT INTO urls (short_code, original_url, created_by, created_at)
+         SELECT a.c || b.c || c.c, 'https://example.com', 'ann', 0 FROM letters a, letters b, letters c",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let (url, done) = relay::start(&db).await;
+    let through = lynx::db::connect(&url, 1).await.unwrap();
+    let app = api(&through, config(), None).await;
+    for expected in [2, 1, 1] {
+        let before = done.statements();
+        let link = json!({ "url": "https://example.com" });
+        let (_, made) = send(&app, "POST", "/api/urls", link).await;
+        assert_eq!(made["short_code"].as_str().map(str::len), Some(4));
+        assert_eq!(done.statements() - before, expected);
+    }
+}
+
+/// Its first visitor asks memory alone, though code was unknown a moment before.
+#[sqlx::test]
+async fn a_new_link_is_in_memory(db: PgPool) {
+    let links = LinkCache::new(db, &config().cache);
+    let codes = ["talk", "next"].map(String::from);
+    for code in &codes {
+        assert!(links.redirect(code).await.unwrap().is_none());
+    }
+    let made = links.create(&codes[0], "https://example.com", "ann").await;
+    assert!(made.unwrap().is_some());
+    let made = links
+        .create_first_free(&codes, "https://example.com", "ann")
+        .await;
+    assert_eq!(made.unwrap().unwrap().short_code, codes[1]);
+    for code in &codes {
+        assert!(links.cached(code).await.flatten().is_some(), "{code}");
+    }
 }
