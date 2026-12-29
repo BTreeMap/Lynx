@@ -223,7 +223,12 @@ async fn serve_connection(mut stream: TcpStream, core: Rc<Core>) {
             let mut request = httparse::Request::new(&mut []);
             match request.parse_with_uninit_headers(&input[consumed..], &mut headers) {
                 Ok(httparse::Status::Complete(length)) => {
-                    close = respond(&core, &request, peer, &date, &mut output).await;
+                    close = match respond(&core, &request, peer, &date, &mut output) {
+                        Ok(close) => close,
+                        Err(unknown) => {
+                            look_up(&core, unknown, &request, peer, &date, &mut output).await
+                        }
+                    };
                     consumed += length;
                     if output.len() > MAX_OUTPUT {
                         if stream.write_all(&output).await.is_err() {
@@ -263,40 +268,66 @@ async fn serve_connection(mut stream: TcpStream, core: Rc<Core>) {
     }
 }
 
-/// Returns whether to close.
-async fn respond(
+/// This core has no copy of link, or a stale one.
+struct Unknown {
+    code: String,
+    epoch: u64,
+    framing: Framing,
+}
+
+/// Returns whether to close. Waits for nothing, as most requests need not.
+fn respond(
     core: &Core,
     request: &httparse::Request<'_, '_>,
     peer: IpAddr,
     date: &Date,
     out: &mut Vec<u8>,
-) -> bool {
+) -> Result<bool, Unknown> {
     let (code, framing) = match read_request(request) {
         Ask::Code(code, framing) => (code, framing),
         Ask::Health(framing) => {
             write_reply(out, date, Reply::HEALTH, framing);
-            return framing.close;
+            return Ok(framing.close);
         }
         Ask::Refuse(reply, framing) => {
             write_reply(out, date, reply, framing);
-            return framing.close;
+            return Ok(framing.close);
         }
     };
     // Before link: later change then makes copy stale.
-    let links = &core.shared.links;
-    let epoch = links.epoch();
-    {
-        let mut hot = core.hot.borrow_mut();
-        if let Some((index, target)) = hot.get(&code, epoch) {
-            if redirect(core, target, request, peer, date, out, framing) {
-                hot.click(index);
-            }
-            return framing.close;
-        }
+    let epoch = core.shared.links.epoch();
+    let mut hot = core.hot.borrow_mut();
+    let Some((index, target)) = hot.get(&code, epoch) else {
+        let code = code.into_owned();
+        return Err(Unknown {
+            code,
+            epoch,
+            framing,
+        });
+    };
+    if redirect(core, target, request, peer, date, out, framing) {
+        hot.click(index);
     }
-    let found = match links.cached(&code).await {
+    Ok(framing.close)
+}
+
+/// Returns whether to close.
+async fn look_up(
+    core: &Core,
+    unknown: Unknown,
+    request: &httparse::Request<'_, '_>,
+    peer: IpAddr,
+    date: &Date,
+    out: &mut Vec<u8>,
+) -> bool {
+    let Unknown {
+        code,
+        epoch,
+        framing,
+    } = unknown;
+    let found = match core.shared.links.cached(&code).await {
         Some(found) => Some(found),
-        None => core.fetch(code.into_owned()).await,
+        None => core.fetch(code).await,
     };
     match found {
         None => write_reply(out, date, Reply::INTERNAL, framing),

@@ -1348,6 +1348,7 @@ dependencies = [
  "clap",
  "divan",
  "dotenvy",
+ "foldhash",
  "hmac",
  "httparse",
  "httpdate",
