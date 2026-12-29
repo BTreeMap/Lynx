@@ -126,20 +126,19 @@ fn default_limit() -> i64 {
 }
 
 /// Token says admin, or someone promoted them by hand.
-async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> bool {
-    if let Some(c) = claims {
-        if c.is_admin() {
-            return true;
-        }
-
-        if let (Some(user_id), Some(auth_method)) = (c.user_id(), c.auth_method()) {
-            if let Ok(promoted) = db::users::is_admin(db, &user_id, &auth_method).await {
-                return promoted;
-            }
-        }
+async fn is_user_admin(db: &PgPool, claims: &Option<AuthClaims>) -> Result<bool, ApiError> {
+    let Some(claims) = claims else {
+        return Ok(false);
+    };
+    if claims.is_admin() {
+        return Ok(true);
     }
-
-    false
+    let (Some(user_id), Some(auth_method)) = (claims.user_id(), claims.auth_method()) else {
+        return Ok(false);
+    };
+    db::users::is_admin(db, &user_id, &auth_method)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to look up an admin: {e}")))
 }
 
 const MIN_SHORT_CODE_LENGTH: usize = 3;
@@ -168,6 +167,15 @@ fn fits(text: &str, what: &str, most: usize) -> Result<(), ApiError> {
     Err(ApiError::BadRequest(format!(
         "The {what} is too long. The limit is {most} bytes."
     )))
+}
+
+/// Browser drops `.` and `..` from an address, percent-encoded too, and asks for another one.
+fn openable(code: &str) -> Result<(), ApiError> {
+    fits(code, "short code", MAX_SHORT_CODE_BYTES)?;
+    if code.split('/').any(|part| part == "." || part == "..") {
+        return Err(ApiError::BadRequest("Not a usable short code.".to_string()));
+    }
+    Ok(())
 }
 
 /// What browser can follow, wherever short link is opened.
@@ -236,32 +244,51 @@ pub async fn create_url(
     let custom_code = custom_code
         .map(|code| code.trim().to_owned())
         .filter(|code| !code.is_empty());
-    let created = if let Some(custom) = custom_code {
-        fits(&custom, "short code", MAX_SHORT_CODE_BYTES)?;
-
-        let links = Arc::clone(&state.links);
-        finish(async move { links.create(&custom, &url, created_by.as_deref()).await })
-            .await
-            .map_err(|e| {
-                // PostgreSQL text cannot hold NUL. It looks anyway, so nothing here does.
-                if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("22021") {
-                    return ApiError::BadRequest("Contains a NUL character.".to_string());
-                }
-                ApiError::Internal(format!("Failed to create URL with custom code: {}", e))
-            })?
-            .ok_or_else(|| ApiError::Conflict("Already taken.".to_string()))?
+    let (status, link) = if let Some(custom) = custom_code {
+        openable(&custom)?;
+        create_with_own_code(&state.links, custom, url, created_by).await?
     } else {
         let state = Arc::clone(&state);
-        finish(async move { create_with_random_code(&state, &url, created_by.as_deref()).await })
+        let created =
+            finish(
+                async move { create_with_random_code(&state, &url, created_by.as_deref()).await },
+            )
             .await
             .map_err(|e| ApiError::Internal(format!("Failed to create URL: {}", e)))?
-            .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?
+            .ok_or_else(|| ApiError::Internal("Every short code it drew was taken".into()))?;
+        (StatusCode::CREATED, created)
     };
 
-    Ok((
-        StatusCode::CREATED,
-        Json(ShortenedUrlResponse::with_base(created, base)),
-    ))
+    Ok((status, Json(ShortenedUrlResponse::with_base(link, base))))
+}
+
+/// Same request again, since its answer was lost: finds what first one made.
+async fn create_with_own_code(
+    links: &Arc<LinkCache>,
+    code: String,
+    url: String,
+    created_by: Option<String>,
+) -> Result<(StatusCode, ShortenedUrl), ApiError> {
+    let failed = |e: sqlx::Error| {
+        // PostgreSQL text cannot hold NUL. It looks anyway, so nothing here does.
+        if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("22021") {
+            return ApiError::BadRequest("Contains a NUL character.".to_string());
+        }
+        ApiError::Internal(format!("Failed to create URL with custom code: {}", e))
+    };
+    let created = {
+        let (links, code, url) = (Arc::clone(links), code.clone(), url.clone());
+        let created_by = created_by.clone();
+        finish(async move { links.create(&code, &url, created_by.as_deref()).await })
+    };
+    if let Some(created) = created.await.map_err(failed)? {
+        return Ok((StatusCode::CREATED, created));
+    }
+    let there = links.get(&code).await.map_err(failed)?;
+    there
+        .filter(|link| link.created_by == created_by && link.original_url == url && link.is_active)
+        .map(|link| (StatusCode::OK, link))
+        .ok_or_else(|| ApiError::Conflict("Already taken.".to_string()))
 }
 
 pub async fn get_url(
@@ -283,7 +310,7 @@ pub async fn deactivate_url(
     Path(encoded_code): Path<String>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-    let is_admin = is_user_admin(&state.db, &claims).await;
+    let is_admin = is_user_admin(&state.db, &claims).await?;
     if !is_admin {
         return Err(ApiError::Forbidden(
             "Only an admin can deactivate a link.".to_string(),
@@ -309,7 +336,7 @@ pub async fn reactivate_url(
     Path(encoded_code): Path<String>,
 ) -> Result<Json<SuccessResponse>, ApiError> {
     let code = decode_code_path_param(&encoded_code)?;
-    let is_admin = is_user_admin(&state.db, &claims).await;
+    let is_admin = is_user_admin(&state.db, &claims).await?;
     if !is_admin {
         return Err(ApiError::Forbidden(
             "Only an admin can reactivate a link.".to_string(),
@@ -344,7 +371,7 @@ pub(super) async fn authorized_link(
 
     let caller = claims.as_ref().and_then(AuthClaims::user_id);
     let own = caller.is_some() && caller == url.created_by;
-    if own || is_user_admin(db, claims).await {
+    if own || is_user_admin(db, claims).await? {
         return Ok(url);
     }
     Err(ApiError::Forbidden(
@@ -420,7 +447,7 @@ pub async fn list_urls(
 
 /// Admin sees everyone's links (`None`), others only their own.
 async fn visible_to(db: &PgPool, claims: &Option<AuthClaims>) -> Result<Option<String>, ApiError> {
-    if is_user_admin(db, claims).await {
+    if is_user_admin(db, claims).await? {
         return Ok(None);
     }
     let caller = claims.as_ref().and_then(AuthClaims::user_id);

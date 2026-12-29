@@ -76,7 +76,7 @@ pub async fn set_active(db: &PgPool, short_code: &str, active: bool) -> Result<b
     Ok(changed.rows_affected() > 0)
 }
 
-/// Old destination goes to history. `None`: no such link.
+/// Old destination goes to history, unless new one is same. `None`: no such link.
 pub async fn update(
     db: &PgPool,
     short_code: &str,
@@ -89,7 +89,7 @@ pub async fn update(
              SELECT short_code, original_url FROM urls WHERE short_code = $1 FOR NO KEY UPDATE
          ), recorded AS (
              INSERT INTO url_history (short_code, historic_url, changed_at, changed_by)
-             SELECT short_code, original_url, $3, $4 FROM previous
+             SELECT short_code, original_url, $3, $4 FROM previous WHERE original_url <> $2
          )
          UPDATE urls SET original_url = $2
          FROM previous
