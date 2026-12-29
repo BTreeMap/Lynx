@@ -11,6 +11,7 @@ import {
     More,
     SearchField,
     Unroll,
+    useAction,
     useAnswer,
     useKept,
     Whose,
@@ -22,10 +23,11 @@ import { lynx } from '../emblem';
 import { useAuth } from '../hooks/useAuth';
 import { links, moreLinks } from '../sources';
 import type { ShortenedUrl } from '../types';
+import { wordsOf } from '../utils/errorHandling';
 import { buildShortLink, withoutHttps } from '../utils/url';
 import { Page } from './Page';
 import { CreateLink } from './urls/CreateLink';
-import { useLinkExport } from './urls/exportLinks';
+import { exportLinks } from './urls/exportLinks';
 import { FilterChips } from './urls/FilterChips';
 import { isFiltered, NO_FILTERS, readFilters, writeFilters, type Filters } from './urls/filters';
 import { LinkRow } from './urls/LinkRow';
@@ -93,7 +95,7 @@ const Links = ({ answer, isAsking, filters, onFilter }: LinksProps) => {
     const { search: address } = useLocation();
     const { state } = useAuth();
     const user = currentUser(state);
-    const exporting = useLinkExport();
+    const exporting = useAction((error) => wordsOf(error, 'Could not export'));
     const [searching, setSearching] = useState(false);
     const [filtering, setFiltering] = useState(false);
 
@@ -129,7 +131,7 @@ const Links = ({ answer, isAsking, filters, onFilter }: LinksProps) => {
                 <span className="ends">
                     <Toggle label="Search" icon={Search} on={searchOpen} onClick={toggleSearch} />
                     <Toggle label="Filter" icon={SlidersHorizontal} on={filtersOpen} onClick={toggleFilters} />
-                    <IconButton label="Export all links" icon={Download} busy={exporting.isExporting} onClick={exporting.exportJson} />
+                    <IconButton label="Export all links" icon={Download} busy={exporting.busy} onClick={() => exporting.run(exportLinks)} />
                 </span>
             </div>
             {searchOpen && <SearchField q={filters.q} onSearch={(q) => onFilter({ ...filters, q })} onClose={toggleSearch} />}
