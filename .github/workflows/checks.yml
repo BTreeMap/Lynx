@@ -36,8 +36,9 @@ jobs:
         image: postgres:${{ matrix.postgres }}-alpine
         env:
           POSTGRES_PASSWORD: lynx
+          PGDATA: /memory
         ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 1s --health-retries 30
+        options: --tmpfs /memory --health-cmd pg_isready --health-interval 1s --health-retries 30
     env:
       DATABASE_URL: postgres://postgres:lynx@localhost:5432/postgres
       LYNX_SKIP_FRONTEND_BUILD: "1"
@@ -68,49 +69,51 @@ jobs:
     cache-mode: read
     uses: BTreeMap/actions/.github/workflows/build-rust-container-image.yml@main
 
+  # Browsers against the program as it is released.
   e2e:
     name: End-to-end tests
     needs: image
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     permissions:
       contents: read
-    cache-mode: read
     services:
       postgres:
         image: postgres:18-alpine
         env:
           POSTGRES_PASSWORD: lynx
+          PGDATA: /memory
         ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 1s --health-retries 30
+        options: --tmpfs /memory --health-cmd pg_isready --health-interval 1s --health-retries 30
     env:
       DATABASE_URL: postgres://postgres:lynx@localhost:5432/postgres
-      LYNX_SKIP_FRONTEND_BUILD: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
-      - name: Set up Rust
-        uses: BTreeMap/actions/setup-rust@main
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
         with:
-          save-cache: false
-      - name: Download image
+          node-version: 26
+      - name: Install Chromium
+        run: |
+          npm ci --prefix e2e
+          e2e/node_modules/.bin/playwright-core install chromium
+      - name: Download server
         uses: actions/download-artifact@v8
         with:
           name: container-image-amd64
-      - name: Start Lynx
-        run: |
-          docker load --input image.tar
-          docker run --detach --name lynx --network host \
-            --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --env DATABASE_URL --env RUST_LOG=info --env AUTH_MODE=none \
-            --env ANALYTICS_ENABLED=true --env ANALYTICS_FLUSH_INTERVAL_SECS=1 \
-            app
-      - name: Run external harness
-        run: cargo test --locked --test external_harness -- --ignored --test-threads=1 --nocapture
+      - name: Run browsers against the server
         env:
-          LYNX_E2E_CONTAINER: lynx
-          LYNX_E2E_CONCURRENCY: "100"
-          LYNX_E2E_EXPECT_ANALYTICS: "true"
-          RUST_LOG: info
-      - name: Show server log
-        if: always()
-        run: docker logs lynx
+          LYNX: lynx-linux-amd64
+          # Same use on every change.
+          SEED: 1
+        run: |
+          chmod +x "$LYNX" # artifact lost it
+          node --test e2e/*.test.mjs
+      - name: Upload screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: e2e/failed
+          if-no-files-found: ignore

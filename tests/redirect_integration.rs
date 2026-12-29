@@ -132,6 +132,18 @@ async fn the_code_is_percent_decoded_and_the_query_ignored(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn the_longest_code_redirects_and_a_longer_one_is_unknown(db: PgPool) {
+    let harness = start(db).await;
+    let longest = "a".repeat(256);
+    harness.link(&longest, "https://example.com").await;
+
+    let response = harness.get(&format!("/{longest}")).await;
+    assert_eq!(header(&response, "location"), Some("https://example.com"));
+    let response = harness.get(&format!("/{longest}a")).await;
+    assert_eq!(status(&response), "HTTP/1.1 404 Not Found");
+}
+
+#[sqlx::test]
 async fn head_gets_the_headers_without_a_body(db: PgPool) {
     let harness = start(db).await;
     harness.link("go", "https://example.com").await;
@@ -253,6 +265,30 @@ async fn pipelined_requests_are_answered_in_order(db: PgPool) {
     assert_eq!(b.clicks, 1);
 }
 
+/// Far more than one head may take, and each read ends anywhere. Long head first: reads get larger with it.
+#[sqlx::test]
+async fn many_requests_cut_anywhere_are_all_answered(db: PgPool) {
+    const MANY: usize = 3000;
+    let harness = start(db).await;
+    harness.link("go", "https://example.com").await;
+    let stream = TcpStream::connect(harness.address).await.unwrap();
+    let (mut reading, mut writing) = stream.into_split();
+    let request = |x: usize| format!("GET /go HTTP/1.1\r\nx: {}\r\n\r\n", "x".repeat(x));
+    let last = "GET /go HTTP/1.1\r\nconnection: close\r\n\r\n";
+    let all = request(15_000) + &request(61).repeat(MANY) + last;
+    let sent = tokio::spawn(async move {
+        for part in all.as_bytes().chunks(4999) {
+            writing.write_all(part).await.unwrap();
+        }
+        writing
+    });
+    let mut answers = String::new();
+    reading.read_to_string(&mut answers).await.unwrap();
+    sent.await.unwrap();
+    assert_eq!(answers.matches("HTTP/1.1 308 ").count(), MANY + 2);
+    assert_eq!(harness.clicks_after_shutdown("go").await, MANY as i64 + 2);
+}
+
 #[sqlx::test]
 async fn a_request_split_across_packets_is_answered_once_complete(db: PgPool) {
     let harness = start(db).await;
@@ -286,6 +322,22 @@ async fn a_connection_stays_open_between_requests(db: PgPool) {
     }
     drop(stream);
     assert_eq!(harness.clicks_after_shutdown("go").await, 3);
+}
+
+/// Cookies of a whole domain come with every request.
+#[sqlx::test]
+async fn long_headers_are_fine_up_to_the_limit(db: PgPool) {
+    let harness = start(db).await;
+    harness.link("go", "https://example.com").await;
+    let request = |cookie: usize| {
+        let cookie = "a".repeat(cookie);
+        format!("GET /go HTTP/1.1\r\nconnection: close\r\ncookie: {cookie}\r\n\r\n")
+    };
+    let least = request(0).len();
+
+    let response = harness.exchange(&request((16 << 10) - least)).await;
+
+    assert_eq!(status(&response), "HTTP/1.1 308 Permanent Redirect");
 }
 
 #[sqlx::test]

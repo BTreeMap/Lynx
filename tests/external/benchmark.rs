@@ -2,13 +2,13 @@ use anyhow::{bail, ensure, Context, Result};
 use std::collections::BTreeSet;
 use std::env;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::task::JoinSet;
 
 use super::client::ExternalService;
 use super::config::{duration_from_env, usize_from_env, ExternalConfig, StageConfig};
 use super::report::{new_report, write_report, BenchmarkReport, BenchmarkRun};
-use super::scenarios::CodeFactory;
 use super::traffic::{run_stage, RedirectDistribution, TrafficPlan};
 
 #[derive(Clone, Copy, Debug)]
@@ -360,11 +360,7 @@ async fn setup_urls(
         let code = codes.code();
         let target = format!("https://example.com/benchmark/{category}/{index}");
         tasks.spawn(async move {
-            let created = service.create(&target, Some(&code)).await?;
-            ensure!(
-                created.short_code == code,
-                "benchmark setup returned wrong code"
-            );
+            service.create(&target, &code).await?;
             Ok::<String, anyhow::Error>(code)
         });
     }
@@ -378,4 +374,28 @@ async fn setup_urls(
         "benchmark setup did not create {count} URLs"
     );
     Ok(created)
+}
+
+/// Time in names: reruns on same service do not collide.
+struct CodeFactory {
+    namespace: String,
+    next: AtomicU64,
+}
+
+impl CodeFactory {
+    fn new() -> Result<Self> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .context("system clock predates Unix epoch")?
+            .as_nanos();
+        Ok(Self {
+            namespace: format!("t{now:x}"),
+            next: AtomicU64::new(0),
+        })
+    }
+
+    fn code(&self) -> String {
+        let sequence = self.next.fetch_add(1, Ordering::Relaxed);
+        format!("{}{:x}", self.namespace, sequence)
+    }
 }

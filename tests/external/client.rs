@@ -1,7 +1,10 @@
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::{redirect::Policy, Client, Response, StatusCode};
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{
+    de::{DeserializeOwned, IgnoredAny},
+    Deserialize,
+};
 use serde_json::json;
 use std::time::Duration;
 
@@ -15,18 +18,6 @@ pub struct ExternalService {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct UrlRecord {
-    pub id: i64,
-    pub short_code: String,
-    pub original_url: String,
-    pub created_at: i64,
-    pub created_by: Option<String>,
-    pub clicks: i64,
-    pub is_active: bool,
-    pub redirect_base_url: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct HealthResponse {
     pub message: String,
 }
@@ -37,61 +28,8 @@ pub struct AuthModeResponse {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct MessageResponse {
-    pub message: String,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct ErrorResponse {
     pub error: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UrlPage {
-    pub urls: Vec<UrlRecord>,
-    pub next_cursor: Option<String>,
-    pub has_more: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SearchPage {
-    pub items: Vec<UrlRecord>,
-    pub next_cursor: Option<String>,
-    pub has_more: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UrlHistoryEntry {
-    pub id: i64,
-    pub short_code: String,
-    pub historic_url: String,
-    pub changed_at: i64,
-    pub changed_by: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct AnalyticsEntry {
-    pub short_code: String,
-    pub time_bucket: i64,
-    pub country_code: Option<String>,
-    pub region: Option<String>,
-    pub city: Option<String>,
-    pub asn: Option<i64>,
-    pub ip_version: i32,
-    pub visit_count: i64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct AnalyticsResponse {
-    pub entries: Vec<AnalyticsEntry>,
-    pub total: usize,
-    pub clicks: i64,
-}
-
-#[derive(Debug)]
-pub struct RedirectResponse {
-    pub status: StatusCode,
-    pub location: Option<String>,
 }
 
 impl ExternalService {
@@ -157,141 +95,33 @@ impl ExternalService {
         )
     }
 
-    pub async fn create(&self, original_url: &str, custom_code: Option<&str>) -> Result<UrlRecord> {
+    pub async fn create(&self, original_url: &str, custom_code: &str) -> Result<()> {
         let response = self
             .client
             .post(self.api_url("api/urls")?)
             .json(&json!({ "url": original_url, "custom_code": custom_code }))
             .send()
             .await?;
-        decode_expected(response, StatusCode::CREATED, "POST /api/urls").await
+        decode_expected::<IgnoredAny>(response, StatusCode::CREATED, "POST /api/urls")
+            .await
+            .map(drop)
     }
 
-    pub async fn get(&self, code: &str) -> Result<UrlRecord> {
-        let response = self
-            .client
-            .get(self.api_code_url("api/urls", code)?)
-            .send()
-            .await?;
-        decode_expected(response, StatusCode::OK, "GET /api/urls/{code}").await
-    }
-
-    pub async fn get_status(&self, code: &str) -> Result<StatusCode> {
-        Ok(self
-            .client
-            .get(self.api_code_url("api/urls", code)?)
-            .send()
-            .await?
-            .status())
-    }
-
-    pub async fn list(&self, limit: usize, cursor: Option<&str>) -> Result<UrlPage> {
-        let limit = limit.to_string();
-        let mut query = vec![("limit", limit.as_str())];
-        if let Some(cursor) = cursor {
-            query.push(("cursor", cursor));
-        }
-        let response = self
-            .client
-            .get(self.api_url_with_query("api/urls", &query)?)
-            .send()
-            .await?;
-        decode_expected(response, StatusCode::OK, "GET /api/urls").await
-    }
-
-    pub async fn search(&self, query: &str) -> Result<SearchPage> {
-        let response = self
-            .client
-            .get(self.api_url_with_query("api/urls/search", &[("q", query)])?)
-            .send()
-            .await?;
-        decode_expected(response, StatusCode::OK, "GET /api/urls/search").await
-    }
-
-    pub async fn search_status(&self, query: &str) -> Result<StatusCode> {
-        Ok(self
-            .client
-            .get(self.api_url_with_query("api/urls/search", &[("q", query)])?)
-            .send()
-            .await?
-            .status())
-    }
-
-    pub async fn deactivate(&self, code: &str) -> Result<MessageResponse> {
-        let response = self
-            .client
-            .put(self.api_code_action_url("api/urls", code, "deactivate")?)
-            .json(&json!({}))
-            .send()
-            .await?;
-        decode_expected(response, StatusCode::OK, "PUT /api/urls/{code}/deactivate").await
-    }
-
-    pub async fn reactivate(&self, code: &str) -> Result<MessageResponse> {
+    pub async fn reactivate(&self, code: &str) -> Result<()> {
         let response = self
             .client
             .put(self.api_code_action_url("api/urls", code, "reactivate")?)
             .send()
             .await?;
-        decode_expected(response, StatusCode::OK, "PUT /api/urls/{code}/reactivate").await
-    }
-
-    pub async fn update(&self, code: &str, original_url: &str) -> Result<UrlRecord> {
-        let response = self
-            .client
-            .patch(self.api_code_url("api/urls", code)?)
-            .json(&json!({ "url": original_url }))
-            .send()
-            .await?;
-        decode_expected(response, StatusCode::OK, "PATCH /api/urls/{code}").await
-    }
-
-    pub async fn update_status(&self, code: &str, original_url: &str) -> Result<StatusCode> {
-        Ok(self
-            .client
-            .patch(self.api_code_url("api/urls", code)?)
-            .json(&json!({ "url": original_url }))
-            .send()
-            .await?
-            .status())
-    }
-
-    pub async fn history(&self, code: &str) -> Result<Vec<UrlHistoryEntry>> {
-        let response = self
-            .client
-            .get(self.api_code_action_url("api/urls", code, "history")?)
-            .send()
-            .await?;
-        decode_expected(response, StatusCode::OK, "GET /api/urls/{code}/history").await
-    }
-
-    pub async fn redirect(&self, code: &str) -> Result<RedirectResponse> {
-        let response = self.client.get(self.redirect_url(code)?).send().await?;
-        let status = response.status();
-        let location = response
-            .headers()
-            .get(reqwest::header::LOCATION)
-            .map(|value| {
-                value
-                    .to_str()
-                    .context("redirect Location header is not valid UTF-8")
-            })
-            .transpose()?
-            .map(str::to_owned);
-        Ok(RedirectResponse { status, location })
-    }
-
-    pub async fn analytics(&self, code: &str) -> Result<AnalyticsResponse> {
-        let response = self
-            .client
-            .get(self.api_code_url("api/analytics", code)?)
-            .send()
-            .await?;
-        decode_expected(response, StatusCode::OK, "GET /api/analytics/{code}").await
+        let operation = "PUT /api/urls/{code}/reactivate";
+        decode_expected::<IgnoredAny>(response, StatusCode::OK, operation)
+            .await
+            .map(drop)
     }
 
     pub async fn redirect_status(&self, code: &str) -> Result<StatusCode> {
-        Ok(self.redirect(code).await?.status)
+        let response = self.client.get(self.redirect_url(code)?).send().await?;
+        Ok(response.status())
     }
 
     pub async fn url_status_for_traffic(&self, code: &str) -> Result<StatusCode> {
@@ -349,24 +179,8 @@ impl ExternalService {
             .status())
     }
 
-    pub async fn duplicate_status(&self, original_url: &str, code: &str) -> Result<StatusCode> {
-        Ok(self
-            .client
-            .post(self.api_url("api/urls")?)
-            .json(&json!({ "url": original_url, "custom_code": code }))
-            .send()
-            .await?
-            .status())
-    }
-
     fn api_url(&self, path: &str) -> Result<reqwest::Url> {
         self.api.url(path)
-    }
-
-    fn api_url_with_query(&self, path: &str, query: &[(&str, &str)]) -> Result<reqwest::Url> {
-        let mut url = self.api_url(path)?;
-        url.query_pairs_mut().extend_pairs(query);
-        Ok(url)
     }
 
     fn api_code_url(&self, collection: &str, code: &str) -> Result<reqwest::Url> {
@@ -412,7 +226,6 @@ async fn decode_expected<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::num::NonZeroUsize;
 
     fn test_config() -> ExternalConfig {
         ExternalConfig {
@@ -420,9 +233,6 @@ mod tests {
             redirect: Endpoint::parse("http://redirect.test", "TEST_REDIRECT_URL").unwrap(),
             request_timeout: Duration::from_secs(1),
             readiness_timeout: Duration::from_secs(1),
-            concurrency: NonZeroUsize::new(1).unwrap(),
-            container_name: None,
-            analytics_expected: false,
         }
     }
 

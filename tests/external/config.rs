@@ -48,9 +48,6 @@ pub struct ExternalConfig {
     pub redirect: Endpoint,
     pub request_timeout: Duration,
     pub readiness_timeout: Duration,
-    pub concurrency: NonZeroUsize,
-    pub container_name: Option<String>,
-    pub analytics_expected: bool,
 }
 
 impl ExternalConfig {
@@ -64,12 +61,6 @@ impl ExternalConfig {
             redirect: Endpoint::parse(&redirect_url, "LYNX_E2E_REDIRECT_URL")?,
             request_timeout: duration_from_env("LYNX_E2E_REQUEST_TIMEOUT_SECS", 15)?,
             readiness_timeout: duration_from_env("LYNX_E2E_READINESS_TIMEOUT_SECS", 45)?,
-            concurrency: NonZeroUsize::new(usize_from_env("LYNX_E2E_CONCURRENCY", 100)?)
-                .expect("validated non-zero concurrency"),
-            container_name: env::var("LYNX_E2E_CONTAINER")
-                .ok()
-                .filter(|name| !name.trim().is_empty()),
-            analytics_expected: bool_from_env("LYNX_E2E_EXPECT_ANALYTICS", false)?,
         })
     }
 }
@@ -122,17 +113,4 @@ pub fn usize_from_env(name: &str, default: usize) -> Result<usize> {
         bail!("{name} must be greater than zero");
     }
     Ok(value)
-}
-
-pub fn bool_from_env(name: &str, default: bool) -> Result<bool> {
-    let value = match env::var(name) {
-        Ok(value) => value,
-        Err(_) => return Ok(default),
-    };
-
-    match value.to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" => Ok(true),
-        "0" | "false" | "no" => Ok(false),
-        _ => bail!("{name} must be one of true, false, 1, 0, yes, or no"),
-    }
 }
