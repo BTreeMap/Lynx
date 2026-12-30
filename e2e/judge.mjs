@@ -59,7 +59,7 @@ export class Judge extends Hearing {
   learn() {
     const rows = (sql) => json(this.w.psql(`SELECT coalesce(json_agg(row_to_json(r)), '[]') FROM (${sql}) r`));
     const has = (table) => this.w.psql(`SELECT to_regclass('${table}') IS NOT NULL`) === "t";
-    const history = rows("SELECT * FROM url_history ORDER BY changed_at DESC, id DESC");
+    const history = rows("SELECT * FROM url_history ORDER BY id DESC");
     for (const u of rows("SELECT * FROM urls")) {
       const past = history.filter((e) => e.short_code === u.short_code).map((e) => ({ url: e.historic_url, by: e.changed_by, at: e.changed_at }));
       this.links.set(u.short_code, { code: u.short_code, id: u.id, at: u.created_at, url: u.original_url, by: u.created_by, active: u.is_active, history: past });

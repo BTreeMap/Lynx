@@ -105,12 +105,13 @@ pub async fn update(
     .await
 }
 
-/// Newest first.
+/// Newest first. By id, which `update` gives under lock: `changed_at` is read before it, so of two edits at once later one may have
+/// earlier second.
 pub async fn history(db: &PgPool, short_code: &str) -> Result<Vec<UrlHistoryEntry>> {
     sqlx::query_as(
         "SELECT id, short_code, historic_url, changed_at, changed_by
          FROM url_history WHERE short_code = $1
-         ORDER BY changed_at DESC, id DESC",
+         ORDER BY id DESC",
     )
     .bind(short_code)
     .fetch_all(db)
@@ -354,6 +355,26 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    /// Edit reads its second first, then waits for link.
+    #[sqlx::test]
+    async fn history_follows_the_edits_not_their_seconds(db: PgPool) {
+        link(&db, "link", "https://example.com/3", "owner").await;
+        for (url, second) in [
+            ("https://example.com/1", 100),
+            ("https://example.com/2", 99),
+        ] {
+            sqlx::query("INSERT INTO url_history (short_code, historic_url, changed_at) VALUES ('link', $1, $2)")
+                .bind(url)
+                .bind(second)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let earlier = history(&db, "link").await.unwrap();
+        let urls: Vec<_> = earlier.iter().map(|e| e.historic_url.as_str()).collect();
+        assert_eq!(urls, ["https://example.com/2", "https://example.com/1"]);
     }
 
     /// History = every destination link ever had, but not present one.
