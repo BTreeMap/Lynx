@@ -66,3 +66,23 @@ test("one link, changed at two devices", (t) => path(t, lynx(), async (w) => {
   await ann.open();
   assert.deepEqual((await ann.rows()).map(([, destination]) => destination), [`${SITE}/twice`, `${SITE}/2`]);
 }));
+
+test("somebody who goes on while it saves", (t) => path(t, lynx(), async (w) => {
+  const ann = await w.person("ann");
+  await ann.open();
+  await ann.creates(SITE, "talk");
+  await ann.open();
+  await ann.link(/^talk\s/).click();
+  await ann.press("Edit");
+  await ann.button("Save").waitFor();
+  w.lag = 1000;
+  const saved = ann.page.waitForResponse((r) => r.request().method() === "PATCH");
+  await ann.edits(`${SITE}/new`);
+  await ann.goesHome();
+  await ann.field("Destination").fill(`${SITE}/next`);
+  w.lag = 0;
+  await saved;
+  await ann.lists([["talk", `${SITE}/new`]]);
+  assert.equal(new URL(ann.page.url()).pathname, "/");
+  assert.equal(await ann.field("Destination").inputValue(), `${SITE}/next`);
+}));

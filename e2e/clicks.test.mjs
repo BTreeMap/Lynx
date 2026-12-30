@@ -86,6 +86,8 @@ test("links of an earlier release", (t) => path(t, lynx({ env: WITH_PLACES, data
   await until(async () => assert.deepEqual((await you.history())[0], ["example.com/docs", true]) ?? true);
   await you.open();
   assert.equal(await you.creates(`${SITE}/new`, "new"), "new");
+  // rows below it move down
+  await you.row("new").waitFor();
   await you.choose("off", "Reactivate");
   await until(async () => assert.equal((await you.rows())[1][1], "example.com/off") ?? true);
   // made lately, or long ago

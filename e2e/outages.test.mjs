@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SITE, lynx, saves } from "./app.mjs";
-import { path, until } from "./world.mjs";
+import { ENGINE, path, until } from "./world.mjs";
 
 test("answers that get lost", (t) => path(t, lynx(), async (w) => {
   const ann = await w.person("ann"), root = await w.person("root");
@@ -21,10 +21,12 @@ test("answers that get lost", (t) => path(t, lynx(), async (w) => {
   await ann.press("Create");
   assert.match(await ann.copies(() => ann.press("Copy")), /\/talk$/);
   await ann.press("New link");
-  // browser asks again by itself, and nobody notices
-  w.lose(/^POST \/api\/urls/, { isSilent: true });
-  assert.equal(await ann.creates(`${SITE}/silent`, "silent"), "silent");
-  await ann.press("New link");
+  if (ENGINE !== "webkit") {
+    // these browsers ask again by themselves, and nobody notices
+    w.lose(/^POST \/api\/urls/, { isSilent: true });
+    assert.equal(await ann.creates(`${SITE}/silent`, "silent"), "silent");
+    await ann.press("New link");
+  }
   w.lose(/^POST \/api\/urls/);
   await ann.create(`${SITE}/drawn`);
   await ann.sees("No response");
@@ -50,17 +52,22 @@ test("answers that get lost", (t) => path(t, lynx(), async (w) => {
   await root.choose("talk", "Deactivate");
   await root.press("Deactivate");
   await root.sees("No response");
-  await until(async () => assert.equal((await root.rows())[2][1], "Inactive") ?? true);
+  await until(async () => assert.equal((await root.rows()).find(([code]) => code === "talk")[1], "Inactive") ?? true);
 
   // what was read before stands there, and page says that it is old
-  // Pointer over a link reads ahead, and page itself asks again: neither gets an answer.
-  const isLost = (pattern) => [1, 2].forEach(() => w.lose(pattern));
   await ann.goesHome();
   await ann.waits(4);
-  isLost(/^GET \/api\/urls\/\w+$/);
+  w.lose(/^GET \/api\/urls\/\w+$/, { always: true });
   await ann.link(/^talk\s/).click();
   await ann.sees("No response");
   await ann.page.getByRole("heading", { name: "talk", level: 1 }).waitFor();
+  // form does not start from it. A failure of a moment ago would show there until page has asked again by itself
+  await ann.waits(4);
+  await ann.press("Edit");
+  await ann.button("Try again").waitFor();
+  w.loseNothing();
+  await ann.press("Try again");
+  await ann.button("Save").waitFor();
 }));
 
 test("a database that goes away and comes back", (t) => path(t, lynx({ env: saves(1) }), async (w) => {
@@ -86,6 +93,7 @@ test("a database that goes away and comes back", (t) => path(t, lynx({ env: save
   await ann.lists(["rare", "talk"]);
   await ann.open();
   await ann.sees("Could not load");
+  await ann.rests();
   w.mendDatabase();
   await ann.press("Try again");
   await ann.lists(["rare", "talk"]);

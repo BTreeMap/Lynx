@@ -61,8 +61,13 @@ async function act(tab, choose, words) {
 export async function wander(w, { tabs, words, deeds, beside = [], home, incidents = [] }) {
   const seed = Number(process.env.SEED ?? Math.floor(Math.random() * 2 ** 32)), seconds = Number(process.env.SECONDS ?? 40);
   console.error(`SEED=${seed} SECONDS=${seconds}`);
+  // Before each step, Playwright waits for a document that is on its way. In Firefox it waits for ever once somebody has gone back just
+  // as a download began. App is one document: no step needs that wait.
+  process.env.PLAYWRIGHT_SKIP_NAVIGATION_CHECK = "1";
   const end = Date.now() + seconds * 1000;
   let acts = 0;
+  /** On another site, or on browser's own page because server did not answer. */
+  const isAway = async ({ page }) => !page.url().startsWith(w.origin) || !(await page.locator("#root").count());
   const lives = tabs.map(async (tab, i) => {
     const choose = chooser(seed + i);
     tab.page.setDefaultTimeout(1500);
@@ -74,7 +79,7 @@ export async function wander(w, { tabs, words, deeds, beside = [], home, inciden
       acts++;
       // link of page opens beside it, and other sites are not of interest
       for (const other of tab.page.context().pages()) if (!tabs.some(({ page }) => page === other)) await other.close().catch(() => {});
-      if (!tab.page.url().startsWith(w.origin)) await home(tab).catch(() => {});
+      if (await isAway(tab).catch(() => false)) await home(tab).catch(() => {});
       await delay(choose.upTo(120));
     }
   });
@@ -93,7 +98,11 @@ export async function wander(w, { tabs, words, deeds, beside = [], home, inciden
     }
   })();
   await Promise.all([...lives, ...others, trouble]);
-  for (const { page } of tabs) page.setDefaultTimeout(LATE);
+  w.loseNothing();
+  for (const tab of tabs) {
+    tab.page.setDefaultTimeout(LATE);
+    if (await isAway(tab)) await home(tab);
+  }
   console.error(`${acts} actions`);
 }
 

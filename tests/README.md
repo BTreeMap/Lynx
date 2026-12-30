@@ -26,7 +26,7 @@ cargo test
 
 ## End-to-end tests
 
-They start the server and, around it, everything that it has in a deployment: a proxy that signs people in as Cloudflare Access does or an OpenID Connect provider, browsers of several people, and visitors from many addresses. All of it runs on one machine with Node.js, `psql` and Chromium, and needs no internet.
+They start the server and, around it, everything that it has in a deployment: a proxy that signs people in as Cloudflare Access does or an OpenID Connect provider, browsers of several people, and visitors from many addresses. All of it runs on one machine with Node.js and `psql`, and needs no internet. People use Chromium or Firefox on a computer, or WebKit, the engine of Safari, on an iPhone's screen.
 
 A judge decides what is right. It hears every request that a browser sends and every answer, keeps its own record of all links from the rules in `docs/`, and never looks into the server's code. Whoever made a change is no witness of it, so after each change the judge asks the server for all links as another admin, and follows the changed link on the public port. When a flow ends, the server is stopped and started again, and everything has to be as before, with every click counted once.
 
@@ -45,14 +45,14 @@ A judge decides what is right. It hears every request that a browser sends and e
 
 ```bash
 cargo build --release
-(cd e2e && npm ci && npx playwright-core install chromium)
+(cd e2e && npm ci && npx playwright-core install chromium firefox webkit)
 node --test 'e2e/*.test.mjs'
 ```
 
-`LYNX` names another binary, and `CHROME` another browser. A test that fails prints every request and leaves pictures of all open tabs in `e2e/failed/`. Random use takes 40 seconds and prints its seed: `SEED=<number> SECONDS=600 node --test e2e/random.test.mjs` makes the same choices again, for longer.
+`LYNX` names another binary, `ENGINE` another browser (`firefox` or `webkit`), and `CHROME` another Chromium. A test that fails prints every request and what each open tab shows, and leaves pictures of them in `e2e/failed/`. Random use takes 40 seconds and prints its seed: `SEED=<number> SECONDS=600 node --test e2e/random.test.mjs` makes the same choices again, for longer. `LAG=300` makes every request and every answer up to 0.3 s late, which shows a test that depends on timing.
 
 ## CI
 
-- Every pull request runs the unit and integration tests on PostgreSQL 16 and 18. It also builds the image, starts it as the README does, and runs the end-to-end tests with the binary from it.
+- Every pull request runs the unit and integration tests on PostgreSQL 16 and 18. It also builds the image, starts it as the README does, and runs the end-to-end tests in all three browsers with the binary from it.
 - On `main`, the same checks run on the image that is then published.
 - The Performance workflow then runs the load benchmarks and flamegraphs on that image; see [docs/measurement.md](../docs/measurement.md).

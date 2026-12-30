@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { AT_END, PLACES } from "./app.mjs";
 import { Hearing } from "./hearing.mjs";
+import { misfit } from "./history.mjs";
 import { delay, json, until } from "./world.mjs";
 
 export const NOBODY = "00000000-0000-0000-0000-000000000000";
@@ -58,7 +59,7 @@ export class Judge extends Hearing {
   learn() {
     const rows = (sql) => json(this.w.psql(`SELECT coalesce(json_agg(row_to_json(r)), '[]') FROM (${sql}) r`));
     const has = (table) => this.w.psql(`SELECT to_regclass('${table}') IS NOT NULL`) === "t";
-    const history = rows("SELECT * FROM url_history ORDER BY changed_at DESC, id DESC");
+    const history = rows("SELECT * FROM url_history ORDER BY id DESC");
     for (const u of rows("SELECT * FROM urls")) {
       const past = history.filter((e) => e.short_code === u.short_code).map((e) => ({ url: e.historic_url, by: e.changed_by, at: e.changed_at }));
       this.links.set(u.short_code, { code: u.short_code, id: u.id, at: u.created_at, url: u.original_url, by: u.created_by, active: u.is_active, history: past });
@@ -323,20 +324,10 @@ export class Judge extends Hearing {
       link.history = history.map((e) => ({ url: e.historic_url, by: e.changed_by, at: e.changed_at }));
       const added = link.history.slice(0, link.history.length - base.history.length).reverse();
       if (!sameAs(link.history.slice(added.length), base.history)) odd(`has another past: ${JSON.stringify(link.history)}, not ${JSON.stringify(base.history)}`);
-      let now = base.url, last;
-      const left = new Set(edits);
-      for (const [i, step] of added.entries()) {
-        const next = added[i + 1]?.url ?? link.url;
-        if (step.url !== now) odd(`led to ${now}, and its history says ${step.url}`);
-        const op = [...left].find((each) => each.value === next && each.by === step.by && !(last && each.end < last.start));
-        if (!op) odd(`leads to ${next} by ${step.by}, and nobody asked for it then`);
-        left.delete(op);
-        [now, last] = [next, op];
-      }
-      if (now !== link.url) odd(`leads to ${link.url}, and nobody asked for it`);
-      // to where it led already = no change
-      const steps = new Set([base.url, ...added.map((step) => step.url), link.url]);
-      for (const op of left) if (op.ok && !(steps.has(op.value) && edits.length > added.length)) odd(`never led to ${op.value}, though someone was told so`);
+      const urls = [...added.map((step) => step.url), link.url];
+      if (urls[0] !== base.url) odd(added.length ? `led to ${base.url}, and its history says ${urls[0]}` : `leads to ${link.url}, and nobody asked for it`);
+      const why = misfit(urls, added.map((step) => step.by), edits);
+      if (why) odd(why.lost ? `never led to ${why.lost.value} then, though someone was told so` : `leads to ${urls[why.step + 1]} by ${added[why.step].by}, and nobody asked for it then`);
     } else if (!sameAs(link.url, base.url)) odd(`leads to ${link.url}, not ${base.url}`);
     const switches = [{ value: base.active, start: -1, end: -1 }, ...mine.filter((op) => op.kind === "active")];
     if (!switches.filter((a) => !switches.some((b) => b.ok && b.start > a.end)).some(({ value }) => value === got.is_active)) odd(`is ${got.is_active ? "" : "not "}active`);
