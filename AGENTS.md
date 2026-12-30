@@ -92,6 +92,7 @@ Here:
 - Rust errors: `thiserror` types, `anyhow` at boundaries.
 - `docs/api.md` names every route: `scripts/check-docs-drift.sh` compares. `docs/operations.md` names every setting and its default: unit test of `src/config.rs` sets each to its default, and to nothing, and expects no difference.
 - Whoever made a change is no witness of it. `e2e/`: browsers use released binary, and judge (`e2e/judge.mjs`) hears every request, holds each answer against docs, asks server itself after each change, visits links, and does all that again after restart. Rule in docs changes = rule in judge changes, from docs, never from code.
+- Flows run in Chromium and Firefox as on a computer, and in WebKit as on an iPhone (`ENGINE=`). They differ in what nobody writes down: what is still stored when page goes, what is asked again by itself, what can be typed. Rule of page holds in all three. Test that has to tell them apart says why.
 - Defect that a person can meet = flow in `e2e/`. Random use (`e2e/random.test.mjs`) finds what no flow thought of: it prints its seed, `SEED=` repeats its choices.
 - `#[sqlx::test]` gives test a migrated database of its own (`DATABASE_URL` user must be allowed to create databases). CI runs PostgreSQL 16 and 18.
 - `tests/README.md` describes harnesses.

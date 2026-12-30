@@ -71,8 +71,12 @@ jobs:
 
   # Browsers against the program as it is released.
   e2e:
-    name: End-to-end tests
+    name: End-to-end tests (${{ matrix.engine }})
     needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -94,10 +98,11 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 26
-      - name: Install Chromium
+      - name: Install browser
         run: |
           npm ci --prefix e2e
-          e2e/node_modules/.bin/playwright-core install chromium
+          # The runner has what the other two need. Its mirror is slow at times.
+          e2e/node_modules/.bin/playwright-core install ${{ matrix.engine == 'webkit' && '--with-deps' || '' }} ${{ matrix.engine }}
       - name: Download server
         uses: actions/download-artifact@v8
         with:
@@ -105,6 +110,7 @@ jobs:
       - name: Run browsers against the server
         env:
           LYNX: lynx-linux-amd64
+          ENGINE: ${{ matrix.engine }}
           # Same use on every change.
           SEED: 1
         run: |
@@ -114,6 +120,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.engine }}
           path: e2e/failed
           if-no-files-found: ignore

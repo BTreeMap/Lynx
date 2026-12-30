@@ -3,7 +3,8 @@
 // this machine. `app.mjs` says what differs.
 //
 //   DATABASE_URL   PostgreSQL whose user may create databases, as for cargo test
-//   CHROME         browser (default: the one that playwright-core has installed)
+//   ENGINE         of the browsers: chromium (default), webkit, which is Safari's, or firefox
+//   CHROME         another Chromium than the one that playwright-core has installed
 //
 // Needs psql.
 import assert from "node:assert/strict";
@@ -19,9 +20,12 @@ import { createInterface } from "node:readline";
 import { buffer } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { chromium } from "playwright-core";
+import * as engines from "playwright-core";
 
 export { delay };
+export const ENGINE = process.env.ENGINE ?? "chromium";
+/** Where most people have WebKit: screen to touch, and small. */
+const PHONE = ENGINE === "webkit" ? engines.devices["iPhone 17"] : {};
 const failed = resolve("e2e/failed");
 /** ms. Busy machine takes long, only something lost takes this long. */
 export const LATE = 30_000;
@@ -69,6 +73,26 @@ export async function path(t, app, work, minutes = 5) {
   } finally {
     await w.stop();
   }
+}
+
+/** In every page: clipboard of its own, since only Chromium lets a test read the real one. It has Safari's rule: takes text only
+ * while somebody presses something. Whoever reads it empties it. */
+function clipboard() {
+  let held;
+  const takes = async (text) => {
+    if (!navigator.userActivation.isActive) throw new DOMException("nobody presses anything", "NotAllowedError");
+    held = await text;
+  };
+  const value = {
+    writeText: takes,
+    write: ([item]) => takes(item.getType("text/plain").then((blob) => blob.text())),
+    readText: async () => {
+      const text = held;
+      held = undefined;
+      return text ?? "nothing yet";
+    },
+  };
+  Object.defineProperty(navigator, "clipboard", { value });
 }
 
 /** Port that system chose. */
@@ -186,7 +210,7 @@ async function start(app) {
   /** ms that each answer takes longer. */
   w.lag = 0;
   /** Answer to next request that fits is lost on its way: server has done it, page is not told. `isSilent`: not one byte comes, and
-   * then Chrome sends some requests again by itself, POST too. */
+   * then Chrome and Firefox send some requests again by themselves, POST too. */
   w.lose = (pattern, { isSilent = false } = {}) => lost.push({ pattern, isSilent });
   const agent = new http.Agent({ keepAlive: true });
   const proxy = http.createServer(async (q, r) => {
@@ -225,6 +249,8 @@ async function start(app) {
     if (loss) note("... and that answer is lost");
     if (!told || loss?.isSilent) return void r.destroy();
     delete told.headers["transfer-encoding"];
+    // WebKit gives each page behind this header a new process, and its driver then loses one navigation in fifty.
+    if (ENGINE === "webkit") delete told.headers["cross-origin-opener-policy"];
     if (!loss) return void r.writeHead(told.status, told.headers).end(told.got);
     // no body to cut short: something comes that is no answer
     if (!told.got.length) return void r.socket.end("nothing");
@@ -233,17 +259,26 @@ async function start(app) {
   });
   w.origin = `http://localhost:${await listen(proxy)}`;
 
+  // way of browsers to names that app has here. Nothing else is there: nothing depends on internet
+  const names = http.createServer((q, r) => {
+    const { hostname, pathname, search } = new URL(q.url), port = app.names?.(w)[hostname];
+    if (!port) return void r.destroy();
+    delete q.headers["proxy-connection"];
+    const inner = http.request({ port, host: "127.0.0.1", method: q.method, path: pathname + search, headers: q.headers }, (told) => told.pipe(r.writeHead(told.statusCode, told.rawHeaders)));
+    inner.on("error", () => r.destroy());
+    q.pipe(inner);
+  }).on("connect", (_, socket) => socket.destroy());
+  const way = { server: `http://127.0.0.1:${await listen(names)}`, bypass: "localhost" };
+
   let browser;
   const contexts = [];
   w.pages = () => contexts.flatMap((context) => context.pages());
   /** Somebody's browser. `person`: name that access proxy knows, if there is one. */
   w.person = async (person, options) => {
-    browser ??= await chromium.launch({
-      executablePath: process.env.CHROME,
-      // nothing depends on internet
-      args: ["--no-sandbox", "--no-proxy-server", `--host-resolver-rules=${(app.names?.(w) ?? []).map((rule) => `${rule}, `).join("")}MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1`],
-    });
-    const context = await browser.newContext({ locale: "en-CA", timezoneId: "America/Toronto", permissions: ["clipboard-read", "clipboard-write"], reducedMotion: "reduce", ...options });
+    const isChromium = ENGINE === "chromium";
+    browser ??= await engines[ENGINE].launch({ proxy: way, ...(isChromium && { executablePath: process.env.CHROME, args: ["--no-sandbox"] }) });
+    const context = await browser.newContext({ ...PHONE, locale: "en-CA", timezoneId: "America/Toronto", reducedMotion: "reduce", ...(isChromium && { permissions: ["clipboard-read", "clipboard-write"] }), ...options });
+    if (!isChromium) await context.addInitScript(clipboard);
     contexts.push(context);
     context.setDefaultTimeout(LATE);
     context.on("weberror", (e) => w.judge.odd.push(`page of ${person}: ${e.error()}`));
@@ -259,8 +294,10 @@ async function start(app) {
     child?.kill("SIGKILL");
     await ended;
     agent.destroy();
-    proxy.closeAllConnections();
-    proxy.close();
+    for (const server of [proxy, names]) {
+      server.closeAllConnections();
+      server.close();
+    }
     for (const line of lines) line.destroy();
     relay.close();
     provider.stop();

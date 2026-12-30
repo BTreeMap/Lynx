@@ -38,7 +38,7 @@ export const lynx = ({ mode = "cloudflare", env = {}, database, isProviderAway }
   ready: { api: /API server listening on http:\/\/\S+:(\d+)/, public: /Redirect server listening on http:\/\/\S+:(\d+)/ },
   isBehindAccess: () => mode === "cloudflare",
   judge: (w) => new Judge(w, { isOpen: mode === "none", mayLackKeys: isProviderAway }),
-  names: (w) => [`MAP go.example.com:80 127.0.0.1:${w.front.address().port}`, `MAP www.example.com:80 127.0.0.1:${w.site.address().port}`],
+  names: (w) => ({ "go.example.com": w.front.address().port, "www.example.com": w.site.address().port }),
   person: (w, page, name) => new LynxPerson(w, page, name),
   async env(w) {
     const { provider } = w;

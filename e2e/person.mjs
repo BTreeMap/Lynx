@@ -1,11 +1,11 @@
 // Same file in Lynx, Serval and Eider. Somebody at one tab of a browser. What they do in an app stands in its `app.mjs`.
 import assert from "node:assert/strict";
-import { LATE, until } from "./world.mjs";
+import { ENGINE, LATE, until } from "./world.mjs";
 
 export class Person {
   constructor(w, page, name) {
     Object.assign(this, { w, page, name });
-    page.on("console", (line) => line.type() === "error" && page.url().startsWith(w.origin) && !/Failed to load resource|Failed to fetch/.test(line.text()) && w.judge.odd.push(`page of ${name} logs: ${line.text()}`));
+    page.on("console", (line) => line.type() === "error" && page.url().startsWith(w.origin) && !/Failed to load resource|Failed to fetch|Cross-Origin Request Blocked/.test(line.text()) && w.judge.odd.push(`page of ${name} logs: ${line.text()}`));
   }
 
   async open(place = "/") {
@@ -47,7 +47,7 @@ export class Person {
 
   /** What `press` puts there: it holds something else before. */
   async copies(press) {
-    await this.page.evaluate(() => navigator.clipboard.writeText("nothing yet"));
+    if (ENGINE === "chromium") await this.page.evaluate(() => navigator.clipboard.writeText("nothing yet"));
     await press();
     const copied = await until(async () => {
       const text = await this.page.evaluate(() => navigator.clipboard.readText());
