@@ -23,5 +23,7 @@ test("a provider that is away, and later has a new key", (t) => path(t, lynx({ i
   w.provider.isAway = false;
   w.provider.turn();
   await isIn();
+  // key may have come between person and list of that page
+  await ann.open();
   await ann.lists(["talk"]);
 }));

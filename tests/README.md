@@ -49,7 +49,7 @@ cargo build --release
 node --test 'e2e/*.test.mjs'
 ```
 
-`LYNX` names another binary, `ENGINE` another browser (`firefox` or `webkit`), and `CHROME` another Chromium. A test that fails prints every request and leaves pictures of all open tabs in `e2e/failed/`. Random use takes 40 seconds and prints its seed: `SEED=<number> SECONDS=600 node --test e2e/random.test.mjs` makes the same choices again, for longer.
+`LYNX` names another binary, `ENGINE` another browser (`firefox` or `webkit`), and `CHROME` another Chromium. A test that fails prints every request and what each open tab shows, and leaves pictures of them in `e2e/failed/`. Random use takes 40 seconds and prints its seed: `SEED=<number> SECONDS=600 node --test e2e/random.test.mjs` makes the same choices again, for longer. `LAG=300` makes every request and every answer up to 0.3 s late, which shows a test that depends on timing.
 
 ## CI
 

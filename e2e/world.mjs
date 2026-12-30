@@ -5,6 +5,7 @@
 //   DATABASE_URL   PostgreSQL whose user may create databases, as for cargo test
 //   ENGINE         of the browsers: chromium (default), webkit, which is Safari's, or firefox
 //   CHROME         another Chromium than the one that playwright-core has installed
+//   LAG            ms: each request and each answer comes up to so much late, each by its own amount (default 0)
 //
 // Needs psql.
 import assert from "node:assert/strict";
@@ -26,9 +27,13 @@ export { delay };
 export const ENGINE = process.env.ENGINE ?? "chromium";
 /** Where most people have WebKit: screen to touch, and small. */
 const PHONE = ENGINE === "webkit" ? engines.devices["iPhone 17"] : {};
+const LAG = Number(process.env.LAG ?? 0);
 const failed = resolve("e2e/failed");
 /** ms. Busy machine takes long, only something lost takes this long. */
 export const LATE = 30_000;
+
+/** For servers in tests: a line that nobody uses stays open. Closed just as somebody sends on it, it takes that request with it. */
+export const PATIENT = { keepAliveTimeout: 0 };
 
 /** Waits until `look` gives something. An assertion that fails there counts as not yet. */
 export async function until(look, what = "it") {
@@ -56,7 +61,7 @@ export async function tell(port, bytes) {
   return got;
 }
 
-/** `work` gets a world, and judge has last word. On failure prints every request and keeps pictures of open tabs. */
+/** `work` gets a world, and judge has last word. On failure prints every request and what each tab shows, and keeps pictures of them. */
 export async function path(t, app, work, minutes = 5) {
   const w = await start(app);
   const hangs = delay(minutes * 60_000, undefined, { ref: false }).then(() => assert.fail(`${minutes} minutes are over`));
@@ -64,15 +69,24 @@ export async function path(t, app, work, minutes = 5) {
     await Promise.race([Promise.resolve(work(w)).then(() => w.judge.judge()), hangs]);
   } catch (e) {
     console.error(w.journal.join("\n"));
+    for (const { method, path, person } of w.waits) console.error(`no answer yet: ${method} ${path} (${person})`);
     mkdirSync(failed, { recursive: true });
     for (const [i, page] of w.pages().entries()) {
-      console.error(`tab ${i + 1}: ${page.url()}`);
+      console.error(`tab ${i + 1}: ${page.url()} ${await Promise.race([page.evaluate(sight).catch(() => ""), delay(2000, "", { ref: false })])}`);
       await page.screenshot({ path: join(failed, `${t.name.replace(/\W+/g, "-")}-${i + 1}.png`), timeout: 5000 }).catch(() => {});
     }
     throw e;
   } finally {
     await w.stop();
   }
+}
+
+/** What a page shows, for a log. */
+function sight() {
+  const short = (text) => text.replace(/\s+/g, " ").slice(0, 1000);
+  const fields = [...document.querySelectorAll("input, textarea, select")].map((field) => `${field.ariaLabel} ${JSON.stringify(short(field.value))}`);
+  const busy = [...document.querySelectorAll("[aria-busy=true]")].map((part) => part.ariaLabel ?? (short(part.innerText).slice(0, 30) || part.className));
+  return `shows: ${short(document.body.innerText)}; fields: ${fields.join(", ")}; busy: ${busy.join(", ")}`;
 }
 
 /** In every page: clipboard of its own, since only Chromium lets a test read the real one. It has Safari's rule: takes text only
@@ -93,6 +107,21 @@ function clipboard() {
     },
   };
   Object.defineProperty(navigator, "clipboard", { value });
+}
+
+/** In every page: `isGoing` while page waits for browser to go back. That takes a few ms, and who goes on meanwhile is taken back.
+ * Firefox drops it then instead, without a word. */
+function steps() {
+  for (const name of ["go", "back"]) {
+    const way = history[name].bind(history);
+    history[name] = (...n) => {
+      const isOver = () => (window.isGoing = false);
+      window.isGoing = true;
+      addEventListener("popstate", isOver, { once: true, capture: true });
+      setTimeout(isOver, 1000);
+      way(...n);
+    };
+  }
 }
 
 /** Port that system chose. */
@@ -141,7 +170,7 @@ async function start(app) {
   await provider.start();
   /** Whose request, by cookie that proxy gave: what an access proxy such as Cloudflare's does. */
   const behind = { isAskedToSignIn: new Set() };
-  const w = { note, journal, isBehindAccess: Boolean(app.isBehindAccess?.()), database, provider, file: (name) => join(work, name), origin: "", ports: {}, psql: (text) => psql(new URL(w.env.DATABASE_URL).pathname.slice(1), text).trim(), admin: (text) => psql("postgres", text) };
+  const w = { note, journal, waits: new Set(), isBehindAccess: Boolean(app.isBehindAccess?.()), database, provider, file: (name) => join(work, name), origin: "", ports: {}, psql: (text) => psql(new URL(w.env.DATABASE_URL).pathname.slice(1), text).trim(), admin: (text) => psql("postgres", text) };
   /** Database is gone, every connection to it breaks. */
   w.cutDatabase = () => {
     note("database is gone");
@@ -212,8 +241,10 @@ async function start(app) {
   /** Answer to next request that fits is lost on its way: server has done it, page is not told. `isSilent`: not one byte comes, and
    * then Chrome and Firefox send some requests again by themselves, POST too. */
   w.lose = (pattern, { isSilent = false } = {}) => lost.push({ pattern, isSilent });
+  /** Answers that were to be lost from now on come through. */
+  w.loseNothing = () => (lost.length = 0);
   const agent = new http.Agent({ keepAlive: true });
-  const proxy = http.createServer(async (q, r) => {
+  const proxy = http.createServer(PATIENT, async (q, r) => {
     const person = q.headers.cookie?.match(/person=(\w+)/)?.[1];
     const { method, url: path } = q;
     const line = `${method} ${path}${person ? ` (${person})` : ""}`;
@@ -233,6 +264,8 @@ async function start(app) {
     if (body === undefined) return;
     const request = { method, path, person, sent: json(body), size: body.length, headers };
     w.judge.asks(request);
+    w.waits.add(request);
+    if (LAG) await delay(Math.random() * LAG);
     const told = await new Promise((done) => {
       const inner = http.request({ port: w.ports.api, host: "127.0.0.1", method, path, headers: { ...headers, "content-length": body.length }, agent }, async (answer) => {
         const got = await buffer(answer).catch(() => undefined);
@@ -241,9 +274,10 @@ async function start(app) {
       inner.on("error", () => done());
       inner.end(body);
     });
+    w.waits.delete(request);
     note(`${told?.status ?? "no answer"} ${line}`);
     w.judge.hears(request, told?.status, told && json(told.got), told);
-    if (w.lag) await delay(w.lag);
+    if (w.lag || LAG) await delay(w.lag + Math.random() * LAG);
     const at = lost.findIndex(({ pattern }) => pattern.test(`${method} ${path}`));
     const [loss] = at < 0 ? [] : lost.splice(at, 1);
     if (loss) note("... and that answer is lost");
@@ -260,7 +294,7 @@ async function start(app) {
   w.origin = `http://localhost:${await listen(proxy)}`;
 
   // way of browsers to names that app has here. Nothing else is there: nothing depends on internet
-  const names = http.createServer((q, r) => {
+  const names = http.createServer(PATIENT, (q, r) => {
     const { hostname, pathname, search } = new URL(q.url), port = app.names?.(w)[hostname];
     if (!port) return void r.destroy();
     delete q.headers["proxy-connection"];
@@ -276,8 +310,11 @@ async function start(app) {
   /** Somebody's browser. `person`: name that access proxy knows, if there is one. */
   w.person = async (person, options) => {
     const isChromium = ENGINE === "chromium";
-    browser ??= await engines[ENGINE].launch({ proxy: way, ...(isChromium && { executablePath: process.env.CHROME, args: ["--no-sandbox"] }) });
+    // Firefox would ask which program opens a mail link, and no press reaches page until somebody has answered
+    const quiet = ENGINE === "firefox" && { firefoxUserPrefs: { "network.protocol-handler.external.mailto": false } };
+    browser ??= await engines[ENGINE].launch({ proxy: way, ...quiet, ...(isChromium && { executablePath: process.env.CHROME, args: ["--no-sandbox"] }) });
     const context = await browser.newContext({ ...PHONE, locale: "en-CA", timezoneId: "America/Toronto", reducedMotion: "reduce", ...(isChromium && { permissions: ["clipboard-read", "clipboard-write"] }), ...options });
+    await context.addInitScript(steps);
     if (!isChromium) await context.addInitScript(clipboard);
     contexts.push(context);
     context.setDefaultTimeout(LATE);
@@ -360,7 +397,7 @@ export class Provider {
   }
 
   async start() {
-    this.server = http.createServer((q, r) => (this.isAway ? void q.destroy() : void this.#answer(q, r).catch((e) => r.writeHead(500).end(String(e)))));
+    this.server = http.createServer(PATIENT, (q, r) => (this.isAway ? void q.destroy() : void this.#answer(q, r).catch((e) => r.writeHead(500).end(String(e)))));
     this.issuer = `http://localhost:${await listen(this.server)}`;
   }
 

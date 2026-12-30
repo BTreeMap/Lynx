@@ -6,7 +6,7 @@ import http from "node:http";
 import { resolve } from "node:path";
 import { Judge } from "./judge.mjs";
 import { Person } from "./person.mjs";
-import { until } from "./world.mjs";
+import { PATIENT, until } from "./world.mjs";
 
 /** Where short links live, and a site that they lead to. Only on this machine. */
 export const SHORT = "http://go.example.com";
@@ -48,7 +48,7 @@ export const lynx = ({ mode = "cloudflare", env = {}, database, isProviderAway }
     provider.knows("judge", { sub: "70d6e000-4444-4444-8444-444444444444", is_admin: true });
     provider.redirect = `${w.origin}/auth/callback`;
     // as a tunnel in front of public port does: same address after a restart
-    w.front = http.createServer((q, r) => {
+    w.front = http.createServer(PATIENT, (q, r) => {
       const start = performance.now(), code = decodeURIComponent(q.url.slice(1).split("?")[0]);
       q.headers["cf-connecting-ip"] ??= "192.0.2.1";
       const ask = http.request({ port: w.ports.public, host: "127.0.0.1", method: q.method, path: q.url, headers: q.headers }, (answer) => {
@@ -59,7 +59,7 @@ export const lynx = ({ mode = "cloudflare", env = {}, database, isProviderAway }
       ask.on("error", () => r.destroy());
       q.pipe(ask);
     }).listen(0, "127.0.0.1");
-    w.site = http.createServer((q, r) => r.writeHead(200, { "content-type": "text/html" }).end(`<title>site</title>${q.url.replaceAll("<", "&lt;")}`)).listen(0, "127.0.0.1");
+    w.site = http.createServer(PATIENT, (q, r) => r.writeHead(200, { "content-type": "text/html" }).end(`<title>site</title>${q.url.replaceAll("<", "&lt;")}`)).listen(0, "127.0.0.1");
     await until(() => w.front.address() && w.site.address());
     const signIn = {
       cloudflare: { CLOUDFLARE_TEAM_DOMAIN: provider.issuer, CLOUDFLARE_AUDIENCE: provider.audience },

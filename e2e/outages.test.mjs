@@ -88,6 +88,7 @@ test("a database that goes away and comes back", (t) => path(t, lynx({ env: save
   await ann.lists(["rare", "talk"]);
   await ann.open();
   await ann.sees("Could not load");
+  await ann.rests();
   w.mendDatabase();
   await ann.press("Try again");
   await ann.lists(["rare", "talk"]);

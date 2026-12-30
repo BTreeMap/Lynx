@@ -16,7 +16,7 @@ export class Person {
 
   /** Nothing is under way, and nothing waits. */
   async rests() {
-    await this.page.waitForFunction(() => !document.querySelector("[aria-busy=true], .busy") && document.querySelector("main, .gate, form, h1"), undefined, { timeout: LATE });
+    await this.page.waitForFunction(() => !window.isGoing && !document.querySelector("[aria-busy=true], .busy") && document.querySelector("main, .gate, form, h1"), undefined, { timeout: LATE });
     // two frames: what was just told is drawn
     await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     return this;

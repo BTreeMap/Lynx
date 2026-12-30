@@ -61,6 +61,9 @@ async function act(tab, choose, words) {
 export async function wander(w, { tabs, words, deeds, beside = [], home, incidents = [] }) {
   const seed = Number(process.env.SEED ?? Math.floor(Math.random() * 2 ** 32)), seconds = Number(process.env.SECONDS ?? 40);
   console.error(`SEED=${seed} SECONDS=${seconds}`);
+  // Before each step, Playwright waits for a document that is on its way. In Firefox it waits for ever once somebody has gone back just
+  // as a download began. App is one document: no step needs that wait.
+  process.env.PLAYWRIGHT_SKIP_NAVIGATION_CHECK = "1";
   const end = Date.now() + seconds * 1000;
   let acts = 0;
   const lives = tabs.map(async (tab, i) => {
@@ -93,6 +96,7 @@ export async function wander(w, { tabs, words, deeds, beside = [], home, inciden
     }
   })();
   await Promise.all([...lives, ...others, trouble]);
+  w.loseNothing();
   for (const { page } of tabs) page.setDefaultTimeout(LATE);
   console.error(`${acts} actions`);
 }
