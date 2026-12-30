@@ -14,11 +14,11 @@ export const EditLink = ({ destination, onSave, onClose }: { destination: string
             onSubmit={(event) => {
                 event.preventDefault();
                 if (draft.trim() === destination) return onClose();
-                void run(async () => {
+                void run(async (isHere) => {
                     const problem = tooLong(normalizeOriginalUrl(draft), SIZE.link);
                     if (problem) throw new Error(problem);
                     await onSave(draft);
-                    onClose();
+                    if (isHere()) onClose();
                 });
             }}
             onChange={clear}
