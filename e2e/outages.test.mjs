@@ -55,14 +55,19 @@ test("answers that get lost", (t) => path(t, lynx(), async (w) => {
   await until(async () => assert.equal((await root.rows()).find(([code]) => code === "talk")[1], "Inactive") ?? true);
 
   // what was read before stands there, and page says that it is old
-  // Pointer over a link reads ahead, and page itself asks again: neither gets an answer.
-  const isLost = (pattern) => [1, 2].forEach(() => w.lose(pattern));
   await ann.goesHome();
   await ann.waits(4);
-  isLost(/^GET \/api\/urls\/\w+$/);
+  w.lose(/^GET \/api\/urls\/\w+$/, { always: true });
   await ann.link(/^talk\s/).click();
   await ann.sees("No response");
   await ann.page.getByRole("heading", { name: "talk", level: 1 }).waitFor();
+  // form does not start from it. A failure of a moment ago would show there until page has asked again by itself
+  await ann.waits(4);
+  await ann.press("Edit");
+  await ann.button("Try again").waitFor();
+  w.loseNothing();
+  await ann.press("Try again");
+  await ann.button("Save").waitFor();
 }));
 
 test("a database that goes away and comes back", (t) => path(t, lynx({ env: saves(1) }), async (w) => {

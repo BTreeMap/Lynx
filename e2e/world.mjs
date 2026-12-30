@@ -238,10 +238,10 @@ async function start(app) {
   const lost = [];
   /** ms that each answer takes longer. */
   w.lag = 0;
-  /** Answer to next request that fits is lost on its way: server has done it, page is not told. `isSilent`: not one byte comes, and
-   * then Chrome and Firefox send some requests again by themselves, POST too. */
-  w.lose = (pattern, { isSilent = false } = {}) => lost.push({ pattern, isSilent });
-  /** Answers that were to be lost from now on come through. */
+  /** Answer to next request that fits is lost on its way: server has done it, page is not told. `always`: those after it, too.
+   * `isSilent`: not one byte comes, and then Chrome and Firefox send some requests again by themselves, POST too. */
+  w.lose = (pattern, { isSilent = false, always = false } = {}) => lost.push({ pattern, isSilent, always });
+  /** From now on every answer comes through. */
   w.loseNothing = () => (lost.length = 0);
   const agent = new http.Agent({ keepAlive: true });
   const proxy = http.createServer(PATIENT, async (q, r) => {
@@ -278,8 +278,8 @@ async function start(app) {
     note(`${told?.status ?? "no answer"} ${line}`);
     w.judge.hears(request, told?.status, told && json(told.got), told);
     if (w.lag || LAG) await delay(w.lag + Math.random() * LAG);
-    const at = lost.findIndex(({ pattern }) => pattern.test(`${method} ${path}`));
-    const [loss] = at < 0 ? [] : lost.splice(at, 1);
+    const loss = lost.find(({ pattern }) => pattern.test(`${method} ${path}`));
+    if (loss && !loss.always) lost.splice(lost.indexOf(loss), 1);
     if (loss) note("... and that answer is lost");
     if (!told || loss?.isSilent) return void r.destroy();
     delete told.headers["transfer-encoding"];
