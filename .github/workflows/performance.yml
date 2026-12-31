@@ -35,7 +35,7 @@ jobs:
       contents: read
     services: &database
       postgres:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: lynx
         ports: ["5432:5432"]
